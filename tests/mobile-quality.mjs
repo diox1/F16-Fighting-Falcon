@@ -50,8 +50,39 @@ test('a steady OS cap is distinct from dropped frames and expires when the clock
   busy.auto.calibrate(Array(9).fill(1/30),[1/60,...Array(5).fill(1/30)]);
   assert.equal(busy.settings.quality,0);
 });
-test('mobile profile respects native and manual choices; low-DPI and tablet limits hold',()=>{
-  for(const options of [{nativeResolution:true},{quality:2,autoQuality:false}]){
+test('Native with Auto adjusts detail without changing the display resolution',()=>{
+  const {auto,settings,run}=phone({nativeResolution:true});
+  assert.equal(auto.enabled(),true);
+  auto.calibrate(Array(9).fill(1/30));
+  assert.equal(settings.quality,0);
+  const pixels=()=>outputSize(844,390,3,settings.quality,settings.nativeResolution,auto.scale);
+  assert.equal(auto.layout(844,390,3),1);
+  assert.deepEqual(pixels(),[2532,1170]);
+  run(25,120);
+  assert.equal(settings.quality,2);
+  assert.equal(auto.tier,2);
+  assert.equal(auto.scale,1);
+  assert.deepEqual(pixels(),[2532,1170]);
+  run(3,30);
+  assert.equal(settings.quality,0);
+  assert.deepEqual(pixels(),[2532,1170]);
+});
+test('switching Native on and off clears extra scaling and restores adaptive sizing',()=>{
+  const {auto,settings,run}=phone();
+  run(16,120);
+  assert.ok(auto.scale>1);
+  settings.nativeResolution=true;
+  assert.equal(auto.layout(844,390,3),1);
+  assert.equal(auto.tier,2);
+  assert.equal(auto.layout(390,844,3),1);
+  settings.nativeResolution=false;
+  auto.layout(390,844,3);
+  run(12,120);
+  assert.ok(auto.scale>1);
+});
+test('manual profiles stay fixed with or without Native, low-DPI and tablet limits hold',()=>{
+  for(const nativeResolution of [true,false]){
+    const options={quality:2,autoQuality:false,nativeResolution};
     const {auto,settings,run}=phone(options),initial=settings.quality;
     auto.calibrate(Array(9).fill(1/30));run(5,25);run(24,120);
     assert.equal(settings.quality,initial);assert.equal(auto.scale,1);

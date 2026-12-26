@@ -46,8 +46,8 @@ export function frameCadence(){
 
 export function outputSize(width,height,dpr,quality,native,scale=1){
   const longest=Math.max(width,height);
-  // Respect the preset by default. The optional native mode never
-  // supersamples and caps both width and total pixels on large displays.
+  // Native output caps both the long edge and total pixels. When it is
+  // off, the graphics preset also limits the pixel ratio and long edge.
   const px=native?Math.min(dpr,3840/longest,Math.sqrt(8294400/(width*height))):
     Math.min(dpr,[1,1.4,2][quality],[1000,1780,2660][quality]/longest);
   const size=n=>Math.max(2,Math.round(n*px*scale));

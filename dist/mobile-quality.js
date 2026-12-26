@@ -13,7 +13,7 @@ export function mobileScale(width,height,dpr,tier){
 // user-agent model tables. Repeatedly missing turns takes priority over
 // a high average. Allow brief one-off stalls during asset uploads.
 export function mobileQuality(settings,profile){
-  const enabled=()=>profile.mobile&&settings.autoQuality&&!settings.nativeResolution;
+  const enabled=()=>profile.mobile&&settings.autoQuality;
   let tier=settings.quality,auto=enabled(),maxTier=2,scale=1;
   let width=0,height=0,dpr=1,settle=0,fast=0,debt=0,elapsed=0,spare=0;
   // Track failed steps independently. A slow native pass shouldn't
@@ -24,7 +24,7 @@ export function mobileQuality(settings,profile){
   function apply(target){
     tier=Math.max(0,Math.min(maxTier,target));
     settings.quality=Math.min(2,tier);
-    scale=mobileScale(width,height,dpr,tier);
+    scale=settings.nativeResolution?1:mobileScale(width,height,dpr,tier);
     reset();
   }
   function layout(w,h,r){
@@ -33,8 +33,13 @@ export function mobileQuality(settings,profile){
     if(!enabled()){auto=false;scale=1;return 1}
     if(!auto){tier=profile();retryAt.fill(0);penalty.fill(0)}
     auto=true;
-    const mid=mobileScale(w,h,r,3),top=mobileScale(w,h,r,4);
-    maxTier=mid<=1.02?2:top>mid*1.04?4:3;
+    // Native already uses the display pixel ratio. Adjust detail only,
+    // skipping the two extra resolution tiers even on high-DPI phones.
+    maxTier=2;
+    if(!settings.nativeResolution){
+      const mid=mobileScale(w,h,r,3),top=mobileScale(w,h,r,4);
+      if(mid>1.02)maxTier=top>mid*1.04?4:3;
+    }
     if(rotated)for(let i=1;i<=4;i++)retryAt[i]=Math.min(retryAt[i],elapsed+2);
     apply(tier);
     return scale;

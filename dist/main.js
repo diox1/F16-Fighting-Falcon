@@ -17,7 +17,7 @@ import {FT,NM} from './flight.js';
 const $=id=>document.getElementById(id),sound=createSound();
 const coarse=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
 const motion=matchMedia('(prefers-reduced-motion: reduce)');
-const settings={theme:0,menuSound:0,...motionBlurPreference({},motion.matches),loadout:configure(),enemies:false,targets:false,autoQuality:true,stats:false,nativeResolution:false,flightLimit:0,adaptiveScenery:true,adaptiveClouds:true,touch:coarse,location:0,weather:0,volume:.30,musicVolume:.10,lobbyMusic:true,flightMusic:true,mute:false,assist:false,invert:true,radio:true,shake:true,quality:coarse?0:1,view:0,hints:true,records:{}};
+const settings={theme:0,menuSound:0,...motionBlurPreference({},motion.matches),loadout:configure(),enemies:false,targets:false,autoQuality:true,stats:false,nativeResolution:true,flightLimit:0,adaptiveScenery:true,adaptiveClouds:true,touch:coarse,location:0,weather:0,volume:.30,musicVolume:.10,lobbyMusic:true,flightMusic:true,mute:false,assist:false,invert:true,radio:true,shake:true,quality:coarse?0:1,view:0,hints:true,records:{}};
 const storage='f16-fighting-falcon-v1';
 try{
   // One-time migration keeps earned mission records and user choices.
@@ -186,7 +186,7 @@ const desc={
   motionBlur:'Speed widens the view and blurs scenery toward the edges. Afterburner adds a brief chase camera pullback. The jet and instruments stay sharp.',
   theme:'Choose the menu palette. Flight symbology and warning colors stay consistent in every style.',
   quality:'Auto checks your device. On phones it tests real flight frames, raises detail when smooth and backs off under load. Manual profiles stay fixed.',
-  nativeResolution:'Use your display’s resolution up to 4K. Turn this off for higher frame rates on high-density displays.',
+  nativeResolution:'Use your display’s resolution up to 4K. Auto can still adjust detail on phones. Turn this off to let the graphics profile control resolution too.',
   flightLimit:'Uncapped follows your display refresh rate. The menu is limited to '+menuFps+' FPS.',
   adaptiveScenery:'Reduce scenery resolution in complex scenes to protect frame rate. The aircraft and instruments stay sharp.',
   adaptiveClouds:'Reconstruct clouds over successive frames and ease the workload during slow frames.',
@@ -281,8 +281,11 @@ $('content').addEventListener('input',e=>{
   if(k==='volume'){settings.volume=+el.value/100;settings.mute=false;if($('s-mute'))$('s-mute').checked=false}
   else if(k==='musicVolume')settings.musicVolume=+el.value/100;
   else if(k==='quality'){
-    settings.autoQuality=el.value==='-1';
-    settings.quality=settings.autoQuality?engine.autoProfile():+el.value;
+    // Read the recommendation before leaving manual mode. In Auto the
+    // readout reports the active, potentially adapted quality instead.
+    const useAuto=el.value==='-1';
+    settings.quality=useAuto?engine.autoProfile():+el.value;
+    settings.autoQuality=useAuto;
   }else settings[k]=el.type==='checkbox'?el.checked:+el.value;
   if(k==='stats')showStats();
   if(k==='motionBlur')settings.autoMotionBlur=false;
