@@ -1,0 +1,160 @@
+import {clamp,position} from './flight.js';
+import {Quaternion} from './three.module.js';
+import {weather} from './atmosphere.js';
+
+// Keep just the last 45 seconds of poses and weather, never video or input.
+// Snapshots exclude GPU objects, channels, canvases and the simulation itself.
+const limit=45,capacity=1200;
+const discrete=['boomArmed','waveOrigin','waveTime','wavePower','gearFailure','gearSide','rebound','surface','failure','crashed','grounded','gearTarget','panels','skinSeed','skinMask','brakeMask','losses','flameout','dry'];
+const continuous=('strut time speed g aoa pitch roll yaw gear brake stall vapor fuel '+
+  'distance climb alt agl ias mach burner throttle engine damage roughness impact buffet touch '+
+  'density steer skinWear lever crashTime pressure strain gDose greyout overG load pull breakup relight').split(' ');
+const colors=['sun','sunlight','haze','ambient','zenith'];
+const weatherValues=['base','gold','mist','rain','wet','storm','cloud','fog'];
+const missionValues=['id','text','warning','code','index','shots','lock','armed','phase','active','ready','aim','weather','cue','ratio','exposure','tracking','track','data','stage','radar','button','focus','hold','turn','station','riverHeight','offset',
+  'sandbox','enemies','targets','air','threat','incoming','flares','kills','hits','tags','dodges','groundBlast','burstTime','bombMiss','freeAim','cooldown','wrecks'];
+const blend=(a,b,t)=>a+(b-a)*t;
+const timeAt=f=>f.time+f.crashTime;
+function pair(o){
+  if(!o)return null;
+  const result={pos:o.pos.clone(),age:o.age,rot:o.rot?.clone()};
+  if(o.store)Object.assign(result,{store:o.store,serial:o.serial});
+  if(o.kind)Object.assign(result,{kind:o.kind,serial:o.serial});
+  if(o.hdg!=null)Object.assign(result,{hdg:o.hdg,disabled:o.disabled,hitTime:o.hitTime});
+  return result;
+}
+function snapshot(f,m,w,flash){
+  const jet={pos:f.pos.clone(),rot:f.rot.clone(),ground:f.ground,boomAge:f.boomAge};
+  for(const k of discrete)jet[k]=f[k];
+  for(const k of continuous)jet[k]=f[k]||0;
+  const op={target:m.target?.clone(),sensor:m.sensor?.clone(),lead:m.lead?.clone(),blast:m.blast?.clone(),burst:m.burst?.clone(),blastAge:m.blastAge,
+    drop:m.drop&&{...m.drop},prediction:m.prediction&&{...m.prediction,point:m.prediction.point.clone()},
+    manualShots:m.manualShots?.map(pair),impacts:m.impacts?.slice(),
+    loadout:m.loadout&&{...m.loadout},foe:pair(m.foe),tower:pair(m.tower),
+    path:m.path.map(v=>v.clone()),rotation:m.rotation.clone(),ships:m.ships?.map(pair),rockets:m.rockets.map(pair),bomb:pair(m.bomb)};
+  for(const k of missionValues)op[k]=m[k];
+  const sky={};
+  for(const k of colors)sky[k]=w[k].clone();
+  for(const k of weatherValues)sky[k]=w[k]||0;
+  return {jet,op,sky,flash,t:timeAt(f)};
+}
+function transition(out,a,b,t){
+  if(!a)return null;
+  if(!out||out.store!==a.store||out.serial!==a.serial)out=pair(a);
+  if(a.hdg!=null)Object.assign(out,{hdg:a.hdg,disabled:a.disabled,hitTime:a.hitTime});
+  const next=b&&b.serial===a.serial&&b.store===a.store&&(b.age==null||b.age>=a.age)&&a.pos.distanceToSquared(b.pos)<600*600?b:a;
+  if(a.rot)out.rot.slerpQuaternions(a.rot,next.rot,t);
+  out.pos.lerpVectors(a.pos,next.pos,t);
+  if(a.age!=null)out.age=blend(a.age,next.age,t);
+  return out;
+}
+function notes(a,b){
+  if(!a)return '';
+  const j=b.jet,k=a.jet;
+  if(!k.crashed&&j.crashed)return 'Impact';
+  if(b.op.loadout?.droppedAt>=0&&a.op.loadout?.droppedAt<0)return 'Tanks away';
+  if(b.op.shots>a.op.shots)return b.op.id===5||b.op.air?'Launch':'Release';
+  if(a.op.loadout?.reloadAt&&b.op.loadout?.reloadAt===0)return 'Reload';
+  if(b.op.burst&&(b.op.burstTime!==a.op.burstTime||!a.op.burst))return 'Miss';
+  if(b.op.blastAge<a.op.blastAge&&b.op.id===5&&b.op.groundBlast)return 'Drone impact';
+  if(b.op.blastAge<a.op.blastAge||b.op.impacts?.at(-1)?.time>a.jet.time)return 'Hit';
+  if(b.op.incoming&&!a.op.incoming)return 'Incoming';
+  if(b.op.dodges>a.op.dodges)return 'Dodge';
+  if(b.op.tags>a.op.tags)return 'Tagged';
+  if(b.op.flares?.at(-1)?.time>a.jet.time)return 'Flares';
+  if(j.boomAge<k.boomAge)return 'Mach 1';
+  if(!k.grounded&&j.grounded)return 'Touchdown';
+  if(k.grounded&&!j.grounded)return 'Liftoff';
+  if(b.flash>.3&&a.flash<b.flash)return 'Lightning';
+  if(j.losses>k.losses)return 'Damage';
+  if(j.panels>k.panels&&!k.panels)return 'Wing skin';
+  if(!k.flameout&&j.flameout)return 'Flameout';
+  if(k.flameout&&!j.flameout)return 'Relight';
+  if(j.g>=7&&k.g<7)return 'High G';
+  if(b.op.id===6&&b.op.phase===2&&a.op.phase!==2)return 'Photo';
+  return '';
+}
+export function recorder(){
+  const ring=Array(capacity);
+  let first=0,n=0;
+  const get=i=>ring[(first+i)%capacity];
+  const movie={jet:{pos:position(),rot:new Quaternion(),forward:position(),right:position(),up:position()},
+    op:{rotation:new Quaternion(),path:[],rockets:[]},sky:weather(0)};
+  function record(f,m,w,flash,force=false){
+    const t=timeAt(f),prev=n?get(n-1):null;
+    if(prev&&t<=prev.t)return;
+    if(prev&&!force&&t-prev.t<.039&&prev.jet.crashed===f.crashed&&prev.jet.boomAge<=f.boomAge&&
+      prev.op.loadout?.droppedAt===m.loadout?.droppedAt&&prev.op.loadout?.reloadAt===m.loadout?.reloadAt&&
+      prev.op.air===m.air&&prev.op.manualShots?.length===m.manualShots?.length&&prev.jet.waveTime===f.waveTime&&
+      prev.op.incoming===m.incoming&&prev.op.flares===m.flares&&
+      prev.jet.skinMask===f.skinMask&&prev.jet.brakeMask===f.brakeMask&&
+      flash<=prev.flash&&prev.op.shots===m.shots&&f.panels===prev.jet.panels&&f.losses===prev.jet.losses&&prev.op.blastAge<=m.blastAge&&f.grounded===prev.jet.grounded)return;
+    while(n&&(n===capacity||get(0).t<t-limit)){ring[first]=undefined;first=(first+1)%capacity;n--}
+    const now=snapshot(f,m,w,flash);
+    now.note=notes(prev,now);
+    ring[(first+n++)%capacity]=now;
+  }
+  function events(){
+    const found=[];
+    for(let i=1;i<n;i++){
+      const p=get(i);
+      if(p.note&&(!found.length||p.note!==found.at(-1).name||p.t-found.at(-1).t>1.12))found.push({t:p.t,name:p.note});
+    }
+    return found;
+  }
+  function sample(now){
+    if(!n)return null;
+    let low=0,high=n-1;
+    while(low<high){
+      const i=(low+high+1)>>1;
+      if(get(i).t<=now)low=i;else high=i-1;
+    }
+    const a=get(low),b=get(Math.min(n-1,low+1)),t=clamp((now-a.t)/Math.max(.0001,b.t-a.t));
+    const {jet:f,op:m,sky:w}=movie;
+    for(const k of discrete)f[k]=a.jet[k];
+    for(const k of continuous)f[k]=blend(a.jet[k],b.jet[k],t);
+    f.ground=a.jet.ground;f.boomAge=a.jet.boomAge+t*(b.jet.time-a.jet.time);
+    f.pos.lerpVectors(a.jet.pos,b.jet.pos,t);
+    f.rot.slerpQuaternions(a.jet.rot,b.jet.rot,t);
+    f.forward.set(0,0,-1).applyQuaternion(f.rot);
+    f.right.set(1,0,0).applyQuaternion(f.rot);
+    f.up.set(0,1,0).applyQuaternion(f.rot);
+    f.elevation=Math.asin(clamp(f.forward.y,-1,1));
+    f.bank=Math.atan2(-f.right.y,f.up.y);
+    f.heading=Math.atan2(f.forward.x,-f.forward.z);
+    for(const k of colors)w[k].copy(a.sky[k]).lerp(b.sky[k],t);
+    for(const k of weatherValues)w[k]=blend(a.sky[k],b.sky[k],t);
+    w.sun.normalize();
+    for(const k of missionValues)m[k]=a.op[k];
+    m.drop=a.op.drop;m.prediction=a.op.prediction;m.impacts=a.op.impacts;
+    if(a.op.manualShots?.length){
+      const current=m.manualShots||[];
+      m.manualShots=a.op.manualShots.map(shot=>transition(current.find(p=>p.serial===shot.serial),shot,b.op.manualShots?.find(p=>p.serial===shot.serial),t));
+    }else m.manualShots=null;
+    m.loadout=f.loadout=a.op.loadout&&{...a.op.loadout};
+    if(a.op.loadout?.droppedAt!==b.op.loadout?.droppedAt)f.fuel=a.jet.fuel;
+    m.foe=transition(m.foe,a.op.foe,b.op.foe,t);
+    m.tower=transition(m.tower,a.op.tower,b.op.tower,t);
+    m.path=a.op.path;
+    for(const k of ['target','sensor','blast','burst','lead']){
+      const x=a.op[k],y=b.op[k];
+      m[k]=x?(m[k]||position()).lerpVectors(x,y&&x.distanceToSquared(y)<40000?y:x,t):null;
+    }
+    m.rotation.slerpQuaternions(a.op.rotation,b.op.rotation,t);
+    m.blastAge=a.op.blastAge+(b.jet.time-a.jet.time)*t;
+    m.rockets.length=a.op.rockets.length;
+    for(let i=0;i<m.rockets.length;i++)m.rockets[i]=transition(m.rockets[i],a.op.rockets[i],b.op.rockets[i],t);
+    if(a.op.ships){
+      m.ships??=[];
+      m.ships.length=a.op.ships.length;
+      for(let i=0;i<a.op.ships.length;i++)m.ships[i]=transition(m.ships[i],a.op.ships[i],b.op.ships?.[i],t);
+    }else m.ships=null;
+    m.bomb=transition(m.bomb,a.op.bomb,b.op.bomb,t);
+    movie.flash=blend(a.flash,b.flash,t);movie.t=now;
+    return movie;
+  }
+  return {record,sample,events,trace(start,end,visit){
+      for(let i=0;i<n;i++){const entry=get(i);if(entry.t>end)break;if(entry.t>=start)visit(entry.jet,entry.sky)}
+    },clear(){ring.fill(undefined);first=n=0},
+    get start(){return n?get(0).t:0},get end(){return n?get(n-1).t:0}};
+}

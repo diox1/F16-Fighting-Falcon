@@ -1,0 +1,338 @@
+// Optional, independent free-flight practice contacts. A tag is a point
+// for the other jet, never aircraft damage or a mission-ending condition.
+import {contact} from './contact.js';
+import {survey} from './payload.js';
+import {Euler} from './three.module.js';
+import {clamp,damp,position,NM} from './flight.js';
+import {aimAt,flyMissile,launch,visible} from './operations.js';
+import {releaseCue,flyBomb,sail} from './drops.js';
+import {registerImpact} from './practice.js';
+import {damageReporter} from './ga-damage.js';
+
+const {abs,sin,cos,atan2,hypot,min,max}=Math;
+const delta=position(),probe=position(),pose=new Euler(0,0,0,'YXZ');
+const horizontal=(a,b)=>hypot(a.x-b.x,a.z-b.z);
+const angle=a=>atan2(sin(a),cos(a));
+const ammo=(m,air)=>m.loadout?.[air?'missiles':'bombs']||0;
+function select(m,air){
+  m.air=air;m.observing=false;m.target=m.sensor=m.lead=m.drop=null;
+  m.aim=m.ratio=0;m.ready=m.action=false;m.button=m.code=m.text='';
+}
+export function configureSandbox(m,settings={}){
+  if(m.id!==0)return m;
+  const enemies=!!settings.enemies,targets=!!settings.targets;
+  if(m.enemies===enemies&&m.targets===targets)return m;
+  m.enemies=enemies;m.targets=targets;m.sandbox=enemies||targets;
+  m.kills??=0;m.hits??=0;m.dodges??=0;m.tags??=0;
+  m.threat??=0;m.switchTarget=false;
+  m.flares??=[];m.incoming??=null;
+  if(!enemies){
+    m.foe=null;m.rockets.length=0;m.threat=m.nextJet=0;
+    m.flares=[];m.incoming=null;
+  }
+  if(!targets){m.ships=m.tower=m.site=m.bomb=m.drop=null;m.nextSite=0}
+  if(!m.sandbox){m.blast=null;m.blastAge=Infinity}
+  if(!m.freeAim&&!m.rockets.length&&!m.bomb)select(m,enemies);
+  return m;
+}
+
+// The first jet enters just off the nose, subsequent passes from either
+// flank. Check sight lines to avoid putting a ridge between both aircraft.
+function spawnJet(f,m,ground){
+  const side=(m.passes||0)%2?-1:1;
+  m.passes=(m.passes||0)+1;
+  const flank=m.passes===1?.067:.39+.1*cos(m.passes*2.7);
+  const range=3280+504*sin(m.passes*2.1);
+  let score=Infinity,hdg=0;
+  const pos=position();
+  for(const k of [1,-1,0,2,-2,3,-3]){
+    const h=f.heading+side*(flank+.093*k);
+    const x=sin(h),z=-cos(h);
+    let y=max(180,f.alt+clamp(f.forward.y*range,-450,450)+side*48);
+    for(let j=1;j<=30;j++){
+      const u=j/24;
+      const floor=ground(f.pos.x+x*range*u,f.pos.z+z*range*u);
+      y=max(y,f.alt+(floor+min(160,95*u)-f.alt)/min(u,1));
+    }
+    const cost=y+abs(k-1)*90;
+    if(cost<score){
+      score=cost;hdg=h;pos.set(f.pos.x+x*range,min(y,max(4300,f.alt+800)),f.pos.z+z*range);
+    }
+  }
+  // Enter on a closing course. Give the pilot time to look around
+  // before the jet can build a lock of its own.
+  hdg+=Math.PI+(m.passes===1?0:side*.19);
+  m.foe={pos,hdg,side,age:0,turn:0,pitch:0,speed:clamp(f.speed-19,152,595),scan:0,floor:0,cool:10,evasion:0,breakAge:10,breakSide:side};
+  m.threat=0;
+}
+function flyJet(f,m,dt,play,toast,ground){
+  const j=m.foe,p=j.pos;
+  j.age+=dt;
+  const d=horizontal(f.pos,p),bearing=atan2(f.pos.x-p.x,p.z-f.pos.z);
+  const error=angle(bearing-j.hdg);
+  // Stay fast in a tail chase. When the pilot falls off the tail, roll
+  // back in for a tag instead of leading them away at full throttle.
+  const ahead=(p.x-f.pos.x)*f.forward.x+(p.z-f.pos.z)*f.forward.z;
+  const pursued=ahead>d*.98&&cos(error)<-.52;
+  const chase=j.age>6.4&&d>370&&!(pursued&&j.age<11.5);
+  // Start a climbing break on the lock tone. The pursuer must follow
+  // the crossing contact to retain the lock.
+  j.breakAge+=dt;
+  const evading=j.breakAge<2.8;
+  const evade=evading?j.breakSide*min(.6,83/j.speed)*(j.breakAge<1.84?1:-.82):0;
+  const turnLimit=min(.39,101/j.speed);
+  const rate=evading?evade:chase?clamp(error*1.43,-turnLimit,turnLimit):.124*j.side*sin(j.age*1.15+.3);
+  j.turn=damp(j.turn,rate,evading?7.2:2.7,dt);
+  j.hdg+=j.turn*dt;
+  // Approach at a small speed difference, then defend the gap when a
+  // faster pursuer closes. A hard reversal trades speed for turn radius.
+  const pressure=clamp((1150-d+3*max(0,f.speed-j.speed))/700);
+  const pace=evading?f.speed+48:chase?f.speed*(1.14-.27*clamp((abs(error)-.65)/2)):
+    f.speed-19+pressure*58;
+  const speed=damp(j.speed,clamp(pace,152,625),evading||pressure>.15?1.36:.96,dt);
+  j.speed+=clamp(speed-j.speed,-42*dt,34*dt);
+  const x=sin(j.hdg),z=-cos(j.hdg);
+  j.scan-=dt;
+  if(j.scan<=0){
+    j.scan=.12;j.floor=-.65;
+    for(let i=1;i<=14;i++){
+      const s=i*75;
+      j.floor=max(j.floor,atan2(ground(p.x+x*s,p.z+z*s)+125-p.y,s));
+    }
+  }
+  const climb=atan2(max(155,f.alt+80*sin(.5*j.age))-p.y,max(540,d));
+  j.pitch=damp(j.pitch,clamp(max(j.floor,evading?(j.breakAge<1.64?.22:-.13):climb),-.47,.78),2.95,dt);
+  const step=j.speed*dt;
+  p.x+=x*step*cos(j.pitch);p.z+=z*step*cos(j.pitch);
+  p.y=max(p.y+step*sin(j.pitch),ground(p.x,p.z)+72,95);
+  m.rotation.setFromEuler(pose.set(j.pitch,-j.hdg,-Math.atan(j.turn*j.speed/9.81)));
+  j.cool-=dt;
+  if(f.grounded||m.incoming)return;
+  // The wings have to turn the flight path. Rolling in place alone
+  // does not break a track.
+  const breaking=abs(f.g*sin(f.bank))>1.5||f.g>4.5||f.g<-1.25;
+  j.evasion=j.warning&&breaking?j.evasion+dt:0;
+  if(j.evasion>.42)j.cool=1.4;
+  const tracking=!evading&&chase&&j.cool<=0&&abs(error)<.31&&d<2450&&abs(p.y-f.alt)<.34*d&&visible(p,f.pos,ground);
+  const prior=m.threat;
+  m.threat=clamp(prior+dt*(tracking?.29:-.92));
+  if(!j.warning&&m.threat>=.32){j.warning=true;play('alert')}
+  if(m.threat===1){
+    j.cool=6;j.warning=false;m.threat=0;
+    m.incoming={time:f.time,duration:clamp(p.distanceTo(f.pos)/680,2.25,3.5),
+      pos:p.clone(),origin:f.pos.clone(),course:f.forward.clone()};
+    play('alert');
+  }else if(j.warning&&m.threat===0){
+    j.cool=3;j.warning=false;m.dodges++;play('gate');
+    toast('Lock broken  ·  '+m.dodges+' dodged');
+  }
+}
+
+function defend(f,m,play,toast,ground){
+  const shot=m.incoming;
+  if(!shot||f.time<shot.time)return;
+  if(f.time<shot.time+shot.duration){
+    // Require an active high-G break for every pair during a confirmed
+    // lock. Keep release poses and the array immutable for replay.
+    const hard=f.g>=6||f.g<=-2.6;
+    const since=f.time-(m.flares.at(-1)?.time??-Infinity);
+    if(hard&&since>=1.05){
+      m.flares=[...m.flares,{time:f.time,pos:f.pos.clone(),vel:f.forward.clone().multiplyScalar(f.speed),
+        right:f.right.clone(),up:f.up.clone(),forward:f.forward.clone()}];
+    }
+    return;
+  }
+  // A training shot follows the course at launch. A loaded turn leaves
+  // less room for a final correction, but the jet still has to move
+  // clear of that course. A last-instant roll is too late.
+  const offset=delta.subVectors(f.pos,shot.origin);
+  const miss=offset.addScaledVector(shot.course,-offset.dot(shot.course)).length();
+  const pairs=m.flares.filter(pair=>pair.time>=shot.time).length;
+  const load=max(abs(f.g*sin(f.bank))-1.1,abs(f.g)-1.8);
+  const radius=shot.duration*(17-14.5*clamp(load/1.25))*(pairs>1?.5:pairs?.7:1);
+  m.incoming=null;
+  if(miss>=radius||!visible(shot.pos,f.pos,ground)){
+    m.dodges++;play('gate');
+    toast('Shot evaded  ·  '+m.dodges+' dodged');
+  }else{
+    m.tags++;toast('Tagged by jet  ·  '+m.tags);
+  }
+}
+
+// Pick a clear stretch of sea or a small, reasonably level shoulder.
+// Do not place a practice installation on the runway or among the towns.
+function spawnSite(f,m,ground){
+  let best=Infinity,site=null;
+  const side=(m.sites||0)%2?1:-1;
+  m.sites=(m.sites||0)+1;
+  const approach=m.sites===1?0:.54+.08*cos(m.sites*2.1);
+  for(const dist of [4630,3840,5480,3010,6100]){
+    for(let i=0;i<23;i++){
+      const turn=side*(i%2?1:-1)*Math.ceil(i/2)*.073;
+      const hdg=f.heading+approach*side+turn,x=f.pos.x+sin(hdg)*dist,z=f.pos.z-cos(hdg)*dist;
+      const cost=abs(turn)*460+abs(dist-4630)*.062;
+      if(cost>=best)continue;
+      const y=ground(x,z),sea=y<0;
+      if(sea?y>-6:y<16||x>-350&&x<3700&&z>-7800&&z<8300)continue;
+      let slope=0;
+      for(const dx of [-1,0,1])for(const dz of [-1,0,1]){
+        const h=ground(x+dx*(sea?105:15),z+dz*(sea?105:15));
+        slope=max(slope,sea?(h>-4?Infinity:0):abs(h-y));
+      }
+      if(slope>10)continue;
+      probe.set(x,max(0,y)+(sea?18:23),z);
+      const score=cost+11*slope+(!visible(f.pos,probe,ground,72)?600:0)+max(0,probe.y+65-f.alt)*.27;
+      if(score<best){
+        best=score;
+        site={pos:position(x,max(0,y),z),aim:probe.clone(),hdg:hdg+.75,disabled:false,hitTime:-90,sea};
+      }
+    }
+  }
+  m.site=site;m.ships=site?.sea?[site]:null;m.tower=site&&!site.sea?site:null;
+  m.nextSite=f.time+3;
+}
+
+function impact(f,m,hit,play,toast){
+  const bomb=m.bomb;
+  m.bomb=null;m.rockets.length=0;m.ready=false;m.aim=0;
+  if(!hit){m.code='MISS';m.text=bomb?'Missed  ·  Circle back':'Shot missed  ·  Reacquire';toast(m.text);return}
+  m.blast=(bomb?.pos||m.target).clone();m.blastAge=0;m.groundBlast=!m.air;
+  if(m.air){
+    if(m.foe?.pos===m.target)damageReporter(m)?.('air');
+    m.foe=null;m.nextJet=f.time+4.6;m.threat=0;m.kills++;
+  }else{
+    // A manual projectile can have reached this same site first.
+    if(!m.site.disabled)damageReporter(m)?.(m.site.sea?'ship':'radar');
+    m.site.disabled=true;m.site.hitTime=f.time;m.hits++;
+  }
+  m.target=null;m.sensor=m.blast;m.code='HIT';m.text=m.air?'Jet down':'Target disabled';
+  m.ratio=1;if(m.air)play('splashDrone');toast(m.text);
+}
+
+function engage(f,m,dt,play,toast,ground){
+  const air=m.air,jet=m.foe?.pos,site=m.site&&!m.site.disabled?m.site.aim:null;
+  m.target=(air?jet:site)||null;m.lead=(air?site:jet)||null;
+  const acquired=m.ready;
+  m.button='';m.ready=false;m.sensor=null;
+  if(!m.target){
+    m.aim=0;m.ratio=0;m.code='SCAN';m.text=air?'Scanning for jets':'Scanning for targets';
+    return;
+  }
+  const p=m.target,d=f.pos.distanceTo(p),range=horizontal(p,f.pos);
+  const camera=survey(f),empty=!ammo(m,air);
+  const facing=air?delta.subVectors(p,f.pos).normalize().dot(f.forward):0;
+  const framed=camera&&(air?d<2.1*NM&&facing>.9:range<5.5*NM);
+  if(framed&&visible(f.pos,p,ground,air?32:72))m.sensor=p;
+  // Camera-only tracking can identify a contact without arming a weapon.
+  if(empty&&camera){
+    m.code='R-3';m.drop=null;m.aim=m.ratio=0;
+    m.text=m.sensor?'R-3  ·  '+(air?'Jet':m.site.sea?'Ship':'Radar')+' in view':'R-3  ·  Keep contact in view';
+    return;
+  }
+  if(!air){
+    const far=range>4.2*NM;
+    const cue=empty?'No bombs':far?'Close in':f.alt-p.y<70?'Climb above target':
+      f.alt-p.y>2450?'Descend closer to target':!(framed?m.sensor:visible(f.pos,p,ground,72))?'Terrain masking target':'';
+    if(empty){m.text=cue;m.code='OUT';m.drop=null;m.aim=m.ratio=0;return}
+    if(!cue)m.sensor=p;
+    m.button='Release';m.ready=acquired;
+    releaseCue(f,m,play,cue);
+    m.ratio=m.aim;
+    if(m.action){
+      if(m.ready)launch(f,m,false,play);
+      else toast(cue||'Wait for the green release cue');
+    }
+    return;
+  }
+  const aligned=facing>(acquired?.989:.9945);
+  const close=d<225,far=d>1.17*NM;
+  const seen=aligned&&!far&&(framed?!!m.sensor:visible(f.pos,p,ground,32));
+  if(seen&&!empty)m.sensor=p;
+  const cue=empty?'No missiles':far?'Close in':close?'Circle back':
+    !aligned?'Turn toward jet':!seen?'Terrain masking target':'';
+  if(!empty)m.button='Fire';
+  aimAt(f,m,dt,!cue,1.82,play);
+  if(m.ready&&!acquired&&m.foe.breakAge>=3.65){
+    const j=m.foe;
+    j.breakAge=0;
+    j.breakSide=abs(j.turn)>.23?-Math.sign(j.turn):sin(j.hdg-f.heading)>=0?1:-1;
+    j.scan=0;
+  }
+  m.ratio=m.aim;m.code=empty?'OUT':m.ready?'LOCK':'SEEK';
+  m.text='Jet  ·  '+(cue||(m.ready?'Locked  ·  Fire':'Hold for lock'));
+  if(m.action){
+    if(m.ready)launch(f,m,air,play);
+    else toast(cue||'Hold for lock');
+  }
+}
+
+export function sandbox(f,m,dt,play,toast,ground){
+  m.blastAge+=dt;
+  if(m.bombMiss)m.burstAge+=dt;
+  const ship=m.site;
+  if(ship?.sea){
+    if(!ship.disabled&&ground(ship.pos.x+110*sin(ship.hdg),ship.pos.z-110*cos(ship.hdg))>-4)ship.speed=0;
+    sail(ship,dt,f.time);
+  }
+  const flying=m.rockets.length||m.bomb;
+  if(m.flares.length&&f.time-m.flares[0].time>5)m.flares=m.flares.filter(pair=>f.time-pair.time<=5);
+  if(f.grounded){
+    m.incoming=null;m.threat=0;
+    if(m.foe){m.foe.warning=false;m.foe.evasion=0}
+  }
+  if(f.grounded&&!flying){
+    m.button='';m.text='Take off to begin';m.ready=false;m.aim=m.ratio=m.threat=0;
+    m.sensor=m.drop=null;m.action=m.switchTarget=false;return;
+  }
+  if(m.enemies){
+    if(!m.rockets.length&&m.foe&&m.foe.pos.distanceTo(f.pos)>6900){m.foe=null;m.threat=0}
+    if(!m.foe&&f.time>=(m.nextJet||0))spawnJet(f,m,ground);
+    if(m.foe)flyJet(f,m,dt,play,toast,ground);
+    if(!f.grounded)defend(f,m,play,toast,ground);
+    if(m.foe&&contact(f,m,m.foe,dt,play,toast)){
+      m.foe=null;m.nextJet=f.time+5;m.threat=0;
+      if(m.air){m.target=null;m.sensor=m.blast}else m.lead=null;
+      if(m.bomb)m.sensor=m.target;
+      m.switchTarget=false;
+      return;
+    }
+  }
+  if(m.targets&&!m.bomb&&f.time>=(m.nextSite||0)&&(!m.site||
+    (m.site.disabled?f.time-m.site.hitTime>6:horizontal(m.site.pos,f.pos)>9800)))spawnSite(f,m,ground);
+  if(m.freeAim){
+    m.action=m.switchTarget=false;
+    return;
+  }
+  if(flying){
+    const shot=m.bomb||m.rockets[0];
+    m.code='AWAY';m.text=m.bomb?'Bomb away':'Missile away';m.sensor=m.target;
+    if(m.bomb){
+      const result=flyBomb(f,m,dt,ground);
+      m.ratio=clamp(shot.age/shot.time);
+      m.text=shot.blind?'Guidance lost':shot.lost>.3?'Turn back to guide':
+        (shot.time-shot.age<2?'Bomb away':'Keep target ahead')+'  ·  '+max(0,shot.time-shot.age).toFixed(1)+' s';
+      if(result)impact(f,m,result==='hit',play,toast);
+    }else{
+      const result=flyMissile(f,m,dt,ground);
+      m.ratio=clamp(shot.age/5);
+      if(result==='miss'){
+        // Bomb hits and misses already go through pressure(). A guided
+        // missile striking the terrain needs the same site as a manual one.
+        if(shot.groundHit)registerImpact(f,m,shot,ground,toast);
+        play('airBurst');
+      }
+      if(result)impact(f,m,result==='hit',play,toast);
+    }
+  }else if(!m.target&&m.blastAge<2.35&&!m.switchTarget){
+    m.sensor=m.blast;
+  }else{
+    if(m.enemies&&m.targets){
+      const observe=m.switchTarget&&survey(f),auto=!ammo(m,m.air)&&!(m.observing&&survey(f));
+      if(observe||(auto||m.switchTarget)&&ammo(m,!m.air)){
+        select(m,!m.air);m.observing=observe&&!ammo(m,m.air);play('select');
+      }else if(m.switchTarget)toast(m.air?'No bombs':'No missiles');
+    }
+    engage(f,m,dt,play,toast,ground);
+  }
+  m.action=m.switchTarget=false;
+}

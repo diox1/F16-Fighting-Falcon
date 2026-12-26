@@ -1,0 +1,256 @@
+// Same-origin room protocol. Public discovery has no credentials. A single
+// authenticated response stream carries room changes and shared snapshots.
+export const scenarios={low:'Low altitude',high:'High altitude',sea:'Open sea'};
+export const defaultSeparation=8000;
+export const separations=[2000,4000,8000,12000,16000,24000];
+export const defaultAI={aiCount:0,aiRespawn:5};
+export const respawnTimes=[0,3,5,10,15,30,60,120];
+
+// Decode the opt-in compact-1 layout from server/frames.mjs. All numbers
+// and vectors use the original JSON precision and no previous frame.
+export function unpackFrame([match,time,blue,red,rows,rounds,log,won]){
+  const idAt=ref=>typeof ref==='number'?rows[ref][0]:ref;
+  const actors=rows.map(([id,name,flags,pos,rot,speed,burner,gear,life,respawn,target,lock,cooldown,kills,deaths,ammo,service,refills])=>({
+    id,name,team:flags&1?'red':'blue',npc:!!(flags&2),pos,rot,speed,burner,gear,
+    alive:!!(flags&4),life,respawn,target:idAt(target),lock,cooldown,kills,deaths,
+    ...(ammo==null?{}:{ammo,service,refills})
+  }));
+  const shots=rounds.map(([id,from,to,pos,rot])=>({id,from:idAt(from),to:idAt(to),pos,rot}));
+  const events=log.map(([id,time,type,from,to,pos])=>({id,time,type,from:idAt(from),to:idAt(to),pos}));
+  const frame={match,time,actors,shots,events,scores:{blue,red}};
+  if(won===true)frame.won=true;
+  return frame;
+}
+
+const lerp=(a,b,t)=>a+(b-a)*t;
+function interpolate(a,b,t){
+  if(!a||a.life!==b.life||a.alive!==b.alive)return b;
+  const pos=b.pos.map((x,i)=>lerp(a.pos[i],x,t));
+  // q and -q describe the same rotation. Interpolate the short way.
+  const sign=a.rot.reduce((dot,x,i)=>dot+x*b.rot[i],0)<0?-1:1;
+  const rot=b.rot.map((x,i)=>lerp(a.rot[i]*sign,x,t)),length=Math.hypot(...rot)||1;
+  return {...b,pos,rot:rot.map(x=>x/length)};
+}
+
+const tidy=text=>text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').trim();
+export function createMultiplayer({onRoom=()=>{},onFrame=()=>{},onChat=()=>{},onError=()=>{},onExit=()=>{},base='/multiplayer/'}={}){
+  const root=base.replace(/\/*$/,'/');
+  let session=null,pending=null;
+  const net={id:null,pin:null,room:null,frame:null,queue:null,messages:[],
+    list:async()=> (await request('list')).rooms,
+    create(name,{aiCount=defaultAI.aiCount,aiRespawn=defaultAI.aiRespawn,...options}={}){
+      const room={separation:defaultSeparation,...options,name};
+      if(room.mode!=='teams')Object.assign(room,{aiCount,aiRespawn});
+      return enter('create',room);
+    },
+    join:(name,code,pin='')=>enter('join',{name,code:code.trim().toUpperCase(),pin}),
+    wait:()=>resume('wait'),
+    claim:()=>resume('claim'),
+    configure:change=>command('configure',change),
+    move:(id,team)=>command('move',{id,team}),
+    start:()=>command('start',{}),
+    lobby:()=>command('lobby',{}),
+    fire:target=>command('fire',{target,life:me()?.life}),
+    send,sample,spawn,leave,chat
+  };
+  const me=()=>net.frame?.actors.find(a=>a.id===net.id);
+  async function request(path,body,s,stream=false){
+    const headers={};
+    if(stream)headers['X-Falcon-Frames']='compact-1';
+    if(s)headers.Authorization='Bearer '+s.token;
+    if(body)headers['Content-Type']='application/json';
+    // Allow the service's HttpOnly identity cookie. Never follow redirects
+    // carrying private membership credentials or a submitted room PIN.
+    const options={method:body?'POST':'GET',headers,cache:'no-store',credentials:'same-origin',redirect:'error',
+      signal:stream?s.abort.signal:AbortSignal.timeout(path==='state'?2500:9000)};
+    if(body)options.body=JSON.stringify(body);
+    if(path==='leave'||path==='cancel')options.keepalive=true;
+    const res=await fetch(root+path,options);
+    if(stream&&res.ok)return res;
+    if(res.status===204)return;
+    const data=await res.json().catch(()=>null);
+    if(!res.ok||!data){
+      const err=new Error(data?.error||'Multiplayer service unavailable');
+      err.status=res.status;throw err;
+    }
+    return data;
+  }
+  async function chat(text,channel='global'){
+    if(!session||!net.room)throw new Error('Join a room first');
+    text=typeof text==='string'?tidy(text):'';
+    if(!text||text.length>240)throw new Error('Enter a message of up to 240 characters.');
+    if(channel!=='global'&&channel!=='team')throw new Error('Choose Global or Team.');
+    if(/[?#&]pin=\d{4}/i.test(text))throw new Error('Keep private invite links out of chat.');
+    return request('chat',{text,channel},session);
+  }
+  const team=()=>net.room?.players.find(p=>p.id===net.id)?.team;
+  function receiveChat(message){
+    const history=message.type==='history',next=history?[]:net.messages.slice();
+    for(const m of history?message.messages:[message.message]){
+      if(!m||m.blocked||!net.room||m.code!==net.room.code||m.id==null||
+         typeof m.text!=='string'||typeof m.name!=='string'||next.some(old=>old.id===m.id))continue;
+      if(m.channel!=='global'&&(m.channel!=='team'||!m.team||m.team!==team()))continue;
+      next.push({id:m.id,at:m.at,code:m.code,pilot:m.pilot,channel:m.channel,team:m.team,
+        text:tidy(m.text).slice(0,240),name:tidy(m.name).slice(0,20)});
+    }
+    if(!history&&next.length===net.messages.length)return;
+    net.messages=next.slice(-60);
+    onChat(net.messages,history?null:net.messages.at(-1));
+  }
+  function accept(s,message,admission){
+    if(s!==session)return;
+    if(message.type==='removed'){
+      clear(s,'removed');onError(new Error(typeof message.message==='string'?tidy(message.message).slice(0,240):'Removed from the room.'));
+      return;
+    }
+    if(message.type==='chat'||message.type==='history')return receiveChat(message);
+    const {room,pin}=message;
+    const frame=message.compact?unpackFrame(message.compact):message.frame;
+    if(room&&(!net.room||room.version>net.room.version)){
+      if(room.phase!==net.room?.phase||room.match!==net.room.match){
+        s.previous=net.frame=null;s.sent=-Infinity;
+      }
+      net.pin=room.admin===net.id?pin??null:null;
+      const previous=team();
+      net.room=room;
+      if(previous!==team())net.messages=net.messages.filter(m=>m.channel==='global');
+      onRoom(room,admission);
+    }
+    if(frame&&frame.match===net.room?.match&&net.room.phase==='playing'&&
+       (!net.frame||frame.time>net.frame.time||frame.time===net.frame.time&&frame.won&&!net.frame.won)){
+      s.previous=net.frame;s.received=performance.now();net.frame=frame;
+      onFrame(frame);
+    }
+  }
+  async function listen(s){
+    let delay=300;
+    while(session===s){
+      try{
+        const response=await request('stream',null,s,true);
+        const reader=response.body.getReader(),decoder=new TextDecoder();
+        let pending='';
+        while(session===s){
+          const {done,value}=await reader.read();
+          if(done)break;
+          pending+=decoder.decode(value,{stream:true});
+          let i;
+          while((i=pending.indexOf('\n'))>=0){
+            const line=pending.slice(0,i);pending=pending.slice(i+1);
+            if(line){accept(s,JSON.parse(line));delay=300}
+          }
+        }
+      }catch(error){
+        if(session!==s)return;
+        if(error.status===401||error.status===404){
+          clear(s,'disconnected',error.status);onError(new Error('Disconnected from the room. Join again.'));return;
+        }
+      }
+      if(session!==s)return;
+      await new Promise(resolve=>setTimeout(resolve,delay));
+      delay=Math.min(delay*2,3500);
+    }
+  }
+  function forgetTicket(){
+    globalThis.removeEventListener?.('pagehide',leave);
+    net.queue=pending=null;
+  }
+  async function enter(path,body){
+    if(session||pending)throw new Error('Leave the current room or queue first');
+    pending={token:null,busy:false};
+    globalThis.addEventListener?.('pagehide',leave);
+    return admit(path,body,pending);
+  }
+  async function resume(path){
+    if(!pending?.token)throw new Error('No active place in the queue');
+    if(pending.busy)throw new Error('A queue request is still pending');
+    return admit(path,{},pending);
+  }
+  // Keep the queue credential private. A Back or Cancel action detaches
+  // this attempt immediately, even while its first response is in flight.
+  async function admit(path,body,ticket){
+    ticket.busy=true;
+    try{
+      const data=await request(path,body,ticket.token?ticket:null);
+      if(pending!==ticket){
+        if(data.room&&data.token)await request('leave',{},data).catch(()=>{});
+        else if(data.queue?.token&&!ticket.token)await request('cancel',{},data.queue).catch(()=>{});
+        return null;
+      }
+      if(data.queue?.token){
+        const {token,position,total,ready,remainingMs,retryMs,reason}=data.queue;
+        ticket.token=token;
+        net.queue={position,total,ready,remainingMs,retryMs,reason};
+        return path==='wait'?net.queue:null;
+      }
+      if(!data.room||!data.token||!data.id)throw new Error('Incomplete admission response');
+      net.queue=pending=null;
+      const s=session={token:data.token,seq:0,inflight:0,sent:-Infinity,abort:new AbortController()};
+      net.id=data.id;
+      accept(s,data,path);listen(s);
+      return net.room;
+    }catch(error){
+      if(pending!==ticket)return null;
+      if(!ticket.token||[401,404,410].includes(error.status))forgetTicket();
+      throw error;
+    }finally{ticket.busy=false}
+  }
+  function clear(s,reason,status){
+    if(session!==s)return;
+    globalThis.removeEventListener?.('pagehide',leave);
+    s.abort.abort();session=null;
+    net.frame=net.pin=net.id=net.room=null;
+    net.messages=[];
+    onExit(reason,status);
+  }
+  async function leave(event){
+    const reason=event?.type==='pagehide'?'page_exit':'leave';
+    if(pending){
+      const ticket=pending;
+      forgetTicket();
+      if(ticket.token)onExit(reason);
+      if(ticket.token)await request('cancel',{},ticket).catch(()=>{});
+      return;
+    }
+    const s=session;
+    if(!s)return;
+    clear(s,reason);
+    // If the tab or transport has already closed, the server's reconnect
+    // grace period removes the seat and promotes the next pilot.
+    await request('leave',{},s).catch(()=>{});
+  }
+  async function command(path,body){
+    const s=session;
+    if(!s)throw new Error('Join a room first');
+    const data=await request(path,{...body,match:net.room.match},s);
+    if(session!==s)return null;
+    if(data)accept(s,data);
+    return net.room;
+  }
+  function send(f,target=null){
+    const s=session,now=performance.now();
+    if(!s||net.room?.phase!=='playing'||net.frame?.won||s.inflight>=2||now-s.sent<75)return;
+    const actor=me();
+    if(actor&&!actor.alive)return;
+    s.sent=now;s.inflight++;
+    const body={match:net.room.match,life:actor?.life??1,seq:++s.seq,target,
+      pos:[f.pos.x,f.pos.y,f.pos.z].map(x=>Math.round(x*10)/10),
+      rot:[f.rot.x,f.rot.y,f.rot.z,f.rot.w].map(x=>Math.round(x*10000)/10000),
+      speed:Math.round(f.speed),gear:f.gear??0,burner:f.burner??0,crashed:!!(f.crashed||f.failure)};
+    request('state',body,s).catch(error=>{
+      if(session===s&&error.status===400&&!s.rejected){s.rejected=true;onError(error)}
+    }).finally(()=>s.inflight--);
+  }
+  function spawn(){
+    const start=net.room?.players.find(p=>p.id===net.id)?.spawn;
+    return start?{...start,pos:[...start.pos]}:null;
+  }
+  function sample(){
+    const b=net.frame,a=session?.previous;
+    if(!a||!b)return b;
+    const t=Math.min(1,(performance.now()-session.received)/Math.max(1,1000*(b.time-a.time)));
+    if(t>=1)return b;
+    return {...b,actors:b.actors.map(p=>interpolate(a.actors.find(x=>x.id===p.id),p,t)),
+      shots:b.shots.map(p=>interpolate(a.shots.find(x=>x.id===p.id),p,t))};
+  }
+  return net;
+}

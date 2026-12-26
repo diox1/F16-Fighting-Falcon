@@ -1,0 +1,275 @@
+import * as T from './three.module.js';
+import {clamp,DEG,RAD,NM,FT,headingText} from './flight.js';
+import {weaponLabel} from './payload.js';
+import {guidance,waypoint,waypointCue} from './navigation.js';
+
+// The same contour cuts the laminated combiner and the projection aperture.
+// The virtual image is at optical infinity. Each point on the pane selects
+// the projector ray from the moving design eye. Nothing is drawn off glass.
+export const glassOutline=[[-175,179],[-197,65],[-207,-168],[-166,-222],[-147,-230],
+  [147,-230],[166,-222],[207,-168],[197,65],[175,179]];
+const {sin,cos,atan2,abs,tan,round,max,min}=Math;
+// Reduce the instrument footprint without moving conformal cues.
+ // The product of layout scale and focal length stays in plate pixels.
+const layout=.84,focal=1390/layout,cx=448,cy=448;
+// A single-stroke vector character set. The generator traces both labels
+// and flight symbology with the same beam diameter. Each pair is an XY
+// point on the character grid, with spaces for pen-up transitions.
+const strokes={
+  0:'200207294967624020',1:'123039 1959',2:'0210506263080969',
+  3:'006034546567491907',4:'4950400666',5:'600004446667491907',
+  6:'50130407194967665505',7:'00606229',8:'140302105062635414 1406071959676654',
+  9:'65150302204062674919',A:'090320406369 0565',B:'09004062635404 5465674909',
+  C:'6250100207194967',D:'09004062674909',E:'60000969 0454',F:'600009 0454',
+  G:'62501002071949676535',H:'0009 0464 6069',I:'0060 3039 0969',
+  J:'106067491907',K:'0009 0660 2469',L:'000969',M:'0900356069',N:'09006960',
+  O:'200207294967624020',P:'09005062635505',Q:'200207294967624020 4669',
+  R:'09005062635505 3569',S:'625010020314556667591907',T:'0060 3039',
+  U:'000719596760',V:'003960',W:'00092935596960',X:'0069 6009',Y:'003560 3539',
+  Z:'00600969','-':'0565','.':'3938','+':'0565 3238','/':'0960','%':'0960 0002222000 4749696747',
+  ' ':''
+};
+for(const [glyph,trace] of Object.entries(strokes)){
+  strokes[glyph]=trace.split(' ').map(t=>Array.from(t,Number));
+}
+export function projector(deck){
+  const geo=new T.ShapeGeometry(new T.Shape(glassOutline.map(([x,y])=>new T.Vector2(x,-y))));
+  const panel=document.createElement('canvas');panel.width=panel.height=896;
+  const c=panel.getContext('2d',{alpha:false});
+  const tex=new T.CanvasTexture(panel);
+  tex.generateMipmaps=false;tex.minFilter=T.LinearFilter;tex.anisotropy=2;
+  const unis={imagePlane:{value:tex},gain:{value:1},sunBeam:{value:new T.Vector4()}};
+  const mat=new T.ShaderMaterial({
+    uniforms:unis,depthWrite:false,transparent:true,toneMapped:false,
+    blending:T.CustomBlending,blendSrc:T.OneFactor,blendDst:T.OneMinusSrcAlphaFactor,
+    vertexShader:`varying vec3 opticalRay;
+      varying vec2 plate;
+      varying vec3 paneNormal;
+      void main(){
+        vec4 p=modelMatrix*vec4(position,1.);
+        opticalRay=p.xyz-cameraPosition;
+        paneNormal=normalize(modelMatrix[2].xyz);
+        plate=position.xy/vec2(205.,229.);
+        gl_Position=projectionMatrix*viewMatrix*p;
+      }`,
+    fragmentShader:`uniform sampler2D imagePlane;
+      uniform float gain;
+      uniform vec4 sunBeam;
+      varying vec3 opticalRay,paneNormal;
+      varying vec2 plate;
+      void main(){
+        vec2 q=opticalRay.xy/max(.01,-opticalRay.z);
+        float r2=dot(plate,plate);
+        // Keep boresight registered. The wedge and curvature of the outer
+        // laminate bend peripheral tape strokes by a few projector pixels.
+        vec2 wedge=plate*vec2(.0044,.0038)*r2+vec2(.0018*plate.x*plate.y,-.0015*plate.x*plate.x);
+        vec2 uv=.5+q*1.551339+wedge*smoothstep(.014,.21,r2);
+        float mask=(1.-smoothstep(.285,.319,max(abs(q.x),abs(q.y))))*
+                   (1.-smoothstep(.82,1.64,r2));
+        // Reflected sunlight competes with the phosphor image. A wider
+        // scattering band follows the pilot's eye across the curved pane.
+        vec3 view=normalize(opticalRay);
+        vec3 reflected=reflect(view,normalize(paneNormal+vec3(plate*.017,0.)));
+        float spec=clamp(dot(reflected,sunBeam.xyz),0.,1.);
+        float glint=pow(spec,49.)+.54*pow(spec,388.);
+        float haze=pow(clamp(dot(view,sunBeam.xyz),0.,1.),14.);
+        float streak=reflected.y-.53*reflected.x-.27;
+        float spill=exp(-streak*streak*139.)*(.3+.7*abs(plate.x));
+        float glare=sunBeam.w*(.49*glint+.19*haze+.06*spill);
+        vec2 px=vec2(1./896.,0.);
+        vec3 beam=texture2D(imagePlane,uv).rgb;
+        float scatter=.25*(texture2D(imagePlane,uv+px*1.37).r+
+          texture2D(imagePlane,uv-px*1.37).r+texture2D(imagePlane,uv+px.yx*1.37).r+
+          texture2D(imagePlane,uv-px.yx*1.37).r);
+        // Restore contrast at the stroke edge after bilinear resampling.
+        // Local spread also gives the glass a little extra density around
+        // each glyph when seen against a very bright cloud.
+        // Keep scatter centred on each stroke. An offset second image
+        // can turn the closely spaced tape markings into two numbers.
+        float core=clamp(1.104*beam.r-.104*scatter,0.,1.);
+        float halo=max(0.,beam.g-beam.r);
+        float power=.90*mask*gain*(1.-.113*r2)*(1.-.29*glare);
+        vec3 glow=vec3(.012,.26,.076)*halo;
+        vec3 light=vec3(.059,.715,.126)*core+vec3(.128,.109,.134)*core*core+glow;
+        vec3 sheen=glare*vec3(.201,.187,.122)+spill*vec3(.008,.018,.021);
+        // Partial transmission lets the canopy reflection, scenery and
+        // the sunlit bevel remain visible even through the beam core.
+        float tint=.065*smoothstep(-.18,.87,plate.y);
+        float contrast=.584*core+.74*max(0.,scatter-.54*core)+.22*halo;
+        float coverage=min(.673,tint+.91*mask*contrast)*(1.-.25*glare);
+        gl_FragColor=vec4(light*power+sheen,coverage);
+      }`
+  });
+  const pane=new T.Mesh(geo,mat);
+  pane.position.z=14.1;pane.renderOrder=14;
+  pane.name='Collimated flight display';deck.add(pane);
+  const up=new T.Vector3(),ray=new T.Vector3(),axis=new T.Vector3(1,0,0);
+  const inverse=new T.Quaternion();
+  let lastFlight=null;
+  let last=-1,lastWarn='',lastMark;
+  function path(...p){
+    c.beginPath();c.moveTo(p[0],p[1]);
+    for(let i=2;i<p.length;i+=2)c.lineTo(p[i],p[i+1]);
+    c.stroke();
+  }
+  function circle(x,y,r){c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.stroke()}
+  function text(s,x,y,size=24){
+    s=String(s).toUpperCase();
+    if(!s)return;
+    if([...s].some(ch=>!strokes[ch])){
+      c.font='500 '+size+'px Mono, monospace';c.fillText(s,x,y);return;
+    }
+    const scale=size*.078,advance=scale*8.6;
+    x-=advance*(s.length-1)*.5+scale*3;y-=scale*4.5;
+    c.beginPath();
+    for(const ch of s){
+      for(const path of strokes[ch]){
+        if(!path.length)continue;
+        c.moveTo(x+scale*path[0],y+scale*path[1]);
+        for(let i=2;i<path.length;i+=2)c.lineTo(x+scale*path[i],y+scale*path[i+1]);
+      }
+      x+=advance;
+    }
+    c.stroke();
+  }
+  function tape(side,value,step,unit){
+    const x=side*252,y=-5,w=side<0?44:60;
+    const a=String(round(value));
+    c.strokeRect(x-w,y-19,2*w,38);
+    text(a,x,y,a.length>4?30:33);
+    text(unit,x,y+39,19);
+    for(let i=Math.floor(value/step)-5;i<=Math.ceil(value/step)+5;i++){
+      const v=i*step,dy=(value/step-i)*26;
+      if(v<0||abs(dy)<28||abs(dy)>136)continue;
+      path(side*193,y+dy,side*(i%2?207:218),y+dy);
+      if(!(i%2)&&(dy<0||dy>59))text(String(round(v/(side<0?10:100))),x,y+dy,20);
+    }
+  }
+  function cue(position,f,selected,m){
+    ray.copy(position).sub(f.pos).applyQuaternion(inverse);
+    const dist=ray.length();
+    const scale=focal/max(.01,-ray.z);
+    let x=ray.x*scale,y=-ray.y*scale;
+    if(abs(x)>165||abs(y)>179||ray.z>=0){
+      if(!selected)return;
+      const a=atan2(y,x);
+      c.save();c.translate(cos(a)*160,sin(a)*166);c.rotate(a);
+      path(-11,-11,5,0,-11,11);c.restore();
+    }else{
+      const r=selected?21:11;
+      if(selected&&m&&(m.sandbox||m.id===3||m.id===5||m.id===7||m.id===6&&m.phase===1)){
+        circle(x,y,r);if(m.ready)circle(x,y,r+7);
+        if(m.aim>.004){c.beginPath();c.arc(x,y,r+13,-Math.PI/2,Math.PI*(2*m.aim-.5));c.stroke()}
+      }else path(x,y-r,x+r,y,x,y+r,x-r,y,x,y-r);
+      if(selected)text((dist/NM).toFixed(1),x,y+42,21);
+    }
+  }
+  return (f,m,w,cam)=>{
+    pane.visible=!cam.userData.hideGlass;
+    if(!pane.visible)return;
+    unis.gain.value=1-.105*(w.storm||0)-.045*(w.gold||0);
+    inverse.setFromAxisAngle(axis,f.aoa).premultiply(f.rot).invert();
+    if(w.sun){
+      up.copy(w.sun).applyQuaternion(inverse);
+      unis.sunBeam.value.set(up.x,up.y,up.z,(1-.79*(w.storm||0))*(1-.89*(w.mist||0)));
+    }else unis.sunBeam.value.set(0,0,0,0);
+    // Collimation itself is evaluated at display rate. The source avionics
+    // feed is allowed to refresh more slowly, like the two MFDs.
+    if(f===lastFlight&&f.time>0&&f.time>=last&&f.time-last<.029&&m.warning===lastWarn&&waypoint(f)===lastMark)return;
+    last=f.time;lastFlight=f;lastWarn=m.warning;lastMark=waypoint(f);
+    c.setTransform(1,0,0,1,cx,cy);
+    c.shadowBlur=0;c.shadowColor='transparent';c.fillStyle='#000';c.fillRect(-cx,-cy,896,896);
+    c.scale(layout,layout);
+    c.lineWidth=3.05;c.lineJoin='round';c.lineCap='round';c.textBaseline='middle';c.textAlign='center';
+    // Red stores the sharp vector trace. Green also receives its spread,
+    // so a wide optical halo costs no extra high-radius GPU blur pass.
+    c.strokeStyle=c.fillStyle='#fff';c.shadowColor='#00ff0084';c.shadowBlur=3.6;
+    up.set(0,1,0).applyQuaternion(inverse);
+    const pitch=Math.asin(clamp(-up.z,-1,1)),bank=atan2(-up.x,up.y);
+    const fp=clamp(focal*tan(f.aoa),-125,159);
+    // The horizon and flight path share the terrain projection.
+    c.save();c.beginPath();c.rect(-177,-205,354,376);c.clip();c.rotate(bank);
+    for(let a=-90;a<=90;a+=5){
+      if(abs(pitch-a*RAD)>.29)continue;
+      const y=focal*tan(pitch-a*RAD);
+      if(y< -190||y>156)continue;
+      for(const s of [-1,1]){
+        const start=s*(a===0?62:40),end=s*(a===0?176:108);
+        if(a<0)c.setLineDash([12,7]);
+        path(start,y,end,y);c.setLineDash([]);
+        if(a!==0){
+          path(end,y,end,y+Math.sign(a)*12);
+          text((a<0?'-':'')+String(abs(a)),s*136,y,22);
+        }
+      }
+    }
+    c.restore();
+    // Boresight cross and winged velocity vector.
+    path(-14,-121,14,-121);path(0,-135,0,-107);
+    circle(0,fp,15.6);path(-52,fp,-16,fp);path(16,fp,52,fp);path(0,fp-16,0,fp-34);
+    if(f.aoa>.115)path(-28,fp+25,-16,fp+25);
+    tape(-1,f.ias,10,'KTS');tape(1,f.alt*FT,100,'FT');
+    const heading=(360+f.heading*DEG)%360;
+    for(let i=Math.ceil((heading-19)/5)*5;i<=heading+19;i+=5){
+      const x=(i-heading)*12.7,label=((i%360)+360)%360;
+      path(x,-258,x,i%10?-272:-283);
+      if(i%10===0)text(String(label/10).padStart(2,'0'),x,-302,24);
+    }
+    path(-10,-244,0,-257,10,-244);text(headingText(f.heading),0,-218,28);
+    const nav=guidance(f);
+    if(nav){
+      text(nav.arrived?'WP ARR':'WP '+nav.course,-116,-218,21);
+      text(nav.nm+' NM',116,-218,21);
+      if(!nav.arrived){
+        ray.copy(nav.point).sub(f.pos).applyQuaternion(inverse);
+        const {x,y,angle}=waypointCue(ray,nav.turn,focal,131,135);
+        if(angle!==null){
+          c.save();c.translate(x,y);c.rotate(angle);
+          path(-10,-10,0,0,-10,10);path(-21,-10,-11,0,-21,10);c.restore();
+        }else{
+          // Use a small flag on the monochrome glass to distinguish a
+          // location from a weapon lock circle or the next mission gate.
+          path(x,y,x,y-24,x+18,y-18,x,y-12);
+        }
+      }
+    }
+    text(f.g.toFixed(1)+' G',-230,-175,23);
+    text('M '+f.mach.toFixed(2),-221,175,24);
+    text('R '+round(f.agl*FT),224,175,24);
+    text(f.gearTarget?'LDG':m.code?m.code.split(' ')[0]:m.target?'NAV':'CRUS',-193,217,22);
+    text(f.burner>.12?'AB':round(f.throttle*100)+'%',190,217,23);
+    text(f.gear>.05||f.gearTarget?(f.gear>.99?'GEAR DN':'GEAR'):f.brake>.15?'BRAKE':'',0,255,22);
+    if(m.prediction&&!f.grounded){
+      const mark=m.prediction;
+      ray.copy(mark.point).sub(f.pos).applyQuaternion(inverse);
+      const k=focal/max(.01,-ray.z),x=k*ray.x,y=-k*ray.y;
+      if(abs(x)<202&&abs(y)<240&&ray.z<0){
+        circle(x,y,20);circle(x,y,2);
+        path(x-34,y,x-20,y);path(x+20,y,x+34,y);
+        if(!m.air&&y>fp+40)path(0,fp+17,x,y-22);
+      }else if(!m.air)path(-10,144,0,156,10,144);
+      if(!m.air)text(mark.time.toFixed(1)+' S',0,184,23);
+    }
+    if(m.drop&&!m.bomb&&m.button==='Release'){
+      const {steer,seconds,window,aligned}=m.drop;
+      const x=clamp(steer,-2,2)*53;
+      path(-106,-166,106,-166);path(-53,-173,-53,-159);path(53,-173,53,-159);
+      path(x-9,-154,x,-163,x+9,-154);
+      text(m.ready?'DROP '+max(0,seconds+window).toFixed(1):!aligned?'ALIGN':seconds<0?'LATE':'IN '+max(0,seconds-window).toFixed(1),0,-188,22);
+    }
+    if(m.target&&!f.grounded&&(m.id!==4||f.agl>20)){
+      if(m.lead)cue(m.lead,f,false);
+      else if(m.id!==7&&m.path?.[m.index+1])cue(m.path[m.index+1],f,false);
+      cue(m.target,f,true,m);
+    }
+    if(m.warning){
+      c.clearRect(-216,-100,432,50);
+      text(m.warning.replace(/  ·  .*/,''),0,-74,31);
+    }else if(m.sandbox&&m.incoming)text('MISSILE INBOUND',0,-74,27);
+    else if(m.sandbox&&m.threat>.18)text('ENEMY LOCKING ON '+round(m.threat*100)+'%',0,-74,23);
+    else if(f.damage>.01)text('SYS '+round(100-f.damage*100),0,206,24);
+    else if(m.id===5&&m.cooldown>0)text('WAIT '+m.cooldown.toFixed(1)+' S',0,209,21);
+    else if(m.sandbox||m.freeAim||m.id===5||m.id===7)text(weaponLabel(m.loadout,m.id===5||m.air,' '),0,209,21);
+    tex.needsUpdate=true;
+  };
+}

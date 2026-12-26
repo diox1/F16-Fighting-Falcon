@@ -1,0 +1,122 @@
+import test,{before,after,beforeEach} from 'node:test';
+import assert from 'node:assert/strict';
+import * as T from '../dist/three.module.js';
+import {createAirport} from '../dist/airport.js';
+import {airportContact,fieldSurface,fixtures} from '../dist/field.js';
+import {parking} from '../dist/parking.js';
+import {traceWorld,strikeWorld,resetWorld} from '../dist/worldDamage.js';
+
+const scene=new T.Scene(),cam=new T.PerspectiveCamera();
+let airport,ramp;
+before(()=>{
+  const document=globalThis.document,ctx=new Proxy({},{get:()=>()=>{}});
+  globalThis.document={createElement:()=>({getContext:()=>ctx})};
+  try{airport=createAirport(scene)}finally{globalThis.document=document}
+  const group=new T.Group(),g=new T.BoxGeometry(10,2,15);
+  g.setAttribute('color',new T.Float32BufferAttribute(new Float32Array(3*g.attributes.position.count).fill(.4),3));
+  group.add(new T.Mesh(g,new T.MeshBasicMaterial()));
+  ramp=parking(scene,{group,update(){}});
+});
+after(()=>{airport.dispose();ramp.dispose()});
+beforeEach(()=>{resetWorld();show(0)});
+function show(t){
+  cam.position.set(2050,110,0);
+  airport.update(cam,t,{});
+  ramp(cam,1,t);
+  scene.updateMatrixWorld(true);
+}
+const v=(x,y,z)=>new T.Vector3(x+2000,y+35,z);
+const down=(x,z)=>traceWorld(v(x,75,z),v(x,0,z));
+const contact=(x,z)=>airportContact({pos:v(x,2,z),forward:new T.Vector3(0,0,-1),right:new T.Vector3(1,0,0)});
+
+test('all airport fixtures intercept hits, including the two-height tower, without obstructing the runway',()=>{
+  for(const [x,z] of fixtures)assert.ok(down(x,z),'trace missing at '+[x,z]);
+  assert.equal(traceWorld(v(193,81,937),v(193,63,937)),null);
+  assert.equal(down(193,937).y,94);
+  assert.equal(down(203,937).y,43);
+  assert.equal(down(400,-613).kind,'hangar');
+  assert.equal(down(-389,810).kind,'terminal');
+  assert.equal(down(377,-1193).kind,'fuel tank');
+  assert.equal(down(-238,364).kind,'radar');
+  assert.equal(down(-262,123.8).kind,'truck');
+  assert.equal(down(0,0),null);
+  assert.equal(strikeWorld(v(0,0,0),43,2,'bomb'),0);
+  assert.equal(fieldSurface(2000,0),'runway');
+});
+
+test('a hit collapses a single structure across all LODs and replay restores each original instance',()=>{
+  const names=['Building shells','Roof shadow','Siding','Service equipment','Pipes and vehicles'];
+  const batches=names.map(name=>scene.getObjectByName(name));
+  const poses=()=>batches.map(mesh=>mesh.instanceMatrix.array.slice());
+  const intact=poses(),hit=down(400,-613);
+  assert.ok(contact(400,-613));
+  assert.equal(strikeWorld(hit,4,3,'missile'),1);
+  assert.equal(strikeWorld(hit,4,3.1,'missile'),0);
+  assert.equal(down(400,-613),null);
+  assert.ok(!contact(400,-613));
+  show(3.35);
+  const falling=poses();
+  show(6);
+  const wreck=poses();
+  for(let i=0;i<batches.length;i++){
+    assert.notDeepEqual(wreck[i],intact[i],names[i]);
+    assert.ok(wreck[i].every(Number.isFinite));
+  }
+  assert.notDeepEqual(wreck[0],falling[0]);
+  assert.equal(down(400,-508).kind,'hangar');
+  show(2);
+  assert.deepEqual(poses(),intact);
+  assert.ok(contact(400,-613));
+  show(3.35);
+  assert.deepEqual(poses(),falling);
+  show(6);
+  assert.deepEqual(poses(),wreck);
+  resetWorld();
+  assert.deepEqual(poses(),intact);
+  assert.equal(down(400,-613).kind,'hangar');
+});
+
+test('the tower loses its beacon without switching off runway lights',()=>{
+  const lamps=scene.getObjectByName('Airfield lights').geometry.attributes;
+  const id=Array.from({length:lamps.position.count},(_,i)=>i)
+    .find(i=>lamps.position.getY(i)===58&&lamps.position.getX(i)===193);
+  const prev=lamps.params.array.slice();
+  const hit=down(193,937);
+  assert.equal(strikeWorld(hit,1,12,'missile'),1);
+  show(15);
+  assert.equal(lamps.params.getX(id),0);
+  const copy=lamps.params.array.slice();
+  for(let i=0;i<lamps.params.count;i++) {
+    if(lamps.position.getY(i)>47&&Math.abs(lamps.position.getX(i)-193)<=10) {
+      assert.equal(lamps.params.getX(i),0);
+      copy[4*i]=prev[4*i];
+    }
+  }
+  assert.deepEqual(copy,prev);
+  show(4);
+  assert.deepEqual(lamps.params.array,prev);
+});
+
+test('parked aircraft use a separate wreck model and remain reversible on the flight clock',()=>{
+  const hit=down(284,-694);
+  assert.equal(hit.kind,'parked jet');
+  assert.equal(strikeWorld(hit,2,2,'missile'),1);
+  show(2.25);
+  const wreck=scene.getObjectByName('Parked jet wreck');
+  const pos=wreck.position.clone();
+  assert.ok(wreck.visible);
+  assert.equal(wreck.parent.children[2].visible,false);
+  assert.equal(down(284,-670).kind,'parked jet');
+  assert.equal(down(284,-694),null);
+  assert.ok(!contact(284,-694));
+  show(5);
+  assert.ok(wreck.position.y<pos.y);
+  show(1);
+  assert.ok(contact(284,-694));
+  assert.ok(!wreck.visible&&wreck.parent.children[2].visible);
+  show(2.25);
+  assert.deepEqual(wreck.position,pos);
+  resetWorld();show(10);
+  assert.equal(down(284,-694).kind,'parked jet');
+  assert.ok(!wreck.visible);
+});

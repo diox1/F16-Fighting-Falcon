@@ -1,0 +1,6 @@
+Package {
+    name: "forest"
+    entry: "forest.cull"
+    caps: []
+    ffi: Ffi { symbols: ["cull"] }
+}

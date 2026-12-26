@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F-16 Fighting Falcon · Forest culling benchmark</title>
+<style>
+  body{max-width:72rem;margin:6vh auto;padding:1.5rem;color:#dfedf6;background:#091723;font:16px/1.5 system-ui}
+  h1{font-size:1.7rem}p{max-width:52rem}button{font:inherit;padding:.3rem 1rem}
+  pre{overflow:auto;color:#9bdfdd;font:14px/1.65 monospace}
+</style>
+<h1>F-16 Fighting Falcon · Forest culling</h1>
+<p>Median microseconds per frame to test all recorded tile boxes. Brackets show the middle half of the 12 timed batches. Lower is faster. Both implementations must match the original Three.js results.</p>
+<p>Resident Wasm reads preloaded data. Copy-in Wasm also copies the packed camera and all boxes each frame. All three write ordered indices into reusable typed arrays. Rendering, planting and GPU uploads are outside this test.</p>
+<button disabled>Run again</button>
+<span id="status" role="status">Starting…</span>
+<pre id="table"></pre>
+<script type="module">
+import {benchmark} from './benchmark.mjs';
+const blood=new URLSearchParams(location.search).has('blood');
+document.querySelector('h1').textContent+=' · '+(blood?'Blood':'Rust')+'/Wasm';
+const button=document.querySelector('button'),status=document.querySelector('#status'),table=document.querySelector('#table');
+const column=n=>(n.medianUs.toFixed(2)+' ['+n.q1Us.toFixed(2)+', '+n.q3Us.toFixed(2)+']').padEnd(24);
+button.onclick=async()=>{
+  button.disabled=true;window.result=null;table.textContent='';
+  try{
+    const rows=await benchmark(text=>status.textContent=text,{blood});
+    table.textContent='Quality        Boxes      JavaScript              Wasm resident           Wasm copy-in\n'+rows.map(r=>
+      r.quality.padEnd(15)+r.boxesPerFrame.toFixed(1).padEnd(11)+column(r.js)+column(r.resident)+column(r.copyIn)).join('\n');
+    window.result=rows;console.table(rows);status.textContent='Verified all frames';
+  }catch(error){status.textContent=String(error);console.error(error)}
+  finally{button.disabled=false}
+};
+button.onclick();
+</script>
+</html>

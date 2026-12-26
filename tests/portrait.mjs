@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {configure,presets} from '../dist/payload.js';
+import {portrait,titleShot,drawTitleFrame} from '../dist/portrait.js';
+
+test('the title uses the original 3D pose, with a stationary aircraft center and a moving camera',()=>{
+  const shot=titleShot(),base=portrait(),dt=1/30;
+  const start=shot.sample(0,16/9,false,{});
+  assert.equal(shot.f.title,true);
+  assert.ok(base.f.rot.equals(shot.f.rot));
+  assert.ok(start.transform.equals(base.transform));
+  assert.equal(start.orbitX,0);
+  for(let i=0;i<45;i++)shot.sample(dt,16/9,false,{});
+  assert.ok(start.orbitX>.04&&start.orbitY>.01);
+  assert.ok(shot.f.rot.angleTo(base.f.rot)>.02);
+  assert.ok(shot.f.pos.equals(base.f.pos));
+  assert.ok(shot.f.time>1.49);
+  assert.equal(base.f.time,0);
+});
+
+test('drag orbit reaches the back of the aircraft and recenters without jumping after release',()=>{
+  for(const aspect of [390/844,16/9,844/390]){
+    const shot=titleShot(),step=1/60,orbit={held:true,x:Math.PI,y:.34,reduced:true};
+    for(let i=0;i<60;i++)shot.sample(step,aspect,false,orbit);
+    const back=shot.sample(step,aspect,false,orbit);
+    assert.ok(Math.cos(back.orbitX)<-.99&&back.orbitY>.33);
+    const distance=back.range;
+    orbit.held=false;
+    let last=back.orbitX;
+    for(let i=0;i<360;i++){
+      const frame=shot.sample(step,aspect,false,orbit);
+      assert.ok(Math.abs(frame.orbitX-last)<.03);
+      last=frame.orbitX;
+    }
+    assert.ok(Math.cos(last)>.999);
+    assert.ok(back.range<distance-.6);
+    assert.ok(Math.abs(back.orbitY)<.001);
+    assert.equal(shot.f.time,0);
+    assert.ok(shot.f.rot.equals(portrait().f.rot));
+  }
+});
+
+test('cover and live menu use the same zero-time shot and refit the selected stores',()=>{
+  const frames=[];
+  const graphics={camera:{aspect:16/9},draw(f,m,input,dt,view,w){
+    frames.push({time:f.time,pos:f.pos.toArray(),q:f.rot.toArray(),start:w.startTime,
+      loadout:f.loadout,rail:m.loadout,range:input.range,menu:input.menu,view,dt});
+  }};
+  const live=titleShot();
+  drawTitleFrame(graphics,titleShot(),configure());
+  drawTitleFrame(graphics,live,configure(),0,false,{reduced:false});
+  assert.deepEqual(frames[0],frames[1]);
+  assert.equal(frames[0].menu,true);
+  assert.equal(frames[0].rail,frames[0].loadout);
+  drawTitleFrame(graphics,live,presets.Dogfight,1/60);
+  assert.equal(frames[2].loadout.missiles,4);
+  assert.equal(frames[2].loadout.bombs,0);
+  assert.ok(frames[2].time>0);
+  assert.deepEqual(frames[0].pos,frames[2].pos);
+});

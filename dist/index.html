@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en" prefix="og: https://ogp.me/ns#">
+<head>
+<meta charset="utf-8">
+<title>F-16 Fighting Falcon</title>
+<meta name="description" content="Fly an F-16C in your browser. Skim the fjords in Free Flight, chase a drone through Glacier Pass, or challenge friends to a multiplayer dogfight.">
+<link rel="canonical" href="https://f16.martysullens.com/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://f16.martysullens.com/">
+<meta property="og:site_name" content="F-16 Fighting Falcon">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="F-16 Fighting Falcon | 3D Flight Game">
+<meta property="og:description" content="Fly an F-16C in your browser. Skim the fjords in Free Flight, chase a drone through Glacier Pass, or challenge friends to a multiplayer dogfight.">
+<meta property="og:image" content="https://f16.martysullens.com/falcon-social.jpg">
+<meta property="og:image:secure_url" content="https://f16.martysullens.com/falcon-social.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="F-16 Fighting Falcon logo beside a fighter jet flying over a turquoise fjord between mountain peaks.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="F-16 Fighting Falcon | 3D Flight Game">
+<meta name="twitter:description" content="Fly an F-16C in your browser. Skim the fjords in Free Flight, chase a drone through Glacier Pass, or challenge friends to a multiplayer dogfight.">
+<meta name="twitter:image" content="https://f16.martysullens.com/falcon-wide.jpg">
+<meta name="twitter:image:alt" content="F-16 Fighting Falcon logo beside a fighter jet flying over a turquoise fjord between mountain peaks.">
+<meta name="theme-color" content="#0a131f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Falcon">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="falcon.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<link rel="preload" href="falcon-logo.webp" as="image" fetchpriority="high">
+<link rel="preload" href="title-4k.webp" as="image" media="(min-aspect-ratio: 3/2)" fetchpriority="high">
+<link rel="modulepreload" href="main.js">
+<script defer src="site-tags.js"></script>
+<link rel="modulepreload" href="game.js">
+<link rel="modulepreload" href="three.module.js">
+<link rel="modulepreload" href="three.core.min.js">
+<link rel="modulepreload" href="visuals.js">
+<link rel="modulepreload" href="airframe.js">
+<link rel="preload" href="fjord.bin" as="fetch" crossorigin>
+<link rel="preload" href="granite.png" as="fetch" crossorigin>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="dispatch.css">
+<link rel="stylesheet" href="falcon.css">
+<link rel="stylesheet" href="lobby.css">
+<link rel="stylesheet" href="fullscreen.css">
+<link rel="stylesheet" href="mobile-menu.css">
+<link rel="stylesheet" href="mobile-flight.css">
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+</head>
+<body>
+<canvas id="world" aria-hidden="true"></canvas>
+<canvas id="hud" aria-hidden="true"></canvas>
+<aside id="telemetry" hidden aria-label="Stats for nerds"><pre id="perfData">Measuring performance…</pre><button id="statsClose" title="Hide stats (~)" aria-label="Hide stats" data-icon="close"></button></aside>
+<section id="flight" hidden aria-label="Flight">
+  <nav class="flightbar">
+    <button id="pause" data-icon="pause" title="Pause (Esc)" aria-label="Pause"></button>
+    <button id="view" data-icon="camera" title="Change view (C)" aria-label="Change camera"></button>
+    <button id="look" data-icon="eye" title="Hold and drag to look around (L)" aria-label="Hold to look around"></button>
+    <button id="inMap" data-icon="map" title="Navigation map (M)" aria-label="Navigation map"></button>
+    <button id="info" data-icon="help" title="Controls" aria-label="Controls"></button>
+  </nav>
+  <div class="mission" id="task" hidden><div id="duel" aria-label="Team kills"><span class="red">RED <b id="redKills">0</b></span><i>VS</i><span class="blue"><b id="blueKills">0</b> BLUE</span></div><div id="taskName"></div><div id="taskText"></div><div id="progress"><div></div></div><div id="exposure" hidden></div></div>
+  <div id="orders" hidden><b>Overwatch</b><span></span></div>
+  <button id="trigger" hidden><kbd>Space</kbd><span>Arm</span></button>
+  <div id="flightKit" role="group" aria-label="Aircraft stores" hidden>
+    <span id="fuelReadout"></span>
+    <button id="dropTanks" data-icon="tankDrop" hidden><kbd>J</kbd><span>Drop tanks</span></button>
+    <button id="weapon" data-icon="weaponSelect" title="Select weapon" hidden><kbd>X</kbd><span>Weapon</span></button>
+    <button id="nextTarget" data-icon="target" aria-label="Switch target" hidden><kbd>T</kbd><span><span>Switch </span>target</span></button>
+    <button id="reload" data-icon="restart" hidden><kbd>R</kbd><span>Reload</span></button>
+  </div>
+  <div id="notice" role="status"></div>
+  <div id="coach"></div>
+  <div class="touch" id="touch">
+    <div class="motion" role="group" aria-label="Steering mode">
+      <button id="joystick" data-icon="joystick" aria-pressed="true">Joystick</button>
+      <button id="tilt" data-icon="phoneTilt" aria-pressed="false"><span>Phone tilt</span></button>
+    </div>
+    <button id="center" data-icon="target" aria-label="Center phone tilt" hidden>Center</button>
+    <div id="stick" role="group" aria-label="Drag to pitch and roll"><i></i></div>
+    <div class="systems">
+      <button data-tap="gear" aria-label="Landing gear" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4M5 15v-2h14v2"/><circle cx="12" cy="6" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/></svg>GEAR<span>UP</span>
+      </button>
+    </div>
+    <div class="power" role="group" aria-label="Power and flight controls">
+      <button data-act="burner" aria-label="Hold for afterburner">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 12 9-8 9 8m-18 8 9-8 9 8"/></svg>A/B
+      </button>
+      <button data-act="faster" aria-label="Throttle up">+</button>
+      <button data-act="slower" aria-label="Throttle down">−</button>
+      <button data-act="brake" aria-label="Hold brakes">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a11 11 0 0 0 0 14M20 5a11 11 0 0 1 0 14M12 8v5m0 3v.1"/><circle cx="12" cy="12" r="7"/></svg>BRAKE
+      </button>
+      <button data-act="level" aria-label="Hold to level wings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12h7l4 4 4-4h7M12 4v4M4 7h3m10 0h3M9 20h6"/></svg>LEVEL
+      </button>
+    </div>
+  </div>
+</section>
+<main id="menu">
+  <div id="startScene">
+    <picture>
+      <source media="(max-aspect-ratio: 9/10)" srcset="title-portrait.webp">
+      <source media="(max-aspect-ratio: 149/100)" srcset="title-tablet.webp">
+      <img src="title-4k.webp" alt="" fetchpriority="high">
+    </picture>
+    <div class="startCopy">
+      <svg class="readyRing" viewBox="-48 -48 96 96" aria-hidden="true">
+        <circle r="43" fill="none" stroke="#e0efff55" stroke-width="2"/>
+        <circle id="arc" r="43" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" transform="rotate(-90)" fill="none" stroke="currentColor" stroke-width="3"/>
+        <g class="bank">
+          <path id="jetHalf" fill="white" d="M0 -31 Q2 -29 2.3 -22 L3 -13 5 -6 20 4 20 0 21 1 21 14 20 13 20 11 5 11 4 16 11 21 11 26 2 24 2 26 0 26Z"/>
+          <use href="#jetHalf" transform="scale(-1 1)"/>
+        </g>
+      </svg>
+      <progress id="startProgress" max="1" value="0" aria-label="Flight data loaded"></progress>
+      <span id="startStatus" role="status">Loading flight data</span>
+      <span id="startSize"></span>
+      <span id="startRate"></span>
+      <a id="retryView" href="./" hidden>Reload game</a>
+      <noscript>Enable JavaScript to start the game.</noscript>
+    </div>
+  </div>
+  <div id="orbitZone" aria-hidden="true"></div>
+  <header>
+    <div class="utility">
+      <div id="population" hidden><span><b id="liveTotal"></b> online</span><span><b id="liveSolo"></b> solo</span><span><b id="liveMulti"></b> multiplayer</span></div>
+      <div class="community">
+        <span class="version">0.1.0 <b>Alpha</b></span>
+        <button id="feedback" type="button" data-icon="feedback" aria-haspopup="dialog">Feedback</button>
+        <a id="github" href="https://github.com/sumohax0r/F16-Fighting-Falcon" target="_blank" rel="noopener noreferrer" aria-label="F-16 Fighting Falcon on GitHub (opens in a new tab)" title="View source on GitHub (opens in a new tab)">
+          <svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+        </a>
+      </div>
+      <button id="inspect" data-icon="camera" aria-label="Aircraft viewer" title="Aircraft viewer"></button>
+      <button id="volumeMenu" aria-label="Volume" title="Volume" aria-controls="mixer" aria-expanded="false"></button>
+      <div id="mixer" hidden><button id="mute" aria-label="Mute sound"></button><input type="range" id="quickVolume" aria-label="Master volume" min="0" max="100" value="30"><output id="volumeReadout" for="quickVolume">30%</output></div>
+      <button id="expand" data-icon="expand" aria-label="Full screen" title="Full screen"></button>
+      <button id="quickSettings" data-icon="cog" aria-label="Settings" title="Settings"></button>
+    </div>
+  </header>
+  <div class="main">
+    <h1 aria-label="F-16 Fighting Falcon">
+      <img class="logotype" src="falcon-logo.webp" alt="F-16 Fighting Falcon" fetchpriority="high">
+    </h1>
+    <nav class="homeActions" aria-label="Main menu">
+      <button class="primary" id="fly" data-icon="flight">Free Flight</button>
+      <button id="loadout" data-icon="loadout">Loadout</button>
+      <button id="missions" data-icon="target">Missions</button>
+      <button id="multiplayer" data-icon="pilots">Multiplayer</button>
+      <div class="settingsLinks">
+        <button id="settings" data-icon="cog">Settings</button>
+        <a id="adminPortal" href="/admin" target="_blank" rel="noopener noreferrer" data-icon="shield" aria-label="Admin portal" title="Admin portal (opens in a new tab)" hidden></a>
+      </div>
+    </nav>
+  </div>
+  <footer>
+    <div class="orbitHint" data-icon="orbit">Drag to orbit</div>
+    <div class="theater">
+      <button id="location" class="locale" title="Free Flight starting point" aria-expanded="false" aria-haspopup="true"></button>
+      <div id="locations" hidden></div>
+      <button id="weather" title="Change weather" aria-haspopup="true" aria-expanded="false"></button>
+      <div id="weatherOptions" hidden></div>
+    </div>
+  </footer>
+</main>
+<div id="showcase" hidden><nav id="angles" aria-label="Aircraft camera"><button data-angle="0" aria-pressed="true">Airframe</button><button data-angle="1" aria-pressed="false">Pilot</button><button data-angle="2" aria-pressed="false">Exhaust</button><button data-angle="3" aria-pressed="false">Cockpit</button></nav><button id="dismiss" class="returnNav" data-icon="back" title="Back to menu" aria-label="Back to menu">Back</button></div>
+<section id="replay" hidden aria-label="Flight recorder">
+  <div class="tapeTop">
+    <div class="tapeLabel" data-icon="film">Flight recorder</div>
+    <button id="cleanTape" data-icon="eye" aria-label="Hide replay controls" title="Hide controls (H) · Tap the scene to restore"></button>
+    <button id="closeTape" class="returnNav" data-icon="back" title="Back (Esc)" aria-label="Back from replay">Back</button>
+  </div>
+  <div class="tapeDeck">
+    <div class="tapeInfo"><span id="readout"></span><span id="dragHint">Drag to orbit</span></div>
+    <div id="marks"></div>
+    <div class="sliderLine"><span id="tapeClock"></span><input type="range" min="0" max="1" id="playhead" step=".001" aria-label="Replay time"><span id="tapeEnd"></span></div>
+    <div class="tapeKeys">
+      <button id="playTape" aria-label="Play replay"></button>
+      <button id="rate" title="Replay speed" aria-label="Replay speed">1×</button>
+      <button id="tapeCamera" title="Change camera (C)" data-icon="camera"><span id="angleName">Orbit</span></button>
+      <button id="snapshot" title="Save photo as PNG" data-icon="download" aria-label="Save photo"><span>Save photo</span></button>
+    </div>
+  </div>
+</section>
+<div id="shade" hidden>
+  <section id="panel" role="dialog" aria-modal="true" aria-labelledby="panelHeading">
+    <div class="panelTop"><h2 id="panelHeading"></h2><button id="close" class="returnNav" aria-label="Back" title="Back (Esc)" data-icon="back">Back</button></div>
+    <div id="content"></div>
+  </section>
+</div>
+<div id="loading" hidden><img src="falcon-logo.webp" alt=""><strong id="loadTitle">Preparing flight</strong><div class="loadMeter"><div class="loadLine"><span>Flight data</span><span id="loadBytes"></span></div><progress id="loadProgress" max="1" value="0" aria-label="Flight data loaded"></progress></div><div id="loadStatus" role="status">Loading flight data</div><button id="cancelLoad">Back to menu</button></div>
+<div id="holdExit" hidden>Hold Esc to exit fullscreen</div>
+<script type="module">
+  // This must work even when a dependency in the game module graph fails.
+  import('./main.js').catch(error=>{
+    console.error('Flight modules unavailable',error);
+    document.getElementById('startStatus').textContent='Game files could not load';
+    document.getElementById('startProgress').hidden=true;
+    document.getElementById('retryView').hidden=false;
+  });
+</script>
+</body>
+</html>

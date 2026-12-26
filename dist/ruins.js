@@ -1,0 +1,341 @@
+// Property damage operates on the existing district meshes. Keep only
+// index spans until impact, then save the affected triangles for replay.
+import * as T from './three.module.js';
+import {damageTrees,resetTrees,traceTrees} from './blowdown.js';
+const {abs,min,max,floor,sin,cos}=Math;
+let town;
+export function track(b,bottom,kind,layers){
+  b.bottom=bottom;b.kind=kind;b.parts=[];
+  const start=layers.map(layer=>layer.cursor);
+  return ()=>layers.forEach((layer,i)=>layer.mark(b,start[i]));
+}
+
+// Clip the segment in the building's local frame. The two sloping planes
+// meet at the ridge, so shots skimming the corners of a gable can pass.
+function entry(b,a,x,y,z){
+  const px=a.x-b.x,pz=a.z-b.z;
+  const u=px*b.dx+pz*b.dz,v=pz*b.dx-px*b.dz;
+  const du=x*b.dx+z*b.dz,dv=z*b.dx-x*b.dz;
+  let near=0,far=1;
+  function clip(gap,rate){
+    if(rate>0)far=min(far,gap/rate);
+    else if(rate<0)near=max(near,gap/rate);
+    else if(gap<0)return false;
+    return near<=far;
+  }
+  if(!clip(b.w-u,du)||!clip(b.w+u,-du)||!clip(b.d-v,dv)||!clip(b.d+v,-dv)||
+     !clip(a.y-b.bottom,-y))return Infinity;
+  const roof=b.eaves+b.rise-a.y,slope=b.rise/b.d;
+  return clip(roof-v*slope,y+dv*slope)&&clip(roof+v*slope,y-dv*slope)?near:Infinity;
+}
+
+export function traceScenery(a,b){
+  const wall=traceBuildings(a,b);
+  return traceTrees(a,wall||b)??wall;
+}
+function traceBuildings(a,b){
+  if(!town||min(a.y,b.y)>315)return null;
+  const x=b.x-a.x,y=b.y-a.y,z=b.z-a.z;
+  if(!Number.isFinite(x+y+z))return null;
+  let i=floor(a.x/64),j=floor(a.z/64),nearest=Infinity,hit;
+  // Traverse only crossed 64 m cells, stopping at the first obstruction.
+  const sx=x<0?-1:1,sz=z<0?-1:1;
+  let tx=x?((x<0?i:i+1)*64-a.x)/x:Infinity;
+  let tz=z?((z<0?j:j+1)*64-a.z)/z:Infinity;
+  while(true){
+    const cell=town.cells.get(i*65536+j);
+    if(cell)for(const item of cell){
+      if(!item.parts||item.destroyed||min(a.y,b.y)>item.eaves+item.rise)continue;
+      const t=entry(item,a,x,y,z);
+      if(t<nearest){nearest=t;hit=item}
+    }
+    if(min(tx,tz)>min(1,nearest))break;
+    if(tx<tz){i+=sx;tx+=64/abs(x)}else{j+=sz;tz+=64/abs(z)}
+  }
+  if(!hit)return null;
+  const point=new T.Vector3().lerpVectors(a,b,nearest);
+  point.kind=hit.kind;
+  return point;
+}
+
+function affected(b,p,radius){
+  if(!b.parts||b.destroyed)return false;
+  const x=p.x-b.x,z=p.z-b.z;
+  const u=abs(x*b.dx+z*b.dz),v=abs(z*b.dx-x*b.dz);
+  const roof=b.eaves+b.rise*max(0,1-v/b.d);
+  const h=max(b.bottom-p.y,p.y-roof,0);
+  return max(0,u-b.w)**2+max(0,v-b.d)**2+h*h<=radius*radius+1e-6;
+}
+
+function change(event,broken){
+  if(event.applied===broken)return;
+  const street=town.uniforms.street.value;
+  const data=street.image.data;
+  let dirty=false;
+  for(const b of event.hits){
+    b.destroyed=broken;
+    if(b.light){
+      b.lightY??=b.light[1];
+      b.light[1]=broken?b.bottom:b.lightY;
+    }
+    for(const part of b.parts){
+      const {index,start,count}=part;
+      if(broken){
+        part.saved=index.array.slice(start,start+count);
+        index.array.fill(0,start,start+count);
+      }else{
+        index.array.set(part.saved,start);
+        part.saved=null;
+      }
+      index.addUpdateRange(start,count);
+      index.needsUpdate=true;
+    }
+    // Erase projected roof shadows, retaining road paint in channel R.
+    // Three r180 counts partial image offsets in groups of four even for RG.
+    if(b.shadow){
+      if(broken)b.shadowBefore=b.shadow.map(n=>data[n]);
+      for(let i=0;i<b.shadow.length;i++){
+        const n=b.shadow[i];
+        data[n]=broken?(b.kind==='tower'?100:0):b.shadowBefore[i];
+        if(town.uploaded)street.addUpdateRange((n-1)*2,4);
+      }
+      dirty=true;
+    }
+  }
+  if(dirty)street.needsUpdate=true;
+  event.applied=broken;
+}
+
+export function damageScenery(p,radius=35,time=0,report){
+  // Sample the undamaged street mask before erasing any roof shadows.
+  const trees=damageTrees(p,radius,time,town?.ground);
+  if(trees)report?.('tree',trees);
+  return trees+damageBuildings(p,radius,time,report);
+}
+function damageBuildings(p,radius,time,report){
+  if(!town||p.y-radius>315||!Number.isFinite(p.x+p.y+p.z+radius)||radius<0)return 0;
+  const targets=new Set();
+  for(let i=floor((p.x-radius)/64);i<=floor((p.x+radius)/64);i++)
+    for(let j=floor((p.z-radius)/64);j<=floor((p.z+radius)/64);j++){
+      const cell=town.cells.get(i*65536+j);
+      if(cell)for(const b of cell)if(affected(b,p,radius))targets.add(b);
+    }
+  if(!targets.size)return 0;
+  const hits=[...targets],batch=town.batch(),chunks=[];
+  for(const b of hits)wreck(batch,b,town.ground,p,chunks);
+  const rubble=new T.Mesh(batch.geometry(),town.mat);
+  rubble.name='Scorched lots';
+  const ash=smoke(hits,time);
+  town.parent.add(rubble,ash);
+  const event={hits,time,rubble,ash,applied:false,tumble:tumblingSlabs(rubble.geometry,chunks)};
+  town.history.push(event);
+  change(event,true);
+  if(report)for(const b of hits)report(b.kind);
+  return hits.length;
+}
+
+export function resetScenery(){
+  resetTrees();
+  if(!town)return;
+  for(const event of town.history){
+    change(event,false);
+    town.parent.remove(event.rubble,event.ash);
+    event.rubble.geometry.dispose();
+    event.ash.geometry.dispose();
+    event.ash.material.dispose();
+  }
+  town.history.length=0;
+}
+
+export function connectDamage(cells,parent,ground,uniforms,common,batch,mat){
+  resetScenery();
+  const state=town={cells,parent,ground,uniforms,common,batch,mat,history:[]};
+  uniforms.street.value.onUpdate=()=>{state.uploaded=true};
+  return (camera,time)=>{
+    for(const event of state.history){
+      const age=time-event.time;
+      change(event,age>=-1e-4);
+      const d=event.rubble.geometry.boundingBox.distanceToPoint(camera.position);
+      event.rubble.visible=event.applied&&d<4200;
+      if(event.rubble.visible&&event.tumble)event.tumble(max(0,age));
+      event.ash.visible=event.applied&&age<65&&d<7400;
+      event.ash.material.uniforms.age.value=max(0,age);
+    }
+  };
+}
+
+// Orient broken slabs and blackened structural members in the original
+// lot frame. Scatter and tilt are seeded, including after a replay seek.
+function wreck(batch,b,ground,origin,chunks){
+  let seed=(b.x*317+b.z*59)|0;
+  const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  if(b.kind==='ship'){
+    // The marina is at sea level. Leave low floating fragments between
+    // the piers, without projecting a foundation onto the seabed.
+    for(let i=0;i<12;i++){
+      const x=b.x+(random()-.5)*2.2*b.w,z=b.z+(random()-.5)*2.1*b.d;
+      const angle=random()*Math.PI,c=cos(angle),s=sin(angle);
+      const tilt=(random()-.5)*.43;
+      const plank=(a,h,v)=>[x+c*a-s*v,.13+h+tilt*v,z+s*a+c*v];
+      batch.solid(plank,0,-.25,0,.15+random()*.61,.34,1+random()*2.3,i%3?0x48382e:0xa19680);
+    }
+    return;
+  }
+  const point=(u,y,v)=>{
+    const x=b.x+b.dx*u-b.dz*v,z=b.z+b.dz*u+b.dx*v;
+    return [x,(b.kind==='boathouse'||b.kind==='tower'?b.bottom:ground(x,z))+y,z];
+  };
+  const car=b.kind==='car',w=b.w,d=b.d;
+  const peak=car?.55:min(4.2,1.02+.113*(b.eaves-b.bottom));
+  const core=point(0,.31,0);
+  // Broken perimeter and soot, conforming to the slope of each lot.
+  const rim=[],edge=[];
+  for(let i=0;i<24;i++){
+    const a=Math.PI*i/12,f=1/max(.67,abs(sin(a)),abs(cos(a)));
+    const u=(w+1)*cos(a)*f,v=(d+1)*sin(a)*f,r=1.05+.34*random();
+    rim.push(point(u,.26,v));edge.push(point(r*u,.18,r*v));
+  }
+  for(let i=0;i<24;i++){
+    const j=(i+1)%24;
+    batch.face(0x211f1d,[core,rim[i],rim[j]]);
+    batch.face(i%3?0x37332f:0x423c34,[rim[i],edge[i],edge[j],rim[j]]);
+  }
+  const colors=[0x4b4140,0x3e3933,0x242525,0x65584f,0x665552,0x85807b];
+  const count=car?9:24+floor(w*d*.37);
+  for(let i=0;i<count;i++){
+    const u=(2*random()-1)*w,v=(2*random()-1)*d;
+    const mound=peak*max(.14,1-.38*((u/w)**2+(v/d)**2));
+    const a=i%4?(random()-.5)*1.32:Math.PI*.5;
+    const c=cos(a),s=sin(a),pitch=(random()-.5)*.58;
+    const P=(x,h,z)=>point(u+c*x-s*z,h+x*pitch,v+s*x+c*z);
+    const beam=i%6===0;
+    const length=car?.6+random():min(w,1.7+4.7*random());
+    const start=batch.vertexCount;
+    batch.solid(P,0,-.49,0,length,.53+mound*(.28+.92*random()),beam?.34:length*(.36+.51*random()),
+      beam?0x302824:colors[floor(random()*colors.length)]);
+    if(!car&&i%4===0){
+      const [x,y,z]=P(0,mound*.33,0);
+      const bearing=Math.atan2(z-origin.z,x-origin.x)+.57*sin(3.9*i+u);
+      const reach=min(12,b.w+b.d)*(beam?.39:.67+.26*sin(v));
+      const above=max(.8,b.eaves+.44*b.rise-y)*(.65+.28*cos(u));
+      const speed=beam?7.8:10+5*sin(1.7*v);
+      const duration=(speed+Math.sqrt(speed*speed+19.62*above))/9.81;
+      chunks.push({start:3*start,end:3*batch.vertexCount,x,y,z,above,speed,duration,
+        dx:reach*cos(bearing),dz:reach*sin(bearing),bearing,spin:(beam?3.4:7.2)*cos(u)});
+    }
+  }
+  if(car){
+    batch.solid(point,0,-.17,0,1.9,.73,4.2,0x232325);
+    batch.solid(point,0,.45,-.27,1.66,.35,2.45,0x282725);
+  }else{
+    for(const side of [-1,1]){
+      const u=w*side;
+      batch.solid(point,u,-.35,0,.52,.8+peak*.34,d*2,0x514c46);
+      batch.solid(point,u,-.31,d*.83,.58,peak*1.29,.69,0x433831);
+    }
+  }
+}
+
+// Reuse the final rubble's triangles for the airborne stage. Each slab
+// starts near the original roof and rotates as a rigid body on its own
+// ballistic arc. Once settled there are no CPU writes or extra draw calls.
+function tumblingSlabs(geometry,chunks){
+  if(!chunks.length)return null;
+  const attr=geometry.attributes.position,array=attr.array;
+  const matrix=new T.Matrix4(),euler=new T.Euler(),v=new T.Vector3();
+  let last=-1;
+  for(const c of chunks)c.rest=array.slice(c.start,c.end);
+  geometry.boundingSphere.radius+=40;
+  attr.setUsage(T.DynamicDrawUsage);
+  return age=>{
+    if(last===age)return;
+    let dirty=false;
+    for(const c of chunks){
+      if(age>=c.duration&&last>=c.duration)continue;
+      dirty=true;
+      if(age>=c.duration){array.set(c.rest,c.start);continue}
+      const remaining=1-age/c.duration;
+      const lift=c.above+age*(c.speed-4.905*age);
+      matrix.makeRotationFromEuler(euler.set(c.spin*remaining,c.bearing*remaining,4.12*remaining));
+      matrix.setPosition(c.x-c.dx*remaining,c.y+lift,c.z-c.dz*remaining);
+      for(let k=0;k<c.rest.length;k+=3){
+        v.set(c.rest[k]-c.x,c.rest[k+1]-c.y,c.rest[k+2]-c.z);
+        v.applyMatrix4(matrix).toArray(array,c.start+k);
+      }
+    }
+    last=age;
+    if(dirty)attr.needsUpdate=true;
+  };
+}
+
+// One transparent draw per impact for all affected lots. The simulation
+// clock drives both lingering plumes and the initial outward dust cloud.
+function smoke(hits,time){
+  const pos=[],motion=[],uv=[],index=[];
+  let seed=floor(time*1903);
+  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  for(const b of hits){
+    const car=b.kind==='car',size=car?2:min(11,(b.w+b.d)*.63);
+    const y=b.kind==='ship'?0:b.kind==='boathouse'||b.kind==='tower'?b.bottom:town.ground(b.x,b.z);
+    for(let i=0;i<(car?7:19);i++){
+      const k=pos.length/3,s=(i+.34*rand())/(car?7:19),r=.64+.69*rand();
+      const x=b.x+(rand()-.5)*b.w,z=b.z+(rand()-.5)*b.d;
+      for(let j=0;j<4;j++){
+        pos.push(x,y+size*.28,z);
+        motion.push(s,size,r,i<4?1:0);
+        uv.push(j%2,j>>1);
+      }
+      index.push(k,k+1,k+2,k+1,k+3,k+2);
+    }
+  }
+  const geo=new T.BufferGeometry();
+  geo.setIndex(index);
+  geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+  geo.setAttribute('motion',new T.Float32BufferAttribute(motion,4));
+  geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  geo.computeBoundingSphere();geo.boundingSphere.radius+=193;
+  const mat=new T.ShaderMaterial({
+    uniforms:{...town.uniforms,age:{value:0}},transparent:true,depthWrite:false,
+    vertexShader:town.common+`
+      uniform float age;
+      attribute vec4 motion;
+      varying vec2 q;
+      varying vec4 plume;
+      void main(){
+        float dust=motion.w;
+        float scale=motion.y;
+        float t=fract(age*.067+motion.x);
+        float phase=mix(t,min(1.,age*.27),dust);
+        float fade=smoothstep(0.,.12,phase)*(1.-smoothstep(.54,1.,phase));
+        fade*=smoothstep(.0,.61,age)*(1.-smoothstep(26.,65.,age));
+        if(dust<.5&&t>age*.067)fade=0.;
+        float seed=motion.x*31.2+motion.z;
+        vec3 p=position;
+        p+=phase*vec3(-51.,39.+scale*6.,-16.)*motion.z*(1.-dust);
+        p.xz+=phase*scale*(.73+1.1*dust)*vec2(cos(seed),sin(seed));
+        p.y+=phase*scale*dust;
+        vec4 center=modelViewMatrix*vec4(p,1.);
+        center.xy+=(2.*uv-1.)*scale*motion.z*(.84+2.31*phase);
+        q=uv*2.-1.;
+        plume=vec4(seed,phase,dust,fade*(1.-smoothstep(5200.,7400.,-center.z)));
+        gl_Position=projectionMatrix*center;
+      }`,
+    fragmentShader:town.common+`
+      varying vec2 q;
+      varying vec4 plume;
+      void main(){
+        vec2 p=q*.17+vec2(plume.x,plume.y*.44);
+        float n=texture2D(earth,p).r;
+        float density=1.-smoothstep(.1,.87,dot(q,q)+.67*(n-.5));
+        float a=density*plume.w*mix(.47,.39,plume.z);
+        if(a<.008)discard;
+        vec3 smoke=mix(vec3(.032,.032,.035),vec3(.342,.278,.224),plume.z);
+        vec3 col=smoke*(.48+n+.26*q.y)*(ambient+.46*sunlight);
+        col+=vec3(.78,.18,.035)*(1.-smoothstep(.02,.27,plume.y))*(1.-plume.z);
+        gl_FragColor=vec4(col,a);
+        #include <colorspace_fragment>
+      }`
+  });
+  const mesh=new T.Mesh(geo,mat);mesh.name='Rising smoke';mesh.renderOrder=3;
+  return mesh;
+}

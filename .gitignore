@@ -1,0 +1,30 @@
+# Runtime data, secrets and deployment settings
+.openai/
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.sqlite3*
+*.db
+*.db-*
+*.pem
+*.key
+*.p12
+*.log
+*.dat
+/state/
+/server/state/
+/server/flight/
+/server/data/
+**/node_modules/
+**/__pycache__/
+.venv/
+*.pyc
+.DS_Store
+# Generated renders and observations
+/build/
+/tools/room-load-*.json
+*.mp4
+*.mov
+*.zip

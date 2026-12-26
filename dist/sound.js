@@ -1,0 +1,986 @@
+// Aircraft acoustics. Distinct, asynchronous loops keep the texture alive even in level flight.
+// Decoding is deferred until the user enables audio. An unavailable asset doesn't stop flight.
+const clip = value => Math.min(1, Math.max(0, value));
+import {flightResource} from './assets.js';
+const recording = key => flightResource('sfx/' + key + '.mp3')
+  .then(response => response.ok ? response.arrayBuffer() : null).catch(() => null);
+// Start and duration in the controller recording, in seconds.
+const transmissions = {
+  free:      [  .25, 3.99],
+  departure: [ 4.54, 4.00],
+  cruise:    [ 8.84, 3.14],
+  chase:     [12.28, 3.65],
+  final:     [16.23, 3.55],
+  mach:      [20.08, 2.72],
+  done:      [23.10, 2.20],
+  landed:    [25.60, 1.53],
+  terrain:   [27.43,  .90],
+  contact:   [28.63, 3.15],
+  gearDown:  [32.08, 1.20],
+  airborne:  [33.58, 1.67],
+};
+
+// Remove encoder padding and splice in the time domain with an equal-power overlap.
+function seamless(ctx, audio) {
+  const rate = audio.sampleRate, head = Math.round(.12 * rate), seam = Math.round(.72 * rate);
+  const body = audio.length - 2 * head - seam;
+  const out = ctx.createBuffer(audio.numberOfChannels, body, rate);
+  for (let c = 0; c < audio.numberOfChannels; ++c) {
+    const input = audio.getChannelData(c), output = out.getChannelData(c);
+    output.set(input.subarray(head + seam, head + seam + body));
+    for (let i = 0; i < seam; ++i) {
+      const a = i / seam * Math.PI * .5;
+      output[body - seam + i] = Math.cos(a) * input[head + body + i] + Math.sin(a) * input[head + i];
+    }
+  }
+  return out;
+}
+
+function airNoise(ctx) {
+  const buffer = ctx.createBuffer(2, Math.floor(ctx.sampleRate * 3.923), ctx.sampleRate);
+  for (let channel = 0; channel < 2; channel++) {
+    const data = buffer.getChannelData(channel);
+    for (let i = 0; i < data.length; ++i) data[i] = 2 * Math.random() - 1;
+  }
+  return buffer;
+}
+
+// One original voiced "wah" for the radar receiver. Sweep two resonances
+// across a band-limited buzz, like opening the lips from W to a broad AH.
+// Render once so each cycle has the same rounded attack and a silent seam.
+function receiverPulse(ctx) {
+  const rate=24000,buffer=ctx.createBuffer(1,rate/4,rate);
+  const data=buffer.getChannelData(0);
+  const smooth=x=>{x=clip(x);return x*x*(3-2*x)};
+  let phase=0,body=0;
+  for(let i=0;i<data.length;i++){
+    const t=i/data.length;
+    const open=smooth(t/.27)*(1-smooth((t-.42)/.41));
+    const envelope=smooth(t/.09)*(1-smooth((t-.48)/.4));
+    const pitch=232+38*open-21*t;
+    const first=345+495*open,second=735+665*open;
+    phase+=2*Math.PI*pitch/rate;
+    let voice=0;
+    for(let k=1;k<=9;k++){
+      const a=(pitch*k-first)/155,b=(pitch*k-second)/210;
+      const resonance=1/(1+a*a)+.78/(1+b*b);
+      voice+=Math.sin(phase*k)*(.13/k+resonance/Math.sqrt(k));
+    }
+    // Soften the upper harmonics from saturation before gating the loop.
+    body+=.5*(Math.tanh(1.3*voice)-body);
+    data[i]=envelope*(.42+.58*open)*body;
+  }
+  return buffer;
+}
+
+// Short, scattered pressure step for a weapon detonation.
+function blastFront(ctx) {
+  const rate = 48000, buffer = ctx.createBuffer(1, 2880, rate);
+  const data = buffer.getChannelData(0);
+  for (const [start, strength] of [[0, 1], [206, -.52], [487, .32], [912, .17]]) {
+    let last = 0;
+    for (let i = start; i < data.length; i++) {
+      const t = (i-start)/rate, noise = Math.random()*2-1;
+      const edge = (1-3800*t)*Math.exp(-1970*t);
+      const crack = (noise+.5*last)*Math.exp(-146*t);
+      const env = Math.min(1,t*14200,(data.length-1-i)/120);
+      data[i] += strength*env*(.86*edge+.66*crack);
+      last = noise;
+    }
+  }
+  let peak = .001;
+  for (const value of data) peak = Math.max(peak, Math.abs(value));
+  for (let i=0;i<data.length;i++) data[i] *= .96/peak;
+  return buffer;
+}
+
+// A fastener lets go, the skin tears along a seam, then the loose edge
+// chatters twice. Render a short mono clip so the whole tear pans together.
+function panelTear(ctx) {
+  const rate = 24000, out = ctx.createBuffer(1, .22*rate, rate), data = out.getChannelData(0);
+  const random = Math.random, scale = .86 + .27*random();
+  function tap(time, power, pitch, decay) {
+    const start = Math.round(time*rate), step = 2*Math.PI*scale*pitch/rate;
+    const fall = Math.exp(-1/(decay*rate));
+    let env = power, grain = 0;
+    for (let i=start; i<data.length && env>.00001; ++i, env*=fall) {
+      const j = i-start, phase = j*step;
+      grain += .46*(2*random()-1-grain);
+      // Short, inharmonic resonances of the sheet under changing tension.
+      const metal = .29*Math.sin(493*phase) + .36*Math.sin(1137*phase) + .23*Math.sin(2173*phase);
+      data[i] += Math.min(1,j/23,(data.length-i-1)/180)*env*(metal + .76*grain);
+    }
+  }
+  tap(0,.44,1.15,.008);
+  let at = .009;
+  for (let i=0; i<6; ++i) {
+    at += .004 + .006*random();
+    tap(at,.16+.116*random(),1.21-.075*i+.09*random(),.005);
+  }
+  tap(at+.019,.22,.66,.012);
+  tap(at+.051+.024*random(),.11,.84,.009);
+  return out;
+}
+
+// Short diffuse taps excite two damped canopy resonances. Bake individual
+// arrivals into a pair of asynchronous stereo loops so downpours cost no
+// more Web Audio nodes than drizzle. Wrap the ringing tails across the seam.
+function canopyRain(ctx, fine) {
+  const rate = 24000, n = Math.round(rate * (fine ? 3.71 : 5.47));
+  const out = ctx.createBuffer(2, n, rate), left = out.getChannelData(0), right = out.getChannelData(1);
+  let seed = fine ? 2171 : 8211;
+  const rand = () => (seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 4294967296;
+  for (let i = 0; i < (fine ? 819 : 155); ++i) {
+    const start = Math.floor(rand()*n), angle = .09 + 1.39*rand();
+    const amp = (.27 + .73*rand()**2) * (fine ? .39 : .51);
+    const l = amp*Math.cos(angle), r = amp*Math.sin(angle);
+    const hz = (fine ? 3400 : 2310) + (fine ? 3200 : 2530)*rand();
+    const step = 2*Math.PI*hz/rate, body = (.4 + .25*rand())*step;
+    const decay = Math.exp(-1/(rate*(fine ? .00228 : .00346)*(.6 + rand())));
+    let env = 1, attack = 0, water = 0;
+    for (let j = 0; env > .001; j++, env *= decay) {
+      const a = (start+j)%n;
+      attack = Math.min(1, attack+3100/rate);
+      water = .29*water + (rand()-.5);
+      const strike = env*(.28*Math.sin(step*j) + .22*Math.sin(body*j));
+      const value = attack*env*(strike + water*1.18);
+      left[a] += l*value;
+      right[a] += r*value;
+    }
+  }
+  return out;
+}
+
+export function createSound() {
+  const turbine = recording('turbine'), exhaust = recording('exhaust'), ignition = recording('ignition');
+  const reheat = recording('reheat'), shockwave = recording('boom');
+  const tower = recording('northcoast');
+  let controller, onAir, duck, waiting, enabled = true;
+  let pressure, boom, lastBoom = -10, lastBlast = -10;
+  let motor, rail = -1, lastLock = -1;
+  let helmet, drops, shower, oxygen, effort = 0, boost = 0;
+  let nextBreath = 0, nextFlex = 0, lastLoad = 0;
+  let lastWarning = -10;
+  let lastPanel = -1, panelNumber = 0, brakeNumber = 0;
+  let cold = false, started = -10, nextPuff = 0, relit = -10;
+  let lastTouch = -10, buckle = -10;
+  let scoreName, scoreLevel=0, playing=null, pending=null;
+  const cues={lobby:'First-Light',flight:'Slipstream'};
+  // The stereo masters are already crossfaded on a bar boundary. Use
+  // the audio clock for gapless playback. Only the active scene retains
+  // a decoded buffer and music never holds up flight asset loading.
+  function music(name,value){
+    scoreName=name;
+    scoreLevel=Number.isFinite(value)?clip(value):0;
+    if(!duck)return;
+    const wanted=scoreLevel>0&&cues[name]?name:null;
+    const now=ctx.currentTime;
+    if(playing&&playing.name!==wanted){
+      const lag=wanted?.125:.025;
+      playing.bus.gain.setTargetAtTime(0,now,lag);
+      playing.node.stop(now+lag*8);
+      playing=null;
+    }
+    if(pending&&pending.name!==wanted){
+      pending.request.abort();
+      pending=null;
+    }
+    if(!wanted)return;
+    if(playing){
+      playing.bus.gain.setTargetAtTime(scoreLevel,now,.032);
+      return;
+    }
+    if(pending)return;
+    const load=pending={name,request:new AbortController()};
+    const url=new URL('./music/'+cues[name]+'.mp3',import.meta.url);
+    fetch(url,{signal:load.request.signal}).then(response=>{
+      if(!response.ok)throw Error('Music unavailable');
+      return response.arrayBuffer();
+    }).then(bytes=>pending===load?ctx.decodeAudioData(bytes):null).then(buffer=>{
+      if(!buffer||pending!==load)return;
+      const bus=gain(0,duck);
+      const node=source(buffer,1,bus,true);
+      node.onended=()=>{node.disconnect();bus.disconnect()};
+      bus.gain.setTargetAtTime(scoreLevel,ctx.currentTime,.16);
+      playing={name,node,bus};
+    }).catch(error=>{
+      if(error.name!=='AbortError')console.warn('Music unavailable',error);
+    }).finally(()=>{if(pending===load)pending=null});
+  }
+  let ctx, master, effects, flight, engines, cabin, noise, light, rotor, hiss, buffet, combustion, rattle, rumbleLow, rumbleHigh;
+  let runway, airPan, level = .30, lit = false, paused = true, primed = false, cockpit = false;
+  let lastTick = -1, lastLight = -10, lastWarn = -1, lastBreak = -1, rpm = 0;
+  const jets = [], blades = [], burners = [];
+  const gain = (value, bus) => {
+    const node = ctx.createGain();
+    node.gain.value = value;
+    node.connect(bus);
+    return node;
+  };
+  function filter(type, hz, q, bus) {
+    const node = ctx.createBiquadFilter();
+    node.type = type;
+    node.frequency.value = hz;
+    node.Q.value = q;
+    node.connect(bus);
+    return node;
+  }
+  function pan(value, bus) {
+    if (!ctx.createStereoPanner) return bus;
+    const node = ctx.createStereoPanner();
+    node.pan.value = value;
+    node.connect(bus);
+    return node;
+  }
+  function source(buffer, rate, bus, looping = false, offset = 0, when = ctx.currentTime) {
+    const node = ctx.createBufferSource();
+    node.buffer = buffer;
+    node.loop = looping;
+    node.playbackRate.value = rate;
+    node.connect(bus);
+    node.start(when, offset);
+    return node;
+  }
+  function track(buffer, offset, spread, type, freq, q = -1, bus = engines) {
+    const fader = gain(0, spread ? pan(spread, bus) : bus);
+    const color = filter(type, freq, q, fader);
+    const head = source(buffer, 1, color, true, offset);
+    return { fader: fader.gain, hz: color.frequency, rate: head.playbackRate };
+  }
+  async function decode(request, success) {
+    try {
+      const bytes = await request;
+      if (bytes) success(await ctx.decodeAudioData(bytes));
+    } catch (error) {
+      console.warn('Unable to decode flight audio.', error);
+    }
+  }
+  function start() {
+    const Audio = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!Audio) return;
+    if (ctx) {
+      if (ctx.state !== 'running') ctx.resume().catch(() => {});
+      return;
+    }
+    try { ctx = new Audio({ latencyHint: 'interactive' }); }
+    catch { return; }
+    if (ctx.state !== 'running') ctx.resume().catch(() => {});
+    master = gain(level, ctx.destination);
+    // WaveShaper clamps input outside [-1,1]. The shock and metal transients
+    // can coincide with a full burner. Reserve 12 dB at the input, restoring
+    // unity gain below the knee so ordinary flight audio stays unchanged.
+    // A -2.7 dBFS sample ceiling leaves room for reconstruction peaks
+    // between samples, especially when a crack coincides with radio speech.
+    const limit = ctx.createWaveShaper();
+    const curve = new Float32Array(16385);
+    const knee = .48, span = .255;
+    for (let i = 0; i < curve.length; ++i) {
+      const x = 8 * i / (curve.length - 1) - 4, a = Math.abs(x);
+      curve[i] = a < knee ? x : Math.sign(x) * (knee + span * Math.tanh((a - knee) / span));
+    }
+    limit.curve = curve;
+    limit.connect(master);
+    effects = filter('highpass', 26, -1, gain(.25, limit));
+    duck = gain(1, effects);
+    music(scoreName,scoreLevel);
+    pressure = gain(1, duck);
+    cabin = filter('lowpass', 16500, -2, pressure);
+    airPan = pan(0, cabin);
+    // Wind and airframe vibration continue after thrust is lost.
+    flight = gain(0, airPan);
+    engines = gain(1, flight);
+    noise = airNoise(ctx);
+    // The pilot hears the mask and canopy directly, inside the cabin filter.
+    // Keep both under the same radio and pressure ducking as the engine.
+    helmet = gain(0, pressure);
+    oxygen = gain(1, helmet);
+    oxygen.channelCount = 1;
+    oxygen.channelCountMode = 'explicit';
+    drops = track(canopyRain(ctx, false), .38, 0, 'lowpass', 5800, -2, helmet);
+    shower = track(canopyRain(ctx, true), 1.44, 0, 'lowpass', 7600, -1, helmet);
+    hiss = track(noise, .1, 0, 'bandpass', 550, .45, flight);
+    buffet = track(noise, 2.4, 0, 'bandpass', 76, 1.35, flight);
+    rattle = track(noise, 3.06, -.22, 'bandpass', 385, 5.7, flight);
+    combustion = track(noise, 1.2, 0, 'lowpass', 150);
+    rumbleLow = track(noise, .79, -.38, 'bandpass', 65, .89);
+    rumbleHigh = track(noise, 2.83, .39, 'bandpass', 248, .61);
+    runway = track(noise, 1.77, 0, 'bandpass', 105, 1.5, flight);
+    // A pair of quiet, slowly beating blade tones under the recorded turbine.
+    for (const spread of [-.45, .45]) {
+      const output = gain(0, pan(spread, engines));
+      const fan = ctx.createOscillator();
+      fan.connect(output);
+      fan.start();
+      blades.push({ hz: fan.frequency, fader: output.gain });
+    }
+    decode(turbine, audio => { rotor = track(seamless(ctx, audio), .5, 0, 'lowpass', 9600); });
+    decode(exhaust, audio => {
+      const loop = seamless(ctx, audio);
+      jets.push(track(loop, 0, -.54, 'lowpass', 4400),
+                track(loop, 6.7, .54, 'lowpass', 4400));
+    });
+    decode(ignition, audio => { light = audio; });
+    decode(shockwave, audio => { boom = audio; });
+    decode(reheat, audio => {
+      // Independent rates keep the pressure pulses and the sharper flame
+      // crackle from lining up at the same point on every revolution.
+      const hot = seamless(ctx, audio);
+      motor = hot;
+      burners.push(track(hot, .41, -.45, 'lowpass', 6800),
+                   track(hot, 2.83, .44, 'lowpass', 12500));
+    });
+    decode(tower, audio => {
+      controller = audio;
+      if (waiting && ctx.currentTime - waiting.time < 4) transmit(waiting.name);
+    });
+  }
+  function volume(value) {
+    level = clip(value);
+    if (master) master.gain.setTargetAtTime(level, ctx.currentTime, .016);
+  }
+
+  // One audio-clock loop on the effects bus, independent of camera
+  // perspective, radio squelch and engine ducking. Keep its phase as
+  // the warning accelerates from tracking to lock to missile launch.
+  let receiver,warningMode=0;
+  function warn(threat=0,inbound=false){
+    // The AI launches as soon as it completes a lock. The shot takes
+    // priority even when the shooter has already reset its lock meter.
+    const locked=threat>=(warningMode===2?.95:1);
+    const mode=inbound?3:locked?2:threat>=(warningMode?.18:.32)?1:0;
+    if(mode===warningMode)return;
+    const t=ctx.currentTime;
+    const cadence=mode===3?1.4:mode===2?1:.75;
+    if(!receiver){
+      const output=gain(0,effects);
+      const pulse=source(receiverPulse(ctx),cadence,output,true);
+      receiver={volume:output.gain,rate:pulse.playbackRate};
+    }
+    const {volume,rate}=receiver;
+    volume.cancelScheduledValues(t);
+    if(!mode){
+      volume.setTargetAtTime(0,t,.012);
+      volume.setValueAtTime(0,t+.1);
+    }else{
+      rate.setTargetAtTime(cadence,t,.024);
+      volume.setTargetAtTime(mode===3?.25:mode===2?.196:.126,t,.014);
+    }
+    warningMode=mode;
+  }
+
+  // One-shot envelopes. All relative timings are on the audio clock.
+  function pulse(bus, t, attack, hold, decay, amplitude) {
+    const node = gain(0, bus);
+    const peak = t + attack;
+    node.gain.setValueAtTime(0, t);
+    node.gain.linearRampToValueAtTime(amplitude, peak);
+    node.gain.setValueAtTime(amplitude, peak + hold);
+    node.gain.exponentialRampToValueAtTime(.00001, peak + hold + decay);
+    return node;
+  }
+  function tone(t, hz, end, amp, sustain, tail, bus = effects, type = 'sine') {
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(hz, t);
+    osc.frequency.exponentialRampToValueAtTime(end, t + sustain + tail * .45);
+    osc.connect(pulse(bus, t, .004, sustain, tail, amp));
+    osc.start(t);
+    osc.stop(t + sustain + tail + .01);
+  }
+  function spray(t, hz, end, amp, attack, sustain, tail, q = 1, bus = effects) {
+    const band = filter('bandpass', hz, q, pulse(bus, t, attack, sustain, tail, amp));
+    band.frequency.setValueAtTime(hz, t);
+    band.frequency.exponentialRampToValueAtTime(end, t + attack + sustain + tail * .55);
+    const src = source(noise, 1, band, true, Math.random() * 3, t);
+    src.stop(t + attack + sustain + tail + .01);
+  }
+  function latch(t, mix) {
+    spray(t, 2050, 810, .63 * mix, .001, .008, .064);
+    tone(t, 620, 212, .074 * mix, .003, .084);
+    spray(t + .032, 520, 275, .77 * mix, .001, .006, .12, .6);
+  }
+  function breathe(t) {
+    // A quick draw through the regulator, a hold, then a low, softer release.
+    const duration = 1.22 - .33*effort + .13*Math.random();
+    const pitch = .89 + .18*Math.random(), level = .193 + .287*effort;
+    nextBreath = t + 2.54*duration + .28*Math.random();
+    function air(start, length, hz, end, q, volume, envelope) {
+      const bus = gain(0, oxygen), band = filter('bandpass', hz*pitch, q, bus);
+      bus.gain.setValueCurveAtTime(Float32Array.from(envelope, v=>v*volume*level), start, length);
+      band.frequency.setValueAtTime(hz*pitch,start);
+      band.frequency.exponentialRampToValueAtTime(end*pitch,start+length);
+      const gas = source(noise, 1, band, true, Math.random()*3, start);
+      gas.stop(start+length+.01);
+    }
+    spray(t, 2180, 980, .117*level, .003, .006, .13, 2.1, oxygen);
+    air(t+.017, .62*duration, 1190, 1740, 2.1, .85, [0,.18,.61,.65,.82,1,.84,.93,.58,.2,0]);
+    air(t+.025, .66*duration, 493, 795, 2.3, .86, [0,.23,.87,1,.76,.47,.23,0]);
+    air(t+.96*duration, .98*duration, 875, 426, 1.39, 1.17, [0,.41,.91,1,.86,.73,.69,.48,.4,.22,.11,0]);
+    air(t+.93*duration, .59*duration, 2120, 1440, 2.7, .22, [0,.74,1,.72,.31,.27,0]);
+  }
+  function flex(t, strain) {
+    const side = pan((Math.random()<.5?-1:1)*(.29+.41*Math.random()),helmet);
+    const pitch = .78 + .47*Math.random();
+    spray(t, 365*pitch, 237*pitch, .82*strain, .016, .041, .56, 4.2, side);
+    spray(t+.042, 920*pitch, 614*pitch, .32*strain, .008, .035, .41, 8.6, side);
+    for(const at of [0,.035,.099+.04*Math.random()]) {
+      const power=strain*(.95-3.95*at);
+      spray(t+at, 1870*pitch, 1050, .29*power, .002, .004, .093, 1.4, side);
+      tone(t+at, 1250*pitch, 1220*pitch, .013*power, .002, .16, side);
+      tone(t+at, 1940*pitch, 1915*pitch, .008*power, .001, .18, side);
+    }
+  }
+  function fire(t) {
+    if (t - lastLight < 1.19) return;
+    lastLight = t;
+    // Open the burner valve on an audio-clock envelope. Suppress the
+    // transient at the start of the recorded light-off, then swell into bass.
+    const bus = filter('lowpass', 3900, -3, gain(cockpit ? .71 : .93, engines));
+    if(light)source(light,.86+.035*Math.random(),pulse(bus,t,.176,.59,2.1,.43),false,.065,t);
+    spray(t, 138, 48, 1.26, .113, .12, 1.69, .79, bus);
+    spray(t+.045, 630, 162, .21, .149, .11, 1.27, .67, bus);
+    spray(t+.126, 76, 39, 1.12, .149, .18, 1.5, 1.29, bus);
+  }
+  function starter(t) {
+    // Starter clutch, air through the inlet, then combustion catching
+    // underneath the continuous turbine loop as it comes up to speed.
+    spray(t, 1970, 510, .32, .002, .006, .18, 1.6, flight);
+    spray(t+.031, 310, 1830, .47, .26, .76, 1.38, 7.8, flight);
+    spray(t+.078, 650, 3050, .21, .41, .87, 1.25, 4.2, flight);
+    spray(t+.63, 89, 218, 1.02, .113, .19, 1.84, .82, flight);
+  }
+  function compressorPuff(t, strength) {
+    // Uneven short catches while the core is still windmilling. Bypass
+    // the fuel gate so the first one is audible with engine power at zero.
+    const pulse = .73 + .47*Math.random();
+    spray(t, 98*pulse, 52, strength*1.18, .013, .012, .214, .76, flight);
+    spray(t+.004, 535*pulse, 232, strength*.39, .005, .011, .15, 1.14, flight);
+    nextPuff = t+(.169-.081*strength)*pulse;
+  }
+  function sonicBoom(t) {
+    if(!boom||t-lastBoom<1.4)return;
+    lastBoom=t;
+    // Dip only the engine, canopy and wind. Bring them back under the
+    // recorded rumble while leaving the controller on its own bus.
+    const window=pressure.gain;
+    window.cancelScheduledValues(t);
+    window.setTargetAtTime(.068,t,.006);
+    window.setTargetAtTime(.34,t+.37,.16);
+    window.setTargetAtTime(.74,t+.84,.36);
+    window.setTargetAtTime(1,t+2.8,.83);
+    // Thunder includes its own lead-in, transient and full decay. Route
+    // the untrimmed stereo recording through the common high-pass and limiter.
+    const air=filter('lowpass',cockpit?4900:12200,-3,effects);
+    source(boom,1,gain(.88,air),false,0,t);
+  }
+  function release(t) {
+    // Alternate rails. The motor rush starts outboard, then recedes forward.
+    const side = pan(rail * .64, effects);
+    rail *= -1;
+    if (side.pan) {
+      side.pan.setValueAtTime(-rail * .64, t);
+      side.pan.setTargetAtTime(0, t + .045, .18);
+    }
+    spray(t, 2850, 970, .46, .001, .014, .084, 1.4, side);
+    spray(t + .018, 337, 90, 1.28, .002, .033, .31, .75, side);
+    tone(t + .021, 142, 54, .123, .017, .49, side);
+    const jet = filter('lowpass', cockpit ? 3200 : 10900, -2, side);
+    jet.frequency.setTargetAtTime(750, t + .148, .32);
+    if (motor) {
+      const motorBus = gain(0, jet), fade = motorBus.gain;
+      fade.setValueAtTime(0, t + .032);
+      fade.linearRampToValueAtTime(.76, t + .112);
+      fade.exponentialRampToValueAtTime(.15, t + .662);
+      fade.exponentialRampToValueAtTime(.0001, t + 1.84);
+      const head = source(motor, 1.8, motorBus, false, .3, t + .032);
+      head.playbackRate.setTargetAtTime(.66, t + .13, .212);
+      head.stop(t + 1.86);
+    }
+    spray(t + .035, 2770, 671, .49, .048, .117, 2.02, 1.2, jet);
+    spray(t + .052, 205, 77, 1.31, .025, .091, 1.69, .84, jet);
+  }
+  function detonation(t) {
+    // One distant, rounded impact followed by a scattering of fragments.
+    const bus = filter('lowpass', cockpit ? 2030 : 4640, -1, effects);
+    spray(t, 1130, 267, 1.18, .004, .029, .34, .72, bus);
+    spray(t + .009, 230, 67, 3.5, .007, .082, 1.29, .69, bus);
+    tone(t + .016, 89, 36, .208, .041, .69, bus);
+    spray(t + .111, 125, 59, 1.93, .083, .096, 2.28, .7, pan(.23, bus));
+    for (const delay of [.086, .14, .197, .293, .394]) {
+      const pitch = 520 + Math.random() * 970;
+      spray(t + delay, pitch, pitch * .48, .91 - delay, .003, .007, .35, 1.3,
+            pan(Math.random() * 1.2 - .6, bus));
+    }
+  }
+  function blastWave(t,meters=0,scale=1) {
+    // Simulation has already applied propagation delay. The front lands
+    // on this sample, followed by the lower tail and scattered returns.
+    const range=Math.max(0,meters), near=1/(1+range/940);
+    const power=Math.min(1.18,Math.max(0,scale))*(.13+.87*near);
+    if(!power||t-lastBlast<.044)return;
+    const strength=power*(t-lastBlast<.35?.62:1);
+    lastBlast=t;
+    if(t-lastBoom>1&&strength>.18){
+      const bed=pressure.gain;
+      bed.cancelScheduledValues(t);
+      bed.setTargetAtTime(1-.82*Math.sqrt(strength),t,.009);
+      bed.setTargetAtTime(1,t+.21,.26);
+    }
+    const hz=538+(cockpit?2870:8270)*near*near;
+    const air=gain(strength,filter('lowpass',hz,-2,effects));
+    source(blastFront(ctx),.74,gain(.93,air),false,0,t);
+    spray(t,1440,216,.91,.001,.011,.31,.68,air);
+    spray(t+.003,292,71,2.58,.004,.04,.73,.88,air);
+    tone(t+.006,97,38,.27,.036,.84,air);
+    spray(t+.031,129,54,3.76,.041,.095,1.97,.67,air);
+    // Low returns arrive from both sides, with a shorter canopy response.
+    for(const side of [-1,1]){
+      const bus=pan(side*(cockpit?.34:.65),air);
+      const delay=side<0?.152:.313;
+      spray(t+delay,483,96,.94,.019,.037,.78,.83,bus);
+      spray(t+delay+.039,92,42,2.98,.131,.19,2.59,.73,bus);
+      if(cockpit&&range<860){
+        spray(t+delay*.26,622,197,.87,.002,.016,.42,3.39,bus);
+        tone(t+delay*.29,191,144,.082,.013,.32,bus);
+      }
+    }
+  }
+  function crash(t, water) {
+    warn();
+    silence();
+    // The aircraft bed fades on impact, so the breakup and its tail run
+    // on the effects bus. Separate tearing metal from the fuel burst.
+    const shell = filter('lowpass', water?3800:10600, -1, effects);
+    for (const side of [-1,1]) {
+      const at = t+(side>0?.035:0);
+      source(panelTear(ctx), .8+.16*side, pan(side*.63,shell), false, 0, at);
+    }
+    spray(t, 1850, 245, 1.06, .001, .018, .31, .68, shell);
+    spray(t, 350, 80, 2.34, .003, .026, .55, .76, shell);
+    tone(t, 161, 47, .26, .018, .39, shell);
+    if(water){
+      spray(t+.022, 438, 67, 3.15, .011, .109, 1.87, .65);
+      spray(t+.042, 4960, 784, .79, .085, .26, 2.68, .89, pan(.48, effects));
+      spray(t+.18, 2100, 163, .91, .19, .42, 2.36, .75, pan(-.49, effects));
+      return;
+    }
+    const blast = t+.069;
+    spray(blast, 1180, 140, 1.46, .003, .044, .89, .74);
+    spray(blast, 245, 59, 3.24, .009, .136, 1.86, .64);
+    spray(blast+.074, 84, 37, 2.8, .046, .23, 2.27, .75);
+    tone(blast, 107, 32, .34, .035, .83);
+    if(light)source(light,.73,pulse(shell,blast,.011,.36,2.91,.94),false,0,blast);
+    if(motor){
+      const burn = gain(0,filter('lowpass',3240,-.57,effects));
+      burn.gain.setValueAtTime(0,blast);
+      burn.gain.linearRampToValueAtTime(.59,blast+.18);
+      burn.gain.linearRampToValueAtTime(.3,blast+.76);
+      burn.gain.exponentialRampToValueAtTime(.001,blast+2.87);
+      source(motor,.69,burn,false,.39,blast).stop(blast+2.9);
+    }
+    // Pieces skip across the ground, losing energy as they separate.
+    for (const delay of [.17,.243,.389,.552,.81,1.12,1.49]) {
+      const bus = pan(1.65*Math.random()-.825,effects);
+      const hz=680+2140*Math.random(),level=.71*Math.exp(-1.39*delay);
+      spray(t+delay,hz,hz*.39,level,.002,.012,.31,1.9,bus);
+      tone(t+delay,hz*.62,hz*.51,level*.083,.007,.36,bus,'triangle');
+    }
+  }
+  function touchdown(t, sink) {
+    // A light skip and a hard arrival share the tire spin-up, but transmit
+    // different amounts of low-end energy through the struts and cockpit.
+    const hard = clip(Math.abs(sink ?? 3)/6);
+    const level = (.39+.61*hard)*(t-lastTouch<.18?.51:1);
+    lastTouch = t;
+    spray(t, 127, 54, 3.43*level, .005, .037+.041*hard, .78, .74);
+    tone(t, 159, 52, .199*level, .007, .35);
+    for (const side of [-1,1]) {
+      const at = t+(side<0?.013:.048), bus = pan(side*.52,effects);
+      const hz = 1760+side*117;
+      spray(at, hz, 546, .51+.44*level, .021, .058+.077*hard, .53, 3.3, bus);
+      tone(at+.011, hz*.67, 457, .059*level, .043, .314, bus, 'triangle');
+    }
+    latch(t+.16,.34+.57*level);
+  }
+  function gearCollapse(t) {
+    // The airframe follows this immediately with a scrape or full impact.
+    buckle = t;
+    const bus = pan(-.28,effects);
+    spray(t, 556, 134, 1.31, .002, .026, .32, .86, bus);
+    source(panelTear(ctx), .63, bus, false, 0, t+.032);
+    for (const lag of [.061,.21,.342]) {
+      const side = pan(lag>.16?.47:-.35,effects);
+      spray(t+lag, 2220, 466, .61, .001, .012, .32, 1.4, side);
+      tone(t+lag, 413-lag*342, 98, .125-lag*.17, .016, .51, side);
+    }
+  }
+  function silence() {
+    waiting = null;
+    if (!onAir) return;
+    const t = ctx.currentTime;
+    onAir.output.gain.setTargetAtTime(0, t, .008);
+    onAir.speech.stop(t + .05);
+    onAir = null;
+    duck.gain.cancelScheduledValues(t);
+    duck.gain.setTargetAtTime(1, t, .22);
+  }
+  function radio(active) {
+    enabled = !!active;
+    if (!enabled) silence();
+  }
+  function transmit(name) {
+    if (!enabled) return;
+    const now = ctx.currentTime;
+    if (!controller) { waiting = { name, time: now }; return; }
+    if (name === 'terrain') {
+      if (now - lastWarning < 3.9) return;
+      lastWarning = now;
+    } else if (onAir && (name === 'mach' || name === 'gearDown')) {
+      // Never talk over a clearance. Discard stale instrument calls.
+      if (onAir.name !== 'terrain') waiting = { name, time: now };
+      return;
+    }
+    silence();
+    const [offset, duration] = transmissions[name];
+    const t = Math.max(now + .026, name === 'mach' ? lastBoom + .92 : 0);
+    const end = t + duration + .077;
+    const output = gain(1, effects);
+    const voice = gain(.97, output);
+    const speech = ctx.createBufferSource();
+    speech.buffer = controller;
+    speech.connect(voice);
+    speech.start(t + .077, offset, duration);
+    // Receiver squelch on both ends, with a low, continuous open-channel hiss.
+    spray(t, 3100, 1540, .39, .001, .017, .118, .97, output);
+    spray(t + .01, 1810, 1370, .05, .006, duration + .07, .075, .75, output);
+    spray(end, 1230, 3920, .38, .003, .039, .082, .74, output);
+    tone(end + .028, 764, 285, .078, .005, .074, output);
+    duck.gain.cancelScheduledValues(now);
+    duck.gain.setTargetAtTime(.41, t-.025, .042);
+    duck.gain.setTargetAtTime(1, end, .21);
+    onAir = { output, speech, name };
+    speech.onended = () => {
+      if (onAir?.speech !== speech) return;
+      onAir = null;
+      if (waiting && ctx.currentTime - waiting.time < 3.5) transmit(waiting.name);
+      else waiting = null;
+    };
+  }
+  function play(name, index, wing) {
+    if (!ctx) return;
+    if (Object.hasOwn(transmissions, name)) return transmit(name);
+    const t = ctx.currentTime + .004;
+    switch (name) {
+      case 'silence':
+        warn();
+        silence();
+        break;
+      case 'menu':
+        // Independent of cockpit latches, warning tones and radio calls.
+        if (index === 0) {
+          tone(t, 412, 187, .075, .003, .063);
+          spray(t, 1370, 630, .079, .002, .002, .032, .85);
+        } else if (index === 1) {
+          tone(t, 1040, 960, .036, .012, .081);
+          tone(t, 2080, 1920, .006, .005, .048);
+        } else if (index === 2) {
+          spray(t, 2430, 1270, .19, .001, .002, .025, .87);
+          spray(t + .024, 860, 570, .26, .002, .003, .041, .7);
+          tone(t + .023, 289, 195, .045, .003, .044);
+        }
+        break;
+      case 'select':
+        latch(t, .52);
+        break;
+      case 'launch':
+        warn();
+        silence();
+        lit = primed = false;
+        cold = false;
+        started = relit = -10;
+        nextPuff = 0;
+        nextBreath = nextFlex = t;
+        effort = boost = lastLoad = 0;
+        rail = -1;
+        lastLock = -1;
+        lastLight = -10;
+        lastBreak = -1;
+        lastPanel = -1;
+        panelNumber = brakeNumber = 0;
+        lastBoom = lastBlast = -10;
+        lastTouch = buckle = -10;
+        pressure.gain.cancelScheduledValues(t);
+        pressure.gain.setTargetAtTime(1,t,.043);
+        lastWarning = -10;
+        latch(t, 1);
+        tone(t + .05, 892, 892, .071, .047, .05);
+        tone(t + .128, 892, 892, .071, .047, .05);
+        break;
+      case 'boom':
+        sonicBoom(ctx.currentTime);
+        break;
+      case 'blastWave':
+        blastWave(t,index,wing);
+        break;
+      case 'locked':
+        if (t - lastLock < .6) break;
+        lastLock = t;
+        // A short acquisition chirp settles into a steady receiver tone.
+        tone(t, 1740, 2140, .081, .043, .027);
+        tone(t + .093, 2140, 2140, .082, .252, .071);
+        tone(t + .093, 1070, 1070, .046, .252, .072, effects, 'triangle');
+        break;
+      case 'storeRelease':
+        latch(t,.84);
+        tone(t+.044,162,69,.091,.007,.26);
+        spray(t+.04,632,170,.35,.009,.015,.21,.83);
+        break;
+      case 'missile':
+        release(t);
+        break;
+      case 'airBurst':
+        spray(t, 1280, 420, .86, .004, .018, .19, .9, effects);
+        spray(t+.013, 178, 69, 1.62, .006, .047, .58, .85, effects);
+        break;
+      case 'splashDrone':
+        detonation(t);
+        break;
+      case 'roomReady':
+        // A soft rising chime, independent of music and radio volume.
+        tone(t, 700, 706, .082, .046, .22);
+        tone(t+.151, 1050, 1050, .079, .087, .5);
+        break;
+      case 'gate':
+        tone(t, 1120, 1330, .086, .055, .13);
+        break;
+      case 'complete':
+        tone(t, 910, 910, .085, .063, .082);
+        tone(t + .127, 1365, 1365, .077, .126, .36);
+        break;
+      case 'alert':
+        if (t - lastWarn < 1.4) break;
+        lastWarn = t;
+        for (let i = 0; i < 3; ++i) tone(t + i * .158, 792, 792, .124, .078, .08, effects, 'triangle');
+        break;
+      case 'flameout':
+        // Compressor cough, then the last descending spin of the fan.
+        spray(t, 306, 54, 2.65, .006, .035, .65, .81, flight);
+        tone(t, 113, 38, .17, .02, .53, flight);
+        spray(t + .113, 875, 196, .79, .01, .026, .85, 1.3, flight);
+        spray(t + .04, 2030, 380, .38, .024, .36, 1.44, 14, flight);
+        tone(t + .04, 1820, 311, .012, .21, 1.91, flight);
+        break;
+      case 'relight':
+        // The relight transient replaces the first burner kick on power return.
+        relit = t;
+        lastLight = t + .44;
+        spray(t, 544, 2070, .51, .075, .29, .62, 8, flight);
+        spray(t + .07, 158, 439, .85, .041, .23, .54, .81, flight);
+        if (light) source(light, 1.23, gain(.71, flight), false, 0, t + .268);
+        tone(t + .27, 83, 43, .18, .012, .66, flight);
+        spray(t + .27, 131, 389, 2.31, .034, .066, 1.05, .65, flight);
+        break;
+      case 'panel':
+      case 'brakeTear': {
+        const brake = name==='brakeTear', count=brake?brakeNumber:panelNumber;
+        const number = index ?? count+1;
+        if (number<=count || !brake&&t-lastPanel<.26) break;
+        if(brake)brakeNumber=number;
+        else {lastPanel=t;panelNumber=number}
+        const side = (wing || (number%2 ? -1 : 1)) * (cockpit ? .33 : .54);
+        source(panelTear(ctx),brake?.78:1,pan(side,flight),false,0,t);
+        break;
+      }
+      case 'break': {
+        // A sudden crack, a flexing sheet of metal and a few trailing fragments.
+        if (t - lastBreak < .08) break;
+        lastBreak = t;
+        const shift = .75 + Math.random() * .49;
+        const side = pan(Math.random() * 1.38 - .69, flight);
+        spray(t, 3000, 1360, .72, .001, .012, .14, .91, side);
+        spray(t, 386, 84, 1.95, .002, .043, .56, .75, flight);
+        tone(t, 175 * shift, 112 * shift, .119, .008, .31, side);
+        spray(t + .023, 1760 * shift, 1190, .82, .018, .141, .69, 5, side);
+        tone(t + .036, 703 * shift, 692 * shift, .047, .012, .93, side, 'triangle');
+        tone(t + .049, 1223 * shift, 1211 * shift, .027, .004, .62, side);
+        spray(t + .12, 376, 216, .64, .032, .13, .81, 1.05, side);
+        for (const delay of [.12, .164, .257, .299, .415]) {
+          const freq = 630 + 1670 * Math.random();
+          spray(t + delay, freq, freq * .67, .69 - delay, .001, .005, .18, 1.32, side);
+        }
+        break;
+      }
+      case 'gear':
+        latch(t, 1.12);
+        spray(t + .034, 645, 246, .54, .093, 1.34, .48, 2);
+        tone(t + .064, 195, 141, .045, 1.55, .36);
+        spray(t + 1.72, 255, 129, 1.56, .005, .034, .35, .55);
+        latch(t + 1.76, .94);
+        tone(t + 1.74, 133, 49, .145, .016, .3);
+        if (cockpit) flex(t+1.77, .74);
+        break;
+      case 'touchdown':
+        touchdown(t,index);
+        break;
+      case 'blowout': {
+        const bus=pan(.43,effects);
+        const at=t+.084;
+        spray(at, 1510, 361, 1.08, .001, .01, .124, .87, bus);
+        spray(at, 205, 73, 2.05, .002, .032, .51, .88, bus);
+        spray(at+.026, 3170, 853, .56, .019, .105, 1.76, .97, bus);
+        break;
+      }
+      case 'collapse':
+        gearCollapse(t);
+        break;
+      case 'thunder':
+        spray(t, 460, 97, 1.43, .02, .054, 1.2, .86, pan(-.51, cabin));
+        spray(t + .1, 133, 46, 3.4, .12, .19, 3.84, .64, cabin);
+        spray(t + .57, 95, 44, 2.9, .16, .09, 4.9, .83, pan(.69, cabin));
+        break;
+      case 'splash':
+        crash(t,true);
+        break;
+      case 'scrape':
+        silence();
+        spray(t, 369, 49, t-buckle<.17?1.86:3.32, .008, .08, .91, .7);
+        spray(t, 1520, 318, 1.07, .042, .83, 1.52, 1.6);
+        for(let i=0;i<7;i++){
+          const hit=t+.08*i+.038*i*i;
+          tone(hit,1020-i*61,480-i*32,.03-i*.003,.057,.164,effects,'triangle');
+          latch(hit,.93-i*.1);
+        }
+        break;
+      case 'impact':
+        crash(t+(t-buckle<.17?.114:0),false);
+        break;
+    }
+  }
+  function update(dt, state) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    if(state.paused||state.crashed||state.failure||state.grounded)warn();
+    else warn(state.threat,state.incoming);
+    const { speed = 0, throttle = 0, burner = 0, gear = 0, g = 1, alt = 0, storm = 0,
+            rain = 0, mist = 0, climb = 0,
+            brake = 0, grounded = false, stall = 0, roll = 0, engine = 1, damage = 0 } = state;
+    const inside = !state.paused && !!state.cockpit;
+    if (cockpit !== inside) {
+      cockpit = inside;
+      helmet.gain.setTargetAtTime(inside ? 1 : 0, t, .051);
+    }
+    if (paused !== !!state.paused) {
+      paused = !!state.paused;
+      flight.gain.setTargetAtTime(paused ? 0 : 1, t, paused ? .038 : .108);
+    }
+    if (paused) return;
+    const fuel = clip(engine);
+    // Flight already tapers throttle and burner pressure during starvation.
+    // Follow those values for timbre; the shared engine bus fades the output.
+    const power = clip(throttle), flame = clip(burner);
+    if (!primed) {
+      cold = grounded && speed<3 && power<.12;
+      rpm = power; primed = true;
+    }
+    if (cold && (state.lever>.012 || power>.012 || flame>.025 || !grounded)) {
+      cold = false; started = t;
+      starter(t+.006);
+    }
+    const windup = cold?0:clip((t-started)/2.46);
+    const shaft = windup*(2-windup);
+    rpm += (power - rpm) * (1 - Math.exp(-dt * (power > rpm ? 2.7 : 1.48)));
+    boost += (flame - boost) * (1 - Math.exp(-dt*1.72));
+    const pull = grounded ? 0 : clip((g-3.1)/4.3);
+    effort += (pull-effort)*(1-Math.exp(-dt*(pull>effort ? 1.63 : .98)));
+    // The burner still has residual pressure while the engine spools down.
+    // Let that tail fade through the open valve without firing it again.
+    if (flame > .085 && !lit && !state.flameout && shaft>.57) { lit = true; fire(t + .006); }
+    if (flame < .042) lit = false;
+    if (t - lastTick < .025) return;
+    lastTick = t;
+    const smooth = (param, next, lag = .07) => param.setTargetAtTime(next, t, lag);
+    if (!state.dry && t>=nextPuff) {
+      if(state.flameout&&state.relight>0)compressorPuff(t+.005,.39+.61*clip(state.relight*.5));
+      else if(!state.flameout&&t-relit<.91)compressorPuff(t+.005,clip(1-(t-relit)/.91));
+    }
+    smooth(engines.gain, fuel*shaft, .115);
+    const thin = Math.exp(-Math.max(0, alt) / 15400);
+    const air = clip(speed / 355) * thin;
+    const load = clip(Math.abs(g - 1) / 6.4);
+    const extra = clip(gear) * air;
+    const gust = clip(storm);
+    if (cockpit) {
+      if (t>=nextBreath && effort>.24) breathe(t+.012);
+      const flexing = clip((load-.38)*1.72);
+      if (t>=nextFlex && (flexing>.21 || lastLoad-load>.33)) {
+        flex(t+.014, .48+.51*flexing);
+        nextFlex = t+1.47+Math.random()*2.58;
+      }
+      const wet = clip(rain), cloud = clip(mist)*air;
+      smooth(drops.fader, Math.sqrt(wet)*(.3+.53*air), .2);
+      smooth(drops.rate, .68+.59*air+.063*Math.sin(.71*t), .32);
+      smooth(drops.hz, 4210+3550*air, .23);
+      smooth(shower.fader, wet*(.27+.57*air)+.17*cloud, .19);
+      smooth(shower.rate, .82+.55*air+.083*Math.cos(1.38*t), .19);
+    }
+    lastLoad=load;
+    const mach = state.mach ?? speed / (340 - Math.min(11000, alt) * .0038);
+    const transonic = Math.exp(-Math.pow((mach - 1) / .074, 2));
+    const burn = burners.length ? flame*shaft : 0;
+    smooth(cabin.frequency, cockpit ? 1790 + 870*burn : 16200, .086);
+    if (airPan.pan) smooth(airPan.pan, -roll * (cockpit ? .066 : .18), .24);
+    const contact = grounded ? clip(speed / 78) : 0;
+    const turf = state.roughness || 0;
+    const rumble = turf * (.68 + .22 * Math.sin(29.4*t) + .29 * Math.sin(46*t+Math.cos(13*t)));
+    smooth(runway.fader, 2.14 * contact * (.82 + .31 * brake + .18 * Math.sin(t * (6 + speed * .15))) + 2.3*rumble, .029);
+    smooth(runway.hz, 59 + 118 * contact + 31 * brake + 94*rumble);
+    const dry = .1 + .3 * rpm ** 1.7;
+    for (let i = 0; i < jets.length; ++i) {
+      const jet = jets[i];
+      smooth(jet.fader, (dry*(1-.4*burn) + .66*(flame-burn)) * (cockpit ? .61 : 1), .119);
+      smooth(jet.hz, 1100 + 4750 * rpm * rpm * (1-.58*burn) + 8850*(flame-burn));
+      smooth(jet.rate, .62 + .314 * rpm + .14 * flame + i * .063 + .009 * Math.sin(t * (1.42 + i)));
+    }
+    for(let i=0;i<burners.length;i++){
+      const stage=burners[i];
+      const flicker=.96+.036*Math.sin(t*(13.37+i*4.52))+.029*Math.cos(t*5.91+i*2.5);
+      const opening=burn*(i===0?1:.32+.68*burn);
+      smooth(stage.fader,opening*flicker*(i===0?.76:.586)*(cockpit?.83:1),.086);
+      smooth(stage.rate,(i===0?.585:.847)+.094*rpm+.065*burn+.019*Math.sin(t*(.86+i)),.123);
+      smooth(stage.hz,(i===0?1150:1750)+burn*(i===0?5100:10600),.09);
+    }
+    // Compressor pressure leads shaft speed briefly during a throttle change.
+    // Let the transient settle rather than raising the sustained whine.
+    const intake = Math.tanh(2.86*(power-rpm)+1.31*(flame-boost));
+    const surge = Math.abs(intake);
+    const drift = (.003+.003*flame)*Math.sin(t*2.23+.52*Math.sin(t*3.7)) + .002*clip(climb/150);
+    if (rotor) {
+      smooth(rotor.rate, (.63 + .48*rpm + .023*flame + .042*intake + drift)*(.22+.78*shaft), .095);
+      smooth(rotor.fader, (.24 + .38*rpm + .172*surge + .23*(1-shaft)) * (cockpit ? .84 : 1));
+      smooth(rotor.hz, 3950 + 7350*rpm + 1980*intake);
+    }
+    const whine = (1120 + 1100*rpm + 1700*drift + 83*intake)*(.17+.83*shaft);
+    for (let i = 0; i < blades.length; ++i) {
+      smooth(blades[i].hz, whine + i * (5 + Math.sin(t * 3.92)));
+      smooth(blades[i].fader, (.003 + .004*rpm + .006*surge + .024*(1-shaft)) * (cockpit ? .63 : 1));
+    }
+    smooth(hiss.rate, .62 + air * .54 + load * .18);
+    smooth(hiss.fader, (.019 + (.094 + .1 * gust + .085 * (1 - fuel)) * air + .12 * extra + .135 * load + .13 * brake * air)*(1-.71*burn));
+    smooth(hiss.hz, 250 + 596 * air + gust * 640 + 412 * extra);
+    const stress = clip(damage) * (.22 + .78 * air + .5 * load);
+    const flutter = Math.max(0, Math.sin(t * 37.3 + Math.sin(t * 8.4) * 3) + .57 * Math.sin(t * 18.2));
+    smooth(rattle.fader, stress * (.12 + .95 * flutter) + .47*rumble, .015);
+    smooth(rattle.hz, 358 + 141 * air + 42 * Math.sin(t * 6.4));
+    smooth(buffet.fader, .11 + .42 * flame - .35*burn + 1.86 * load + .69 * transonic + .73 * extra +
+      .52 * gust * air + 1.18 * stall + .71 * brake * air + stress * (1.1 + .5 * flutter));
+    smooth(buffet.hz, 73 + 59 * air + 19 * Math.sin(t * 4.1) + 96 * load);
+    const swell = flame*(.93+.059*Math.sin(t*16.3)+.043*Math.sin(7.7*t));
+    smooth(rumbleLow.hz, 61 + 10*Math.sin(4.13*t)+12*flame);
+    smooth(rumbleLow.fader, (1.28-.69*burn)*swell, .133);
+    smooth(rumbleHigh.fader, (.63-.48*burn)*swell, .105);
+    smooth(rumbleHigh.hz, 205 + 67*flame + 31*Math.sin(13.4*t));
+    smooth(combustion.fader, .54 + .83 * rpm + 1.35 * flame - 1.61 * burn, .116);
+    smooth(combustion.hz, 72 + 61 * rpm + 22 * flame);
+  }
+  return { start, play, volume, update, radio, music };
+}

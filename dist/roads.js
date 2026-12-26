@@ -1,0 +1,406 @@
+// One surveyed centreline for the chart, pavement, terrain, buildings and vehicles.
+import * as T from './three.module.js';
+import {highways,span,avenues,farms} from './landmarks.js';
+import {connectors,localStreets,expressway,junctions} from './gateway.js';
+import {crosswindReserved} from './field.js';
+export {crosswindReserved as belowRunway};
+const {abs,ceil,floor,min,max,hypot,round}=Math;
+
+// Narrow unpainted farm tracks end at the barn aprons. They keep their
+// own surface but share grade, junctions and the forest exclusion mask.
+export const tracks=[
+  [[2055,-4180],[1980,-4160],[1910,-4162],[1878,-4159]],
+  [[2290,-4080],[2240,-4030],[2222,-3978]],
+  [[2260,5530],[2176,5570],[2146,5666]],
+  [[2190,6040],[2262,6090],[2301,6141]],
+  [[2015,-9030],[1865,-9060],[1735,-9140],[1640,-9230],[1530,-9260],[1443,-9319],[1404,-9388],[1395,-9430],[1439,-9444],[1445,-9418]],
+  [[2700,-6350],[2785,-6401],[2870,-6550],[3010,-6635],[3140,-6700],[3285,-6810],[3440,-6910],[3503,-6954],[3508,-6997],[3554,-6995],[3550,-6968]],
+  [[2210,6260],[2320,6337],[2328,6450],[2304,6494]],
+  [[2280,6660],[2245,6850],[2225,7020],[2315,7180],[2480,7310],[2600,7425],[2673,7514],[2738,7507],[2745,7533]],
+  [[2515,3550],[2580,3660],[2643,3784],[2694,3832]],
+  [[2210,-4430],[2300,-4585],[2340,-4760],[2352,-4970],[2354,-5088],[2362,-5130],[2408,-5124],[2403,-5098]],
+  [[2571,-1870],[2700,-1980],[2860,-2080],[2990,-2076],[3082,-2046],[3078,-2020]],
+  [[3132,120],[3210,137],[3325,220],[3330,405],[3396,532]]
+];
+// Roads follow the flattest available grade along the shore. These points
+// also serve as the shared centre lines for the navigation chart.
+export const roads=[
+  [[1075,1100],[1175,950],[1248,800],[1250,350],[1250,-100],[1242,-400],[1182,-550],[1125,-675],[1090,-850],[1032,-1000],[908,-1150],[818,-1300],[699,-1450],[550,-1600],[400,-1729],[300,-1750],[200,-1800],[64,-1710]],
+  [[1125,-675],[1215,-803],[1342,-975],[1370,-1125],[1375,-1375],[1375,-1575],[1389,-1725],[1450,-1870],[1575,-1924],[1880,-1925],[2175,-1925],[2474,-1924],[2571,-1870],[2597,-1725],[2600,-1375]],
+  [[1075,1100],[1132,1250],[1229,1400],[1261,1550],[1309,1700],[1361,1848],[1500,1923],[1740,1925],[2100,1925],[2400,1925],[2520,1924],[2581,1825],[2600,1675],[2600,1375],[2590,1200],[2524,1150]],
+  [[300,-1750],[446,-1900],[521,-2050],[530,-2200],[568,-2350],[473,-2500],[524,-2650],[528,-2800],[400,-2950],[254,-3100],[174,-3250],[250,-3400],[381,-3550],[525,-3700],[648,-3850],[642,-4000],[613,-4150],[618,-4298],[750,-4368],[900,-4419],[1050,-4519],[1200,-4616],[1311,-4702],[1361,-4849],[1453,-4912],[1600,-4949],[1750,-5050],[1898,-5156],[1964,-5299],[1999,-5353],[2100,-5402],[2239,-5550],[2342,-5700],[2465,-5850],[2525,-5950]],
+  [[1374,-7604],[1344,-7650],[1326,-7800],[1440,-7934],[1590,-8051],[1625,-8200],[1669,-8350],[1729,-8497],[1795,-8626],[1826,-8775],[1908,-8920],[2015,-9030],[2074,-9172],[2090,-9301],[2050,-9450],[2074,-9600],[2114,-9750],[2139,-9900],[2174,-10050],[2220,-10250]],
+  [[-1125,1750],[-1150,1900],[-1232,2049],[-1366,2178],[-1477,2305],[-1625,2353],[-1755,2458],[-1842,2600],[-1846,2750],[-1760,2900],[-1772,3050],[-1824,3200],[-1825,3275]],
+  [[-1125,1750],[-1228,1650],[-1326,1515],[-1409,1375],[-1461,1225],[-1398,1075],[-1377,925],[-1420,775],[-1385,625],[-1408,475],[-1519,325],[-1533,175],[-1525,25],[-1465,-123],[-1522,-258],[-1626,-407],[-1666,-550],[-1626,-691],[-1610,-831],[-1545,-952],[-1485,-1105],[-1470,-1250]],
+  [[-2325,7225],[-2284,7075],[-2173,6925],[-2124,6775],[-2189,6626],[-2227,6500],[-2326,6400],[-2470,6339],[-2514,6200],[-2499,6050],[-2478,5900],[-2463,5750],[-2475,5600],[-2481,5450],[-2525,5250]],
+  [[2581,1825],[2605,1910],[2625,2140],[2625,2500],[2635,2800],[2658,3100],[2714,3250],[2625,3400],[2515,3550],[2439,3700],[2406,3850],[2400,3975]],
+  [[2600,-1375],[2600,-400],[2600,400],[2600,950],[2590,1200]],
+  [[174,-3250],[546,-3440],[1010,-3770],[1500,-3740],[1740,-3460],[1785,-2890],[1720,-2490],[1550,-2150],[1575,-1924]],
+  ...highways,span,...connectors
+];
+
+const quayLink=[[1022.5,1100],[1075,1100]];
+export const lanes=[
+  // Old waterfront and west hillside.
+  [[218,-1904],[322,-1876],[446,-1900]],
+  [[240,-2000],[218,-1904],[200,-1800],[204,-1676]],
+  [[333,-2030],[322,-1876],[300,-1750],[308,-1686]],
+  [[400,-1729],[473,-1596],[600,-1560],[704,-1620],[890,-1625],[1010,-1540],[1122,-1530]],
+  [[534,-1410],[600,-1560],[622,-1733],[626,-1850],[785,-1890],[960,-1900],[1125,-1860],[1389,-1725]],
+  [[785,-1890],[764,-1800],[743,-1710],[704,-1620]],
+  [[958,-1900],[946,-1764],[903,-1632],[890,-1625]],
+  [[700,-1785],[764,-1800],[946,-1764],[1180,-1658],[1375,-1575]],
+  [[473,-1596],[473,-1710],[650,-1704],[743,-1710],[903,-1632],[1122,-1530],[1375,-1575]],
+  [[473,-1596],[551,-1654],[600,-1560]],
+  [[764,-1800],[722,-1748],[743,-1710]],
+  [[1082,-1875],[1122,-1530]],
+  [[1248,800],[1208,690],[1196,510],[1192,224],[1184,-74],[1184,-281],[1182,-550]],
+  [[1249,350],[1194,350],[1153,326]],
+  [[1250,-100],[1184,-74],[1144,-65]],
+
+  // The market town follows the bend on the north side of the airfield.
+  [[446,-1900],[665,-2007],[875,-2050],[1114,-2074],[1330,-2087],[1550,-2056]],
+  [[875,-2050],[930,-2270],[995,-2417],[1160,-2504],[1310,-2550],[1508,-2540],[1720,-2490]],
+  [[785,-1890],[875,-2050],[1030,-2245],[1240,-2312],[1419,-2330],[1601,-2270]],
+  [[956,-1898],[1114,-2074],[1161,-2186],[1160,-2320],[1160,-2504]],
+  [[1225,-1813],[1213,-1950],[1222,-2076],[1240,-2312],[1310,-2550],[1494,-2865],[1720,-2970],[1785,-2890]],
+  [[1389,-1725],[1352,-1901],[1330,-2087],[1345,-2223],[1419,-2330],[1508,-2540]],
+  [[930,-2270],[1030,-2245],[1161,-2186],[1345,-2223],[1550,-2150]],
+  [[995,-2417],[1160,-2390],[1333,-2435],[1472,-2448],[1683,-2407]],
+  [[1450,-1870],[1450,-1994],[1468,-2156],[1508,-2250],[1557,-2380],[1616,-2520],[1630,-2724],[1785,-2890]],
+  [[1114,-2074],[1138,-1994],[1275,-1994],[1450,-1994]],
+  [[1310,-2550],[1520,-2692],[1630,-2724]],
+  [[1494,-2865],[1520,-2692],[1508,-2540]],
+  [[1785,-2890],[1896,-2932],[2076,-2990],[2196,-2950],[2245,-2835],[2251,-2640],[2136,-2559],[1915,-2568],[1720,-2490]],
+  [[1851,-2549],[1825,-2750],[1842,-2914]],
+  [[1986,-2568],[1975,-2768],[1953,-2955]],
+  [[2136,-2559],[2126,-2784],[2076,-2990]],
+  [[1774,-2743],[1825,-2750],[1975,-2768],[2126,-2784],[2245,-2835]],
+  [[199,-3640],[198,-3520],[236,-3430],[340,-3360],[546,-3440]],
+  [[254,-3100],[344,-3200],[510,-3212],[546,-3440]],
+  [[506,-2840],[643,-2996],[731,-3074],[858,-3107],[941,-2998],[1001,-2832],[1183,-2703],[1310,-2550]],
+  [[333,-3015],[505,-3048],[643,-2996],[781,-2950],[941,-2998]],
+  [[648,-3850],[707,-3752],[825,-3660],[785,-3633]],
+
+  // Housing along the eastern perimeter, with two distinct street grids.
+  [[2600,-1375],[2702,-1352],[2820,-1290],[2843,-1130],[2815,-966],[2704,-912],[2600,-977]],
+  [[2702,-1352],[2713,-1141],[2704,-912],[2665,-948],[2630,-1025],[2600,-1100]],
+  [[2600,-1100],[2713,-1141],[2843,-1130]],
+  [[2702,-1352],[2748,-1288],[2820,-1290]],
+  [[2600,400],[2705,411],[2810,451],[2877,535],[2878,721],[2864,926],[2777,1033],[2596,1020]],
+  [[2705,411],[2697,606],[2700,780],[2690,1005],[2698,1191],[2775,1287],[2820,1420],[2711,1546],[2600,1550]],
+  [[2810,451],[2798,612],[2803,792],[2777,1033],[2775,1287]],
+  [[2600,620],[2697,606],[2798,612],[2885,610]],
+  [[2600,811],[2700,780],[2803,792],[2878,829]],
+  [[2590,1200],[2698,1191],[2780,1149],[2834,1073]],
+  [[2600,1375],[2703,1345],[2820,1420]],
+
+  // Approach-side fishing village. Leave the centre line free of tall structures.
+  [[1361,1848],[1350,1970],[1415,2044],[1540,2073],[1664,2067],[1740,1925]],
+  [[1500,1923],[1510,1996],[1540,2073],[1602,2160],[1718,2188],[1787,2096],[1740,1925]],
+  [[1350,1970],[1510,1996],[1711,1995]],
+  [[1415,2044],[1408,2122],[1510,2157],[1602,2160]],
+  [[2100,1925],[2096,2084],[2135,2220],[2221,2315],[2310,2328],[2412,2265],[2550,2250],[2625,2210]],
+  [[2240,1925],[2235,2079],[2291,2199],[2310,2328],[2357,2436],[2465,2501],[2550,2488],[2625,2500]],
+  [[2400,1925],[2383,2071],[2370,2174],[2412,2265],[2426,2382],[2465,2501]],
+  [[2520,1924],[2510,2055],[2550,2250],[2552,2385],[2550,2488],[2533,2672],[2635,2800]],
+  [[2096,2084],[2235,2079],[2383,2071],[2510,2055],[2618,2050]],
+  [[2135,2220],[2291,2199],[2370,2174],[2532,2163]],
+  [[2357,2436],[2426,2382],[2552,2385],[2625,2385]],
+
+  // Small sites set into the outlying fjord shelves.
+  [[1590,-8051],[1665,-8100],[1700,-8175],[1625,-8200]],
+  [[-2326,6400],[-2400,6460],[-2360,6490]],
+  [[-2173,6925],[-2135,6940],[-2081,7030]],
+  ...avenues,
+  [[1248,800],[1267,845],[1327,857],[1387,835],[1417,814],[1435,810],[1450,810]],
+  [[-2149,6861],[-2122,6860],[-2104,6860]],
+  [[240,-2000],[283,-2008],[333,-2030]],
+  [[204,-1676],[254,-1658],[308,-1686]],
+  ...localStreets,...tracks,quayLink
+];
+
+export function roadCurve(points){
+  return new T.CatmullRomCurve3(points.map(([x,z])=>new T.Vector3(x,0,z)));
+}
+
+
+// Cut a shelf in the original survey *before* computing normals. The
+// rendered surface and collision decoder both see the same roadbed. A
+// low-pass filter along the centreline removes spikes from the cliff noise.
+// Resolve cuts together so one branch never undoes an adjacent road.
+export function gradeRoads(heights,n,step,x0,z0){
+  const cuts=new Map();
+  for(const road of [...roads,expressway,...lanes]){
+    if(road===span||road===quayLink)continue;
+    const track=tracks.includes(road),curve=roadCurve(road),length=curve.getLength();
+    const count=ceil(length/8),rise=length/count*(track?.125:lanes.includes(road)?.099:.085);
+    const profile=curve.getSpacedPoints(count);
+    for(const p of profile){
+      const a=x0+p.x/step,b=z0+p.z/step,i=floor(a)+floor(b)*n,u=a-floor(a),v=b-floor(b);
+      p.y=max(4,(heights[i]*(1-u)+heights[i+1]*u)*(1-v)+(heights[i+n]*(1-u)+heights[i+n+1]*u)*v);
+    }
+    // Combine a cut-only and a fill-only profile. Favour cutting on
+    // the steep coast to keep the hillside from pushing out into the sea.
+    const upper=new Float32Array(count+1);
+    for(let pass=0;pass<5;pass++){
+      for(let i=1;i<count;i++)profile[i].y=(profile[i-1].y+2*profile[i].y+profile[i+1].y)/4;
+      upper[count]=profile[count].y;
+      for(let i=count-1;i>=0;i--){
+        upper[i]=max(profile[i].y,upper[i+1]-rise);
+        profile[i].y=min(profile[i].y,profile[i+1].y+rise);
+      }
+      for(let i=1;i<=count;i++){
+        upper[i]=max(upper[i],upper[i-1]-rise);
+        profile[i].y=min(profile[i].y,profile[i-1].y+rise);
+      }
+      for(let i=0;i<=count;i++)profile[i].y+=.27*(upper[i]-profile[i].y);
+    }
+    for(let i=0;i<=count;i++){
+      const p=profile[i],a=x0+p.x/step,b=z0+p.z/step;
+      const abutment=road===highways[0]?count-i:road===highways[1]?i:Infinity;
+      if(abutment<=22)p.y=min(road===highways[0]?124:119,p.y);
+      for(let z=round(b)-3;z<=round(b)+3;z++)for(let x=round(a)-3;x<=round(a)+3;x++){
+        const d2=((a-x)**2+(b-z)**2)*step*step;
+        const key=x+z*n;
+        if(d2>68*68)continue;
+        const current=cuts.get(key);
+        if(!current||d2<current.d2)cuts.set(key,{d2,target:p.y,track,fixed:false});
+      }
+    }
+  }
+  // Include the entire terrain triangle under each shoulder. Fix the two
+  // bridge seats and the quay before blending across neighbouring branches.
+  for(const [key,bed] of cuts){
+    const x=(key%n-x0)*step,z=(floor(key/n)-z0)*step;
+    if(hypot(x-1100,z+7550)<36){bed.target=119;bed.fixed=true}
+    if(hypot(x-2600,z+6450)<36){bed.target=124;bed.fixed=true}
+    if(x>=1000&&x<=1075&&z>=1075&&z<=1425){bed.target=3;bed.fixed=true}
+    if(crosswindReserved(x,z,157)||x>=1300&&x<=2950&&z>=-400&&z<=1950){
+      bed.target=x>2850&&z>=-250&&z<=1750?36:35;bed.fixed=true;
+    }
+  }
+  // Level the homestead first so its approach is graded as well.
+  for(let k=4;k<farms.length;k++){
+    const [x,z]=farms[k],[u,v]=tracks[k][0],approach=round(x0+u/step)+round(z0+v/step)*n;
+    const a=x0+x/step,b=z0+z/step,centre=round(a)+round(b)*n;
+    const height=min(cuts.get(centre)?.target??heights[centre],heights[approach]+.099*(hypot(x-u,z-v)-60));
+    for(let i=round(a)-4;i<=round(a)+4;i++)for(let j=round(b)-4;j<=round(b)+4;j++){
+      const key=i+j*n,t=min(1,max(0,(95-step*hypot(a-i,b-j))/45));
+      const bed=cuts.get(key);
+      if(bed){
+        bed.target+=(height-bed.target)*t*t*(3-2*t);
+        bed.fixed=t===1;
+      }else heights[key]=round(heights[key]+(height-heights[key])*t*t*(3-2*t));
+    }
+  }
+  // Constrain both axes and diagonals. Use a common height for all roads
+  // sharing this vertex, even if two initial profiles disagree at a fork.
+  const pairs=[];
+  for(const [key,here] of cuts){
+    here.high=here.low=here.target;
+    here.floor=here.fixed?here.target:-Infinity;
+    here.ceiling=here.fixed?here.target:Infinity;
+    const x=(key%n-x0)*step,z=(floor(key/n)-z0)*step;
+    const port=x>=1000&&x<=1325&&z>=700&&z<=1400;
+    for(const dk of [1,n,n+1,n-1]){
+      const there=cuts.get(key+dk);
+      if(!there)continue;
+      const limit=here.track&&there.track?2.86:port?2.64:2.12;
+      pairs.push({here,there,limit:dk===1||dk===n?limit:limit*Math.SQRT2});
+    }
+  }
+  function relax(a,b,step){
+    a.high=min(a.high,b.high+step);a.low=max(a.low,b.low-step);
+    a.ceiling=min(a.ceiling,b.ceiling+step);a.floor=max(a.floor,b.floor-step);
+  }
+  for(let pass=0;pass<12;pass++)for(let k=0;k<pairs.length;k++){
+    const {here,there,limit}=pairs[pass%2?k:pairs.length-1-k];
+    relax(here,there,limit);relax(there,here,limit);
+  }
+  for(const [key,bed] of cuts){
+    const target=bed.fixed?bed.target:min(bed.ceiling,max(bed.floor,bed.high*.75+bed.low*.25));
+    const t=bed.fixed?1:min(1,(68-Math.sqrt(bed.d2))/24);
+    heights[key]=round(heights[key]+(target-heights[key])*t*t*(3-2*t));
+  }
+}
+
+// Partition a convex street tile by its neighbour. Each outside sliver
+// keeps the original road coordinates. The patch inside is emitted by
+// just one street as plain asphalt without crossing lines or kerbs.
+function cut(poly,quad,outside){
+  for(let i=0;i<4;i++){
+    const a=quad[i],b=quad[(i+1)%4],dx=b[0]-a[0],dz=b[1]-a[1];
+    const inside=[],out=[];
+    let prev=poly.at(-1),d=dz*(prev[0]-a[0])-dx*(prev[1]-a[1]);
+    for(const p of poly){
+      const next=dz*(p[0]-a[0])-dx*(p[1]-a[1]);
+      if(next*d<0){
+        const k=d/(d-next);
+        const q=prev.map((v,j)=>v+(p[j]-v)*k);
+        out.push(q);inside.push(q);
+      }
+      if(next>=0)inside.push(p);
+      if(next<=0)out.push(p);
+      prev=p;d=next;
+    }
+    if(out.length>2)outside.push(out);
+    if(inside.length<3)return null;
+    poly=inside;
+  }
+  return poly;
+}
+function separate(a,b){
+  for(let i=0;i<4;i++){
+    const p=a[i],q=a[(i+1)%4],x=q[1]-p[1],z=p[0]-q[0];
+    if(b.every(v=>x*(v[0]-p[0])+z*(v[1]-p[1])<1e-6))return true;
+  }
+  return false;
+}
+function hasArea(poly){
+  const [x,z]=poly[0];
+  let area=0;
+  for(let i=2;i<poly.length;i++){
+    const a=poly[i-1],b=poly[i];
+    area+=(a[1]-z)*(b[0]-x)-(a[0]-x)*(b[1]-z);
+  }
+  return area>.0001;
+}
+export function streetPlan(){
+  const bins=new Map(),tiles=[],portals=[];
+  function add(road,quad,type,prev){
+    const x0=min(quad[0][0],quad[1][0],quad[2][0],quad[3][0]),x1=max(quad[0][0],quad[1][0],quad[2][0],quad[3][0]);
+    const z0=min(quad[0][1],quad[1][1],quad[2][1],quad[3][1]),z1=max(quad[0][1],quad[1][1],quad[2][1],quad[3][1]);
+    const tile={road,quad,type,x0,x1,z0,z1,id:tiles.length,prev,next:null,cutBy:[],checked:-1};
+    if(prev)prev.next=tile;
+    tiles.push(tile);
+    for(let x=floor(x0/32);x<=floor(x1/32);x++)for(let z=floor(z0/32);z<=floor(z1/32);z++){
+      const key=x*65536+z;
+      if(!bins.has(key))bins.set(key,[]);
+      const bin=bins.get(key);
+      for(const other of bin){
+        if(other===prev||other.checked===tile.id||other.x1<x0||other.x0>x1||other.z1<z0||other.z0>z1)continue;
+        other.checked=tile.id;
+        if(separate(quad,other.quad)||separate(other.quad,quad))continue;
+        tile.cutBy.push(other);other.cutBy.push(tile);
+      }
+      bin.push(tile);
+    }
+    if(type===6&&x1>2580&&z0<1930&&z1>-265){
+      for(const [x,z,dx,dz,w] of junctions){
+        if(x<x0-16||x>x1+16||z<z0-16||z>z1+16)continue;
+        const pt=(a,b)=>[x+dx*a+dz*b,z+dz*a-dx*b];
+        for(const [from,to,id] of [[0,15,-1],[-11,0,Infinity]]){
+          const patch=[pt(-w,from),pt(w,from),pt(w,to),pt(-w,to)];
+          if(!separate(patch,quad)&&!separate(quad,patch))tile.cutBy.push({id,quad:patch});
+        }
+      }
+    }
+    return tile;
+  }
+  function survey(road,curve){
+    const path=tracks.includes(road),local=lanes.includes(road),type=path?4.75:local?5:6;
+    const length=curve.getLength(),steps=ceil(length/11);
+    const p=new T.Vector3(),t=new T.Vector3();
+    let previous=null,prev=null,hidden=false;
+    for(let j=0;j<=steps;j++){
+      curve.getPointAt(j/steps,p);curve.getTangentAt(j/steps,t);
+      const distance=j*length/steps;
+      const ramp=road===highways[0]?length-distance:road===highways[1]?distance:Infinity;
+      if(ramp<.001)t.set(-1500,0,-1100).normalize();
+      const width=path?2.6:local?4.63:9.63+2.82*max(0,1-ramp/86);
+      const edge=s=>[p.x-t.z*s*width,p.z+t.x*s*width,s*width,ramp<Infinity?ramp:distance];
+      const pair=[edge(-1),edge(1)];
+      const under=crosswindReserved(p.x,p.z,width);
+      if(!local&&under!==hidden&&j)portals.push({pair:under?previous:pair,side:under?1:-1});
+      if(!under&&previous)prev=add(road,[previous[0],previous[1],pair[1],pair[0]],
+        min(ramp,previous[0][3])<86&&ramp<Infinity?6.36:type,prev);
+      if(under)prev=null;
+      previous=under?null:pair;hidden=under;
+    }
+  }
+  function emit(callback){
+    for(const tile of tiles){
+      const {quad,type,cutBy}=tile;
+      if(!cutBy.length){
+        const ahead=tile.next?.cutBy.length,behind=tile.prev?.cutBy.length;
+        if((ahead||behind)&&type>=5){
+          const at=quad[ahead?2:0][3];
+          callback(quad.map(([x,z,u,v])=>[x,z,ahead?u:-u,abs(v-at)]),type+.18,tile);
+        }else callback(quad,type,tile);
+        continue;
+      }
+      // Subtract lower IDs first. At a three-way overlap those pieces
+      // already belong to an earlier street and must not be filled again.
+      let pieces=[quad];
+      for(const other of cutBy.sort((a,b)=>a.id-b.id)){
+        const next=[];
+        for(const poly of pieces){
+          const inside=cut(poly,other.quad,next);
+          if(inside&&tile.id<other.id&&hasArea(inside))callback(inside,5.4,tile);
+        }
+        pieces=next;
+      }
+      for(const poly of pieces)if(hasArea(poly))callback(poly,type,tile);
+    }
+  }
+  function obstructed(x,z,road){
+    const bin=bins.get(floor(x/32)*65536+floor(z/32));
+    return bin?.some(({road:line,quad})=>road!==line&&quad.every(([a,b],j)=>{
+      const [u,v]=quad[(j+1)%4];
+      return (v-b)*(x-a)>=(u-a)*(z-b);
+    }));
+  }
+  return {survey,emit,portals,tiles,obstructed};
+}
+
+// Cut-and-cover entrances keep the airport strip clear. Traffic disappears
+// inside the portal, which has two concrete wing walls and a lit lintel.
+export function streetFurniture(plan,ground,layers,register){
+  for(const {pair:[a,b],side} of plan.portals){
+    const x=(a[0]+b[0])/2,z=(a[1]+b[1])/2,y=ground(x,z);
+    const dx=side*(b[0]-a[0])/19.26,dz=side*(b[1]-a[1])/19.26;
+    const P=(u,h,v)=>[x+u*dx+v*dz,y+h,z+u*dz-v*dx];
+    const [g,near]=layers(x,z);
+    g.solid(P,0,-1,2,16,6.4,2.7,0x1a1c20);
+    g.solid(P,0,5.4,3,19.2,1.1,8.2,0x888983);
+    g.solid(P,0,6.5,3,18.9,.24,8,0x606949);
+    register(x,z,19,8,y+6.74,0,dx,dz);
+    for(const k of [-1,1]){
+      g.solid(P,k*8,-2,3,2.2,7.5,8,0x90918c);
+      g.face(0x777a75,[P(k*8.6,-.65,-14),P(k*8.6,-.65,0),P(k*8.6,5.8,0)]);
+      near.solid(P,k*3.5,4.84,.54,3.8,.19,.2,0xffda89,10);
+      near.solid(P,k*7.98,.55,-1.1,.51,4.64,.15,0xc88e33);
+      for(let j=1;j<=4;j++)near.solid(P,k*7.98,j,-1.2,.54,.45,.16,0x343436);
+    }
+  }
+  // A shared point on each station keeps the folded rail continuous on
+  // tight bends. Check beyond the graded shoulder to find the cliff edge.
+  for(const tile of plan.tiles){
+    if(tile.type<6||tile.cutBy.length)continue;
+    for(const i of [0,1]){
+      const a=tile.quad[i],b=tile.quad[3-i],dx=b[0]-a[0],dz=b[1]-a[1],l=hypot(dx,dz);
+      if(l<1)continue;
+      const u=(i?1:-1)*(-dz/l),v=(i?1:-1)*dx/l;
+      const y=ground(a[0],a[1]),far=ground(a[0]+u*42,a[1]+v*42);
+      if(y-far<8.5&&tile.type!==6.36)continue;
+      const wall=layers(a[0],a[1])[1];
+      const point=(q,r)=>{
+        const d=tile.type===6.36?.36:.85;
+        const x=q[0]+(r[0]-q[0])*d/(2*abs(q[2])),z=q[1]+(r[1]-q[1])*d/(2*abs(q[2]));
+        return [x,ground(x,z),z];
+      };
+      const A=point(a,tile.quad[1-i]),B=point(b,tile.quad[2+i]);
+      const rail=(t,h,d=0,w=0)=>[A[0]+(B[0]-A[0])*t+d*u+dx*w/l,
+        A[1]+(B[1]-A[1])*t+h,A[2]+(B[2]-A[2])*t+d*v+dz*w/l];
+      wall.face(0xa8adaa,[rail(0,.68),rail(1,.68),rail(1,.99),rail(0,.99)]);
+      wall.face(0xd6d4c7,[rail(0,.99),rail(1,.99),rail(1,.99,.18),rail(0,.99,.18)]);
+      for(const t of [0,.5]){
+        wall.face(0x555a5a,[rail(t,-.22,.11,-.09),rail(t,-.22,.11,.09),rail(t,1.04,.11,.09),rail(t,1.04,.11,-.09)]);
+        wall.face(0x737676,[rail(t,-.22,.04),rail(t,-.22,.19),rail(t,1.04,.19),rail(t,1.04,.04)]);
+      }
+      if(tile.id%3===0)wall.face(0xe7b741,[rail(.5,.73,-.025,-.28),rail(.5,.73,-.025,.28),
+        rail(.5,.95,-.025,.28),rail(.5,.95,-.025,-.28)]);
+    }
+  }
+}

@@ -1,0 +1,382 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as T from '../dist/three.module.js';
+import {createJet,nozzlePosition} from '../dist/airframe.js';
+import {stores} from '../dist/stores.js';
+import {pursuit} from '../dist/pursuit.js';
+import {attach,catalog,configure,presets,rails} from '../dist/payload.js';
+import {portrait,titleShot,previewMission} from '../dist/portrait.js';
+
+function aircraft(t){
+  const previous=globalThis.document;
+  const gradient=()=>({addColorStop(){}});
+  const paint=new Proxy({createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),
+    createLinearGradient:gradient,createRadialGradient:gradient},{get:(o,k)=>o[k]??(()=>{})});
+  globalThis.document={createElement:()=>({getContext:()=>paint})};
+  t.after(()=>{if(previous)globalThis.document=previous;else delete globalThis.document});
+  return createJet(true);
+}
+const vec=(...args)=>new T.Vector3(...args);
+const near=(p,q)=>assert.ok(p.distanceTo(q)<1e-6,`${p.toArray()} versus ${q.toArray()}`);
+
+test('the near lens sits outside its retaining ring and the far light is occluded',t=>{
+  const jet=aircraft(t),camera=new T.PerspectiveCamera(),opaque=[];
+  jet.group.position.set(13450,1220,-7400);
+  jet.group.rotation.set(.12,-.8,.66);
+  jet.group.updateMatrixWorld(true);
+  jet.group.traverseVisible(o=>{if(o.isMesh&&!o.material.transparent)opaque.push(o)});
+  for(const side of [-1,1]){
+    const glow=jet.group.getObjectByName((side<0?'Port':'Starboard')+' navigation light');
+    const center=glow.getWorldPosition(vec());
+    assert.ok(glow.material.depthTest);
+    for(const d of [[.78*side,.284,-.57],[side,.1,0],[0,.04,-1],[-side,.1,0]]){
+      const axis=vec(...d).normalize().applyQuaternion(jet.group.quaternion);
+      camera.position.copy(center).addScaledVector(axis,5);
+      camera.updateMatrixWorld(true);
+      glow.onBeforeRender(null,null,camera);
+      const [hit]=new T.Raycaster(camera.position,axis.negate()).intersectObjects(opaque,false);
+      if(d[0]===-side){
+        assert.ok(hit.distance<5);
+        assert.equal(glow.material.opacity,0);
+      }else{
+        assert.equal(hit.object.material.name,'Navigation lenses');
+        assert.ok(hit.distance>5&&hit.distance<5.012);
+        assert.ok(glow.material.opacity>.7);
+      }
+    }
+  }
+});
+
+test('power contracts the nozzle, gas aperture and cockpit gauge together',t=>{
+  const jet=aircraft(t),gas=jet.group.getObjectByName('afterburner');
+  const petals=jet.group.getObjectByName('variable nozzle');
+  let previous=Infinity;
+  for(const [throttle,burner] of [[0,0],[.35,0],[.7,0],[1,0],[1,.2],[1,.6],[1,1]]){
+    jet.update(.016,{time:3,throttle,burner});
+    const fraction=nozzlePosition(throttle,burner);
+    for(const mesh of petals.children)assert.equal(mesh.morphTargetInfluences[0],fraction);
+    const radius=gas.material.uniforms.uMouth.value;
+    assert.ok(radius<previous&&radius>.42&&radius<.59);
+    previous=radius;
+  }
+});
+
+test('the recessed chamber follows the nozzle and shares a continuous local flow field',t=>{
+  const jet=aircraft(t),gas=jet.group.getObjectByName('afterburner'),cam=new T.PerspectiveCamera();
+  const throat=gas.getObjectByName('Afterburner throat'),u=gas.material.uniforms;
+  assert.equal(gas.material.side,T.BackSide);
+  assert.equal(throat.material.side,T.FrontSide);
+  assert.equal(throat.material.uniforms.uMouth,u.uMouth);
+  assert.equal(throat.material.uniforms.uCells.value,u.uCells.value);
+  assert.equal(u.uCells.value.image.data.length,65536);
+  jet.group.position.set(40217,1286,-31811);
+  jet.group.rotation.set(.78,.337,-1.32);
+  for(const burn of [0,.1,.5,1]){
+    jet.update(0,{burner:burn,throttle:1,time:31.21});
+    assert.equal(throat.visible,burn>0);
+    assert.ok(u.uMouth.value>.42&&u.uMouth.value<.59);
+    jet.group.updateMatrixWorld(true);
+    for(const position of [[0,0,13],[0,0,8.8],[0,0,1.72],[1.16,0,2],[-1.16,1.16,0],[3,.82,0]]){
+      cam.position.copy(vec(...position)).applyMatrix4(gas.matrixWorld);
+      cam.updateMatrixWorld(true);gas.onBeforeRender(null,null,cam);
+      near(u.uEye.value,vec(...position));
+    }
+  }
+  // Check both independent wrap points at low and high refresh rates.
+  for(const hz of [30,60,120,144,240,360])for(const boundary of [32,32/10.8]){
+    let clock,inside;
+    for(let i=-4;i<=4;i++){
+      jet.update(1/hz,{time:boundary+i/hz,burner:1,throttle:1});
+      const now=throat.material.uniforms.uClock.value;
+      if(i>-4){
+        assert.ok(Math.abs((32+u.uClock.value-clock)%32-1/hz)<1e-10);
+        assert.ok(Math.abs((32+now-inside)%32-Math.min(.045,10.8/hz))<1e-10);
+      }
+      clock=u.uClock.value;inside=now;
+    }
+  }
+  // In the static inspection camera, dt is always zero. A pause or
+  // dropped frame must not advance by more than a single normal frame.
+  let time=0;
+  for(const delta of [0,1/240,.15,0,1/60,1/360,1/240]){
+    const before=throat.material.uniforms.uClock.value;
+    time+=delta;
+    jet.update(0,{time,throttle:1,burner:1});
+    const after=throat.material.uniforms.uClock.value;
+    if(time>0)assert.ok(Math.abs((32+after-before)%32-Math.min(.045,10.8*delta))<1e-10);
+  }
+  jet.update(0,{time:7,throttle:0});
+  assert.equal(gas.visible,false);
+});
+
+test('nozzle sightlines end at different depths on the hub, recessed holders and sidewalls',t=>{
+  const jet=aircraft(t),gas=jet.group.getObjectByName('afterburner');
+  const throat=gas.getObjectByName('Afterburner throat'),outer=jet.group.getObjectByName('variable nozzle');
+  jet.update(0,{throttle:1,burner:1});jet.group.updateMatrixWorld(true);
+  // Three's raycaster sees the original mesh. Apply the same radial
+  // deformation as the chamber vertex shader before probing the bore.
+  const xyz=throat.geometry.attributes.position;
+  const mouth=gas.material.uniforms.uMouth.value;
+  for(let i=0;i<xyz.count;i++){
+    const travel=T.MathUtils.clamp(1+xyz.getZ(i)/.827,0,1);
+    const scale=1+(mouth-.58024)*travel/.55;
+    xyz.setXY(i,xyz.getX(i)*scale,xyz.getY(i)*scale);
+  }
+  throat.geometry.computeBoundingSphere();
+  const depth=(angle,x)=>{
+    const eye=gas.position.clone().add(vec(8*Math.sin(angle),0,8*Math.cos(angle)));
+    const dir=gas.position.clone().add(vec(x,0,0)).sub(eye).normalize();
+    const [hit]=new T.Raycaster(eye,dir).intersectObjects([throat,outer],true);
+    return hit.object===throat?gas.position.z-hit.point.z:0;
+  };
+  assert.ok(depth(0,0)>.74);
+  assert.ok(depth(0,.13)>depth(0,0)+.025);
+  assert.ok(depth(0,.51)<.33);
+  const offset=.55*mouth;
+  const near=depth(.54,-offset),far=depth(.54,offset);
+  assert.ok(near>.17&&near<.43&&far>.73);
+  assert.ok(depth(-.54,-offset)>.73&&depth(-.54,offset)<.43);
+  assert.ok(depth(1.1,0)>.21&&depth(1.1,0)<.35);
+  assert.equal(depth(1.1,-mouth*.93),0);
+});
+
+test('all symmetric loadouts fit without duplicate stores, leaving parked jets unchanged',t=>{
+  const jet=aircraft(t),parked=jet.group.clone(true),f={time:0,losses:0};
+  const mounts=stores(new T.Scene(),new T.Scene(),jet);
+  const visible=(root,s)=>{
+    const found=[];
+    root.traverseVisible(o=>{if(!o.isMesh&&o.name.includes(s))found.push(o)});
+    return found;
+  };
+  for(const tip of rails.tip)for(const outer of rails.outer)for(const inner of rails.inner){
+    const loadout=configure({tip,outer,inner});
+    const m={loadout};
+    for(;loadout.missiles>=0;loadout.missiles--){
+      mounts.fit(f,m);
+      const tips=visible(jet.group,'wingtip missile'),mounted=visible(jet.group,'underwing missile');
+      const pods=visible(jet.group,'P-6 rocket pod').sort((a,b)=>b.getWorldPosition(vec()).x-a.getWorldPosition(vec()).x);
+      assert.equal(pods.length,outer==='rocketPod'?2:0);
+      const loaded=pods.map(p=>p.getObjectByName('Loaded tubes').count);
+      if(pods.length)assert.ok(loaded[1]>=loaded[0]&&loaded[1]-loaded[0]<=1);
+      assert.equal(tips.length+mounted.length+loaded.reduce((n,v)=>n+v,0),loadout.missiles);
+      assert.equal(mounted.length,outer.startsWith('missile')?Math.min(2,loadout.missiles):0);
+      assert.equal(visible(jet.group,'K-2 Swift').length,
+        (outer==='missileLite'?mounted.length:0)+(tip==='missileLite'?tips.length:0));
+      assert.equal(visible(jet.group,'V-6 Longbow').length,
+        (outer==='missileHeavy'?mounted.length:0)+(tip==='missileHeavy'?tips.length:0));
+      assert.equal(visible(jet.group,'T-47 range store').length,outer==='bomb'?loadout.bombs:0);
+      assert.equal(visible(jet.group,'G-8 glide bomb').length,outer==='bombGlide'?loadout.bombs:0);
+      assert.equal(visible(jet.group,'High-capacity drop tank').length,inner==='tankXL'?2:0);
+      assert.equal(visible(jet.group,'Compact drop tank').length,inner==='tankLite'?2:0);
+      assert.equal(visible(jet.group,'R-3 survey pod').length,inner==='recon'?2:0);
+      assert.equal(jet.parts[0].visible,inner!=='empty');
+      assert.equal(jet.parts[1].visible,inner!=='empty');
+      if(loadout.missiles%2&&(tips.length||mounted.length))assert.ok((tips.length===1?tips:mounted)[0].name.startsWith('left'));
+      for(const obj of mounted){
+        const x=obj.name.startsWith('left')?-3.51:3.51;
+        near(obj.getWorldPosition(vec()),vec(x,-.374,1.13));
+      }
+    }
+    if(loadout.bombs===2){
+      loadout.bombs=1;mounts.fit(f,m);
+      const bombs=visible(jet.group,outer==='bomb'?'T-47 range store':catalog[outer].name);
+      assert.equal(bombs.length,1);
+      near(bombs[0].getWorldPosition(vec()),vec(-3.51,-.533,1.241));
+    }
+  }
+  assert.equal(visible(parked,'wingtip missile').length,2);
+  assert.equal(visible(parked,'High-capacity drop tank').length,0);
+  assert.equal(visible(parked,'underwing missile').length,0);
+  for(let shots=0;shots<=4;shots++){
+    mounts.fit(f,{id:5,shots});
+    assert.equal(visible(jet.group,'wingtip missile').length,Math.max(0,2-shots));
+    assert.equal(visible(jet.group,'underwing missile').length,Math.min(2,4-shots));
+  }
+  mounts.fit(f,{id:7,shots:2});
+  assert.equal(visible(jet.group,'T-47 range store').length,0);
+});
+
+test('the menu and inspector refit the shared jet after hangar edits, reload and campaign flights',t=>{
+  const jet=aircraft(t),mounts=stores(new T.Scene(),new T.Scene(),jet),cam=new T.PerspectiveCamera();
+  const menu=titleShot(),inspector=portrait(),empty=configure(presets.Ultralight);
+  const custom=configure({tip:'missileLite',outer:'bombGlide',inner:'recon'});
+  const preview=(scene,plan)=>{
+    const m=previewMission(scene,plan);
+    assert.equal(previewMission(scene,plan),m,'a second frame reuses the preview');
+    assert.equal(m.loadout,scene.f.loadout);
+    assert.notEqual(m.loadout,plan);
+    assert.deepEqual(m.loadout,plan);
+    jet.update(0,scene.f);
+    mounts(scene.f,m,0,cam,scene.w);
+    const visible=[];
+    jet.group.traverseVisible(o=>{if(!o.isMesh)visible.push(o.name)});
+    const count=name=>visible.filter(label=>label.includes(name)).length;
+    return [count('wingtip missile'),count('K-2 Swift'),count('underwing missile'),count('G-8 glide bomb'),
+      count('R-3 survey pod'),jet.parts.slice(0,2).filter(part=>part.visible).length];
+  };
+  const clean=[0,0,0,0,0,0],fitted=[2,2,0,2,2,2];
+  for(const scene of [menu,inspector])assert.deepEqual(preview(scene,empty),clean);
+  mounts.fit({losses:0,time:0},{id:0,loadout:custom});
+  for(const scene of [menu,inspector])assert.deepEqual(preview(scene,custom),fitted);
+  assert.deepEqual(preview(titleShot(),configure(JSON.parse(JSON.stringify(custom)))),fitted);
+  assert.deepEqual(preview(portrait(2),configure(presets.Dogfight)),[2,0,2,0,0,0]);
+  assert.deepEqual(preview(menu,empty),clean);
+  const f={losses:0,time:0},mission={id:5};
+  attach(f,mission,empty);
+  assert.equal(mission.loadout.missiles,4);
+  mounts.fit(f,mission);
+  assert.deepEqual(preview(menu,empty),clean);
+  assert.deepEqual(preview(inspector,empty),clean);
+});
+
+test('jettison separates both tanks from their exact pivots, restores on seek and respects wing damage',t=>{
+  const jet=aircraft(t),land=new T.Scene(),plane=new T.Scene(),cam=new T.PerspectiveCamera();
+  const mounts=stores(land,plane,jet),loadout=configure({inner:'tankXL'}),m={loadout};
+  const pos=vec(12,480,-500),rot=new T.Quaternion().setFromEuler(new T.Euler(.12,.13,-.41));
+  const pose={pos,rot,aoa:.126,yaw:.2,speed:233,losses:0};
+  const f={time:2,losses:0};
+  jet.group.position.copy(pos);cam.position.copy(pos);
+  jet.group.quaternion.copy(rot).multiply(new T.Quaternion().setFromEuler(new T.Euler(.126,-.006,0)));
+  loadout.droppedAt=2;loadout.dropPose=pose;
+  const find=s=>plane.getObjectByName(s)??land.getObjectByName(s);
+  const draw=time=>{f.time=time;mounts(f,m,0,cam)};
+  draw(2);
+  const left='Released left tank',right='Released right tank';
+  assert.equal(jet.parts[0].visible,false);
+  near(find(left).position,jet.parts[0].getWorldPosition(vec()));
+  near(find(right).position,jet.parts[1].getWorldPosition(vec()));
+  draw(3);
+  const position=find(left).position.clone();
+  draw(3);near(find(left).position,position);
+  assert.ok(position.distanceTo(pos)>200);
+  draw(1);assert.ok(!find(left)&&jet.parts[0].visible);
+  draw(3);near(find(left).position,position);
+  draw(12);assert.ok(!find(left)&&!find(right));
+  pose.losses=f.losses=1;
+  draw(2.4);assert.ok(!find(left)&&find(right));
+  mounts.fit(f,m);assert.ok(!find(right));
+  m.bomb={pos:pos.clone(),rot:rot.clone(),age:.1};
+  draw(3);near(find('Released T-47').position,pos);
+  mounts.fit(f,m);assert.ok(!find('Released T-47'));
+});
+
+test('the compact tank and survey pod share their pylons but only the tank drops',t=>{
+  const jet=aircraft(t),land=new T.Scene(),plane=new T.Scene(),cam=new T.PerspectiveCamera();
+  const mounts=stores(land,plane,jet),f={time:1,losses:0};
+  const m={loadout:configure({inner:'recon',tip:'missileLite',outer:'bombGlide'})};
+  const standard=jet.parts[0].children.slice();
+  const box=o=>new T.Box3().setFromObject(o,true);
+  const draw=()=>{mounts(f,m,0,cam);jet.group.updateMatrixWorld(true)};
+  const find=name=>jet.group.getObjectByName(name);
+  draw();
+  const swift=find('left wingtip missile K-2 Swift'),pod=find('R-3 survey pod');
+  const bomb=find('G-8 glide bomb');
+  // Folded wings clear the adjacent tip round, camera pod and compact tank.
+  assert.ok(box(swift).max.x<box(bomb).min.x&&box(bomb).max.x<box(pod).min.x);
+  assert.ok(box(pod).max.y>-.33&&box(pod).max.y<-.27);
+  f.losses=1;draw();
+  assert.ok(!jet.parts[0].visible&&jet.parts[1].visible);
+  f.losses=0;m.loadout=configure({...m.loadout,inner:'tankLite'});draw();
+  const tank=find('Compact drop tank');
+  assert.ok(tank&&!find('R-3 survey pod'));
+  assert.ok(box(bomb).max.x<box(tank).min.x);
+  assert.ok(box(tank).max.y>-.33&&box(tank).max.y<-.27);
+  for(const obj of [swift,bomb,pod,tank]){
+    const meshes=obj.children.filter(o=>o.isMesh);
+    assert.ok(meshes.length>=2&&meshes.length<=4);
+    assert.ok(meshes.reduce((n,o)=>n+o.geometry.index.count/3,0)<4500);
+    assert.ok(meshes.some(o=>o.material.map?.isCanvasTexture));
+    for(const mesh of meshes)assert.ok(mesh.geometry.attributes.position.array.every(Number.isFinite));
+  }
+  jet.group.position.y=cam.position.y=200;
+  m.loadout.droppedAt=f.time;draw();
+  const left=plane.getObjectByName('Released left tank');
+  assert.equal(left.children.length,1);
+  assert.equal(left.children[0].name,'Compact drop tank');
+  assert.equal(left.children[0].children[0].geometry,tank.children[0].geometry);
+  assert.ok(!jet.parts[0].visible);
+  f.time=0;draw();
+  assert.ok(!plane.getObjectByName('Released left tank')&&jet.parts[0].visible);
+  m.loadout=configure({inner:'tank'});draw();
+  assert.deepEqual(jet.parts[0].children,standard);
+});
+
+test('released G-8 wings open independently, rewind, and leave the captive pair folded',t=>{
+  const jet=aircraft(t),land=new T.Scene(),plane=new T.Scene(),cam=new T.PerspectiveCamera();
+  const mounts=stores(land,plane,jet),f={time:1,losses:0};
+  const loadout=configure({outer:'bombGlide'}),m={loadout};
+  const draw=()=>mounts(f,m,0,cam);
+  const span=o=>new T.Box3().setFromObject(o,true).getSize(vec()).x;
+  draw();
+  const mounted=jet.group.getObjectByName('G-8 glide bomb'),folded=span(mounted);
+  assert.ok(folded<1.05);
+  const shot=age=>({kind:'bomb',store:'bombGlide',pos:vec(),rot:new T.Quaternion(),age});
+  loadout.bombs=1;m.bomb=shot(.5);draw();
+  const first=plane.getObjectByName('Released G-8'),partial=span(first);
+  assert.ok(partial>folded+.5&&partial<2.4);
+  assert.equal(span(mounted),folded);
+  loadout.bombs=0;m.manualShots=[shot(.01)];m.bomb.age=1;draw();
+  const second=plane.children.find(o=>o.name==='Released G-8'&&o!==first);
+  assert.ok(span(first)>2.8&&Math.abs(span(second)-folded)<1e-6);
+  m.bomb.age=.5;m.manualShots=[];draw();
+  assert.equal(span(first),partial);
+  assert.ok(!second.parent);
+  m.bomb.store='bomb';draw();
+  assert.ok(!first.parent&&plane.getObjectByName('Released T-47'));
+});
+
+test('short missile launches preserve their airframe mesh and never swap the two flight pools',t=>{
+  const jet=aircraft(t),land=new T.Scene(),plane=new T.Scene(),cam=new T.PerspectiveCamera();
+  const mounts=stores(land,plane,jet),draw=pursuit(land,plane),f={time:1,losses:0};
+  const weather={ambient:new T.Color(),sunlight:new T.Color()};
+  const shot={kind:'missile',age:0,pos:vec(0,0,-4),rot:new T.Quaternion(),store:'missileLite'};
+  const m={id:0,loadout:configure({tip:'missileLite',outer:'missile'}),manualShots:[shot]};
+  mounts.fit(f,m);
+  const tip=jet.group.getObjectByName('right wingtip missile K-2 Swift');
+  m.loadout.missiles--;mounts(f,m,0,cam);draw(f,m,0,cam,weather);
+  const swift=plane.getObjectByName('K-2 Swift');
+  assert.ok(!tip.visible&&swift.visible);
+  assert.equal(swift.children[0].geometry,tip.children[0].geometry);
+  assert.ok(!swift.children.some(o=>o.isInstancedMesh));
+  shot.store='missile';draw(f,m,0,cam,weather);
+  const regular=plane.getObjectByName('Training rocket');
+  assert.ok(!swift.visible&&regular.visible);
+  shot.store='missileLite';draw(f,m,0,cam,weather);
+  assert.ok(swift.visible&&!regular.visible);
+  shot.store='missileHeavy';draw(f,m,0,cam,weather);
+  const heavy=plane.getObjectByName('V-6 Longbow');
+  assert.ok(heavy.visible&&!swift.visible);
+  shot.store='rocketPod';draw(f,m,0,cam,weather);
+  const rocket=plane.getObjectByName('P-6 rocket');
+  assert.ok(rocket.visible&&!heavy.visible);
+  assert.ok(new T.Box3().setFromObject(rocket).getSize(vec()).z<1.7);
+});
+
+test('oleo travel keeps three tires grounded and a burst carcass stays flat through wheel rotation',t=>{
+  const jet=aircraft(t),tires=[];
+  jet.group.traverse(o=>{if(o.material?.name==='tire and wheel')tires.push(o)});
+  const healthy=tires.map(o=>o.geometry);
+  assert.equal(tires.length,3);
+  const check=(side,strut)=>{
+    jet.group.position.y=1.92-strut-(side?.056:0);
+    jet.group.rotation.z=-.0475*side;
+    jet.update(.017,{strut,gearSide:side,gearFailure:side?'tire':'',gear:1,speed:57,grounded:true});
+    jet.group.updateMatrixWorld(true);
+    const point=vec();
+    for(const [i,tire] of tires.entries()){
+      const p=tire.geometry.attributes.position;
+      let height=10,drawn=0;
+      for(let j=0;j<p.count;j++){
+        point.fromBufferAttribute(p,j).applyMatrix4(tire.matrixWorld);
+        height=Math.min(height,point.y);
+        if(Math.abs(point.y)<.009)drawn++;
+      }
+      assert.ok(Math.abs(height)<.008,`wheel ${i} for side ${side} at ${height}`);
+      if(side&&Math.sign(tire.parent.position.x)===side){
+        assert.ok(drawn>78);
+        assert.notEqual(tire.geometry,healthy[i]);
+      }else assert.equal(tire.geometry,healthy[i]);
+    }
+  };
+  for(const side of [0,-1,1,0])for(const strut of [0,.13,.29,.31,0])check(side,strut);
+});

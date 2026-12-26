@@ -1,0 +1,179 @@
+/* Server browser and pre-flight team board */
+#shade.multiplayerMode #panel{overflow:auto}
+#shade.settingsMode.multiplayerMode #panel #close.returnNav{display:inline-flex;flex:none}
+#shade.multiplayerMode #panelHeading{min-width:0;overflow-wrap:anywhere}
+#shade.multiplayerMode #content{flex:none;margin:clamp(16px,4vh,50px) auto 0;width:min(100%,1320px)}
+.mp{font:500 clamp(15px,1.2vw,23px)/1.4 Barlow,sans-serif;display:grid;grid-template-columns:minmax(0,1fr);gap:clamp(13px,2.1vh,36px)}
+.mp :is(form,button,input,select){max-width:100%;min-width:0}
+.mp form{width:min(100%,810px);display:grid;gap:1em}
+.mp label,.mp small,.mpPilot i{display:block;font:500 .82em/1.45 Mono,monospace;color:#bbceda}
+.mp label{min-width:0;text-transform:uppercase;letter-spacing:.055em}
+.mp h3,.mp b,.mp button{font:600 1.25em/1.1 Cond,sans-serif;letter-spacing:.035em}
+.mp h3{font-size:1.7em;margin:0;text-transform:uppercase;overflow-wrap:anywhere}
+#content .mp p{font:inherit;color:#c0d1df;margin:0}
+.mp button,.mp input,.mp select{min-height:2.42em;border-radius:1px;background:#102533b8;padding:.45em .9em;border:1px solid #b5d5ef45}
+.mp button{text-transform:uppercase}
+.mp button:disabled{opacity:.56;cursor:default}
+.mp button:enabled:hover{border-color:var(--accent);background:#263d4b}
+.mp button.mpPrimary{color:var(--ink);background:var(--accent);font-weight:700}
+.mp button.mpPrimary:hover{background:#f4f8fa}
+.mp input:not([type=checkbox]),.mp select{width:100%;display:block;color:#fff;margin-top:.36em;background:#061420c9;font:500 1.26em Barlow,sans-serif;cursor:text;user-select:text}
+#shade .mp select{cursor:pointer;font-size:max(16px,1.3em);text-align:left;min-height:44px;padding-right:2em;background-image:url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16"><path d="M5 9l7 7 7-7" stroke="white" stroke-width="2" fill="none"/></svg>');background-repeat:no-repeat;background-position:right .6em center}
+@supports (appearance:base-select){
+  #shade .mp select{display:flex;align-items:center;justify-content:space-between;gap:.5em;padding-right:.9em;background-image:none}
+  #shade .mp select::picker-icon{flex:none}
+}
+.mp input[type=checkbox]{flex:none;width:44px;height:24px;padding:3px;border:0;margin:0;border-radius:24px;background:#425467;min-height:0}
+.mp input[type=checkbox]:checked{background:var(--accent)}
+.mp label.mpCheck{display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
+.mpTools,.mpSummary,.mpFooter,.mpPilot{display:flex;align-items:center;gap:1em;flex-wrap:wrap}
+.mpTools{align-items:end;justify-content:flex-end;padding-bottom:1.1em;border-bottom:1px solid var(--line)}
+.mpTools label{flex:1;max-width:440px;margin-right:auto}
+.mpSummary h3{margin-right:auto;color:#f6f9ff}
+.mpPin,#roomMessage{font:500 .95em/1.4 Mono,monospace;color:var(--accent)}
+.mpConfig,.mpTeams,.mpList{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1em}
+.mpTeams{grid-template-columns:repeat(2,minmax(0,1fr))}
+.mpAI{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75em 1em;grid-column:1/-1}
+.mpAI p{grid-column:1/-1}
+.mp form>.mpAI{padding-block:.8em;border-block:1px solid var(--line)}
+.mpSquad{padding:1em;border-top:3px solid #67ccff;background:linear-gradient(135deg,#173d54ce,#0b1d30c9);min-height:20vh}
+.mpSquad.red{border-color:#ff937f;background:linear-gradient(135deg,#583139be,#141f2dc9)}
+.mpSquad.over{outline:2px solid var(--accent)}
+.mpSquad h3{margin-bottom:.7em;font-size:1.28em}
+.mpPilot{min-height:3.2em;gap:.6em;border-top:1px solid var(--line);padding:.3em 0}
+.mpPilot strong{overflow-wrap:anywhere;max-width:100%}
+.mpPilot[draggable=true]{cursor:grab}
+.mpPilot button{font-size:.94em;padding:.34em .55em;margin-left:auto}
+.mpFooter{margin-top:1em}
+.mpFooter p{flex:1;min-width:160px}
+.mpList{grid-template-columns:2fr 1.3fr .67fr .7fr;width:100%;text-align:left;margin-bottom:.33em}
+.mpList>*{overflow-wrap:anywhere}
+.mpList b{font-size:.95em;color:var(--accent);text-align:right}
+.mpList small{text-transform:none;font-size:.68em;margin-top:.4em}
+.mpEmpty{padding:5vh 2.5vw;background:#19354570;border-top:1px solid #8bacbd77}
+.mpEmpty h3{font-size:1.35em;margin-bottom:.4em}
+.mp[aria-busy=true]{opacity:.76;pointer-events:none}
+.mp[aria-busy=true] [data-mp=cancel]{pointer-events:auto}
+.mpQueue{display:grid;grid-template-columns:minmax(9em,1fr) minmax(0,2.8fr);align-items:center;gap:1.4em 2em;max-width:54em;padding-top:1.5em;border-top:1px solid var(--line)}
+.mpTicket{display:grid;gap:.3em;color:var(--accent);font:500 .92em/1.35 Mono,monospace;text-transform:uppercase;letter-spacing:.05em}
+.mpTicket strong{font:700 clamp(36px,4vw,82px)/1 Cond,sans-serif;letter-spacing:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.mpQueueCopy{display:grid;gap:.55em;overflow-wrap:anywhere}
+.mpQueueActions{grid-column:1/-1;display:flex;gap:.75em;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:1.2em}
+#roomMessage{overflow-wrap:anywhere}
+#roomMessage:empty{display:none}
+.mp:has(#roomName) #roomMessage{grid-row:1}
+@media(max-width:740px){
+.mpTeams,.mpConfig,.mpQueue{grid-template-columns:minmax(0,1fr)}
+.mpQueue{gap:1.15em;padding-top:1em}
+.mpQueueActions{gap:.5em}
+.mpQueueActions button{padding-inline:.65em}
+.mpTools{gap:.65em;justify-content:start}
+.mpTools label{min-width:100%}
+.mpList{grid-template-columns:1fr 1fr;font-size:1em}
+.mpSquad{min-height:0}
+}
+@media(max-height:540px) and (orientation:landscape){
+#menu .homeActions button{height:8.5vh;min-height:23px}
+#menu h1{margin-bottom:1.8vh}
+.mp{font-size:13px}.mpConfig{grid-template-columns:repeat(3,minmax(0,1fr))}
+.mpQueue{grid-template-columns:minmax(9em,1fr) minmax(0,2fr);gap:.8em 1.2em;padding-top:.8em}
+.mpQueueActions{padding-top:.8em}
+}
+@media (pointer:coarse),(max-width:740px),(max-height:540px){
+  #shade.multiplayerMode #panel{padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));scroll-padding:10px}
+  #shade.multiplayerMode #content{margin-top:10px}
+  #shade.multiplayerMode #close,.mp button,.mp input:not([type=checkbox]){min-height:44px}
+  .mp input:not([type=checkbox]){font-size:16px;padding:.5em .75em}
+  .mp form,.mpConfig{gap:10px}
+  .mpAI{gap:8px 10px}
+  .mp label{font-size:12px}
+  .mp button{font-size:17px}
+  .mp .mpPilot button{font-size:16px}
+  .mp label.mpCheck{font-size:13px}
+  #content .mp p{font-size:14px}
+}
+@media (max-height:540px) and (orientation:landscape) and (min-width:570px){
+  .mp{gap:8px}
+  .mp form:has(#roomName){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mp form:has(#roomName) :is(.mpConfig,.mpPrimary){grid-column:1/-1}
+  .mp form:has(#roomName)>small{grid-column:1/-1}
+  .mp form:has(#roomName) p{align-self:center}
+  .mpTools label{min-width:0}
+}
+
+/* Room chat stays in the team board until the sortie launches. */
+.mpChat{font:500 clamp(15px,1.04vw,20px)/1.35 Barlow,sans-serif;color:#f4f8fb;text-align:left;min-width:0}
+#chatPanel{padding:.75em 1em;background:#071723ed;border:1px solid #c3d8e636}
+.chatHead,.channels,.mpChat form{display:flex;align-items:center;gap:.45em}
+.chatHead strong{font:600 1.15em Cond,sans-serif;text-transform:uppercase;letter-spacing:.055em;margin-right:auto}
+.channels{gap:0}
+.mpChat button,#flight .mpChat button{font:600 1em Cond,sans-serif;letter-spacing:.035em;text-transform:uppercase;padding:.43em .8em;min-height:36px;background:#172d3f;border:1px solid #bbddef45}
+.mpChat button[aria-pressed=true],#flight .mpChat button[aria-pressed=true],.mpChat [type=submit],#flight .mpChat [type=submit]{background:var(--accent);color:var(--ink);font-weight:700}
+.mpChat button:focus-visible,.mpChat input:focus-visible{outline-offset:1px}
+.mpChat .chatLog{max-height:clamp(92px,15vh,190px);min-height:3em;overflow:auto;overscroll-behavior:contain;padding:.4em 0;margin:.45em 0;border-block:1px solid var(--line);touch-action:pan-y;scrollbar-width:thin}
+.chatLog:empty:after{content:'No messages yet';color:#b3c6d2}
+.chatLog>div,.chatFeed>div{overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;padding:.16em 0}
+.mpChat b{display:inline;color:#adceec;font:600 1em/1.2 Cond,sans-serif;letter-spacing:.025em;margin-right:.3em}
+.mpChat .team b{color:#6eefc3}
+.mpChat .moderator b,.chatStatus{color:var(--accent)}
+.chatStatus:not(:empty){margin-top:.4em;font-size:.94em}
+.mpChat form{width:100%;margin:0;min-width:0}
+.mpChat form input:not([type=checkbox]){width:100%;min-width:0;flex:1;font:500 max(16px,1em) Barlow,sans-serif;min-height:38px;margin:0;padding:.44em .7em;cursor:text;user-select:text;-webkit-user-select:text;background:#020e1a;border:1px solid #bfdbf046;color:white}
+.flightChat{position:absolute;z-index:5;top:clamp(122px,18vh,200px);left:max(2vw,env(safe-area-inset-left));width:min(385px,92vw);pointer-events:none}
+.flightChat #chatPanel{pointer-events:auto}
+#flight .flightChat .chatOpen{min-height:34px;gap:.5em;background:#061622b8;text-shadow:0 1px 2px #02111e}
+#flight .flightChat .chatOpen kbd{color:var(--accent)}
+.touchDevice .chatOpen kbd{display:none}
+.flightChat .chatFeed{margin-top:5px;max-height:30vh;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;gap:3px;pointer-events:none}
+.flightChat .chatFeed>div{background:linear-gradient(90deg,#04131fee,#04131fac);padding:.25em .65em;text-shadow:0 1px 3px #000;animation:chatFade 11s linear forwards;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;flex:none}
+@keyframes chatFade{0%,91%{opacity:1}100%{opacity:0}}
+@media(max-width:700px),(max-height:500px){
+  .flightChat{top:max(98px,calc(68px + env(safe-area-inset-top)));width:min(340px,94vw - env(safe-area-inset-left) - env(safe-area-inset-right))}
+  .flightChat:focus-within{top:max(8px,env(safe-area-inset-top))}
+  .flightChat .chatLog{max-height:min(24dvh,130px);min-height:2.1em}
+  #chatPanel{padding:.5em}
+  .mpChat button,#flight .mpChat button{padding:.4em .65em;min-height:38px}
+  .flightChat .chatFeed{max-height:22vh;font-size:14px;width:min(280px,62vw)}
+}
+
+/* The upper-left total replaces the server title during an active sortie. */
+#duel,.online #taskName{display:none}
+#flight.online #task,body.touchDevice #flight.online #task{
+  border:0;background:none;padding:0;top:var(--top,max(14px,2.3vh));
+  width:clamp(212px,19vw,335px);max-width:35vw;
+}
+#flight.online #duel{
+  display:flex;position:relative;align-items:stretch;width:100%;isolation:isolate;
+  height:clamp(32px,4.6vh,65px);font:600 clamp(14px,1.22vw,23px)/1 Cond,sans-serif;
+  text-shadow:0 1px 4px #03101c;letter-spacing:.055em;font-variant-numeric:tabular-nums;
+  clip-path:polygon(0 0,100% 0,calc(100% - .65em) 100%,0 100%);background:#061420df;
+}
+#duel span{display:flex;justify-content:center;align-items:center;gap:.5em;width:50%;position:relative}
+#duel .red{background:linear-gradient(110deg,#8d2225e8,#421722ce);border-top:2px solid #ff6f61;padding-right:.8em;color:#ffb6ac}
+#duel .blue{background:linear-gradient(110deg,#103656cc,#115b94f5);border-top:2px solid #66cfff;padding-left:.6em;color:#b1e7ff}
+#duel b{font:700 1.5em/1 Cond,sans-serif;color:white;letter-spacing:0}
+#duel i{position:absolute;left:50%;top:0;transform:translateX(-50%);z-index:1;display:grid;place-items:center;
+  background:#0c1926;clip-path:polygon(25% 0,100% 0,75% 100%,0 100%);width:2.65em;height:100%;font:600 .78em/1 Cond,sans-serif}
+#duel[data-team=blue] .blue:after,#duel[data-team=red] .red:after{content:"";position:absolute;
+  bottom:0;left:30%;width:40%;height:3px;background:white;box-shadow:0 0 6px white}
+#flight.online #taskText{margin-top:2px;background:linear-gradient(90deg,#04111edb,#04111e70);
+  padding:.38em .55em;font:600 clamp(13px,1vw,19px)/1.15 Cond,sans-serif}
+#flight.online #progress{margin:0;height:2px}
+#population{display:flex;align-items:center;gap:1em;margin-right:.85em;color:#dce5ed;
+  font:600 clamp(13px,1.05vw,21px)/1.15 Cond,sans-serif;letter-spacing:.065em;
+  white-space:nowrap;text-transform:uppercase;text-shadow:0 1px 4px #041420}
+#population span:first-child:before{content:"";display:inline-block;width:.48em;height:.48em;border-radius:50%;
+  margin:0 .49em .1em 0;background:#7ff8b1;box-shadow:0 0 7px #79ffbf99}
+#population b{color:white;font-variant-numeric:tabular-nums}
+#population[hidden]{display:none}
+@media(max-width:1024px),(max-height:560px){
+  #population{position:absolute;right:0;top:calc(100% + .46em);margin:0;font-size:12px;gap:.85em}
+  #flight.online #task,body.touchDevice #flight.online #task{max-width:28vw;width:190px}
+  #flight.online #duel{height:28px;font-size:12px}
+  #flight.online #taskText{font-size:12px;padding:.24em .36em}
+}
+@media(orientation:portrait) and (max-width:700px){
+  body.touchDevice #flight.online #task{top:calc(var(--top) + var(--tool) + var(--gap));max-width:50%}
+  #flight.online #task{max-width:49vw}
+  #population{top:calc(100% + .8em);padding:5px 9px;background:#02132688}
+}

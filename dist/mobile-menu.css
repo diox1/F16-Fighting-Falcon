@@ -1,0 +1,436 @@
+/* The flight view fills the screen. Only its menus move inside the safe area. */
+@media (max-width:600px), (max-width:1024px) and (max-height:560px), (max-width:1024px) and (pointer:coarse){
+  #menu,#loading,#shade:is(.freeMode,.dispatch,.bayMode,.settingsMode:not(.multiplayerMode),:has(#content > :is(.stack,.stats))){
+    --gutter:clamp(14px,4.5vmin,32px);
+    --left:max(var(--gutter),calc(env(safe-area-inset-left,0px) + 6px));
+    --right:max(var(--gutter),calc(env(safe-area-inset-right,0px) + 6px));
+    --top:max(min(2.6vh,24px),calc(env(safe-area-inset-top,0px) + 6px));
+    --bottom:max(min(2.6vh,24px),calc(env(safe-area-inset-bottom,0px) + 6px));
+    --room:calc(100vh - var(--top) - var(--bottom));
+    --tap:clamp(44px,6vh,54px);
+    -webkit-text-size-adjust:100%;
+    text-size-adjust:100%;
+  }
+  @supports (height:100dvh){
+    #menu,#loading,#shade:is(.freeMode,.dispatch,.bayMode,.settingsMode:not(.multiplayerMode),:has(#content > :is(.stack,.stats))){
+      height:100dvh;
+      --room:calc(100dvh - var(--top) - var(--bottom));
+    }
+  }
+
+  /* Keep the title in place as the pre-rendered flight transitions to live orbit. */
+  #menu:before{
+    background:linear-gradient(90deg,rgb(var(--slate)/.9),rgb(var(--slate)/.58) 23%,transparent 47%),
+               linear-gradient(0deg,rgb(var(--slate)/.84),transparent 27%,transparent 78%,rgb(var(--slate)/.36));
+  }
+  #menu header{inset:var(--top) var(--right) auto auto}
+  #menu .utility{background:rgb(var(--slate)/.54);border-top:1px solid #fff4}
+  #menu .utility button,#menu #mixer button{width:44px;height:44px;font-size:16px;padding:0;filter:none}
+  #menu .utility>button+button:before{height:40%;border-color:#fff4}
+  #menu #expand:before{content:'';position:absolute;left:0;height:40%;border-left:1px solid #fff4}
+  #menu #feedback{padding-inline:10px;gap:7px;font-size:15px}
+  #menu #github{width:44px}
+  #menu #github svg{filter:none}
+  #menu .version{padding-inline:10px 5px}
+  @media (orientation:portrait){
+    #menu .utility{--extra-row:clamp(54px,calc(15.34vw + 8px),96px)}
+    #menu .community{
+      position:absolute;top:var(--extra-row);left:calc(100% + var(--left) + var(--right) - 100vw);
+      background:rgb(var(--slate)/.58);border-top:1px solid #fff4;
+    }
+    #menu #inspect:before{display:none}
+    #menu #population{
+      top:var(--extra-row);min-height:44px;padding:4px 9px;
+      background:rgb(var(--slate)/.58);border-top:1px solid #fff4;
+    }
+    @media(max-width:520px){
+      #menu #population{gap:.8em;font-size:clamp(10px,2.82vw,12px)}
+      #menu #population span{position:relative;display:grid;justify-items:center;gap:1px}
+      #menu #population b{font-size:1.23em}
+      #menu #population span:first-child:before{position:absolute;top:.45em;left:0}
+    }
+  }
+  @media (orientation:portrait) and (max-width:520px), (orientation:landscape) and (max-width:650px){
+    #menu .version{
+      position:absolute;top:calc(100% + 4px);left:0;padding:5px 8px;
+      font-size:11px;background:rgb(var(--slate)/.58);
+    }
+  }
+  @media (orientation:landscape) and (max-width:650px){
+    #menu #population{top:calc(100% + 9px);font-size:clamp(10px,2vw,11px);gap:.64em;letter-spacing:.02em}
+  }
+  @media (max-width:365px),(orientation:landscape) and (max-width:505px){
+    #menu #feedback{padding-inline:8px;font-size:14px}
+    #menu #feedback .icon{display:none}
+  }
+  #menu #mixer{max-width:calc(100vw - var(--left) - var(--right));gap:8px;top:calc(100% + 4px)}
+  #menu #quickVolume{width:min(40vw,202px);min-width:0;min-height:44px}
+  #menu .main{
+    inset:var(--top) auto var(--bottom) var(--left);width:clamp(170px,27vw,258px);
+    display:flex;flex-direction:column;align-items:start;justify-content:center;
+    transform:none;pointer-events:none;
+  }
+  #menu h1{width:min(100%,calc(var(--room) * .52));margin:0 0 clamp(8px,4vh,34px)}
+  #menu .homeActions{pointer-events:auto;gap:2px}
+  #menu .homeActions button{
+    height:clamp(44px,calc(var(--room) * .134),60px);min-height:0;
+    font-size:clamp(17px,4.9vh,24px);gap:.75em;letter-spacing:.04em;padding:0 .85em;
+  }
+  #menu .homeActions button:not(.primary){background:linear-gradient(90deg,rgb(var(--slate)/.65),rgb(var(--slate)/.2));border-color:#fff5}
+  #menu .homeActions button:hover{transform:none}
+  #menu .homeActions button:active{transform:scale(.98)}
+  #menu #adminPortal:not([hidden]){flex-basis:44px}
+  #menu .settingsLinks:has(#adminPortal:not([hidden])) #settings{
+    padding-inline:.35em;gap:.4em;font-size:clamp(15px,min(4.7vw,4.9vh),20px);
+  }
+  #menu footer{inset:auto var(--right) var(--bottom) auto;border:0;padding:0;z-index:2}
+  #menu footer:has([aria-expanded=true]){z-index:4}
+  #menu .orbitHint{display:none}
+  #menu .theater{gap:0;background:rgb(var(--slate)/.59);border-top:1px solid #fff4}
+  #menu :is(#location,#weather){
+    height:var(--tap);padding:0 1em;gap:.55em;
+    font-size:clamp(14px,2vw,18px);letter-spacing:.048em;white-space:nowrap;
+  }
+  #menu #weather{border-left-color:#fff4}
+  #menu #weather .down{margin:0}
+  #menu .theater [aria-expanded=true]{background:rgb(var(--cool)/.95);color:var(--accent)}
+  #menu .theater [aria-expanded=true] .down{transform:rotate(180deg)}
+  #menu :is(#locations,#weatherOptions){
+    bottom:calc(100% + 4px);width:min(346px,calc(100vw - var(--left) - var(--right)));
+    max-height:calc(var(--room) - var(--tap) - 6px);border-top:2px solid var(--accent);border-radius:0;padding:4px;
+  }
+  #menu :is(#locations,#weatherOptions) button{min-height:50px;padding:8px 10px;gap:10px;border-radius:0}
+  #menu :is(#locations,#weatherOptions) button+button{border-top:1px solid var(--line)}
+  #menu :is(#locations,#weatherOptions) span{gap:2px;font-weight:600}
+  #menu :is(#locations,#weatherOptions) small{font-size:13px}
+
+  /* Keep the full readout in the safe area, including empty rate samples. */
+  #menu .startCopy{
+    --ring:clamp(70px,10vh,96px);
+    left:var(--left);right:var(--right);bottom:calc(var(--bottom) + 10px);
+    width:auto;column-gap:10px;
+  }
+  #menu #startStatus{font-size:clamp(13px,3.6vw,17px)}
+  #menu :is(#startSize,#startRate){font-size:clamp(11px,1.5vh,14px)}
+  #menu #startScene:has(#retryView:not([hidden])) .startCopy{background:rgb(var(--slate)/.94);padding:18px}
+  #menu #retryView{display:grid;place-items:center;min-height:44px}
+  #loading{
+    background:radial-gradient(ellipse at 50% 35%,rgb(var(--cool)/.87),rgb(var(--slate)/.98));
+    padding:var(--top) var(--right) var(--bottom) var(--left);gap:clamp(9px,2.7vh,23px);overflow:auto;
+  }
+  #loading img{width:clamp(132px,27vh,240px)}
+  #loading strong{font-size:clamp(23px,4.7vh,34px);letter-spacing:.04em}
+  #loading .loadMeter{width:min(370px,84vw)}
+  #loading .loadLine{font-size:clamp(11px,3vw,13px)}
+  #loading #loadBytes{color:var(--accent)}
+  #loading #loadStatus{font-size:15px;color:#dde3e8}
+  #loading button{margin:0;min-height:var(--tap);min-width:160px;border-radius:0;background:rgb(var(--slate)/.5);font:600 17px Cond,sans-serif;text-transform:uppercase;letter-spacing:.05em}
+
+  @media (orientation:landscape) and (max-height:360px){
+    #menu h1{width:min(100%,clamp(90px,calc((var(--room) - 236px) * 3),156px));margin-bottom:8px}
+    #menu .homeActions button{height:clamp(36px,calc((var(--room) - 46px) / 5),44px)}
+  }
+  @media (orientation:landscape) and (max-width:590px){
+    #menu :is(#weather,#location){padding-inline:.48em;gap:.35em;font-size:13px}
+    #menu :is(#weather,#location) .icon:first-child{display:none}
+  }
+  @media (orientation:landscape) and (min-width:820px){
+    #menu .orbitHint{display:flex;margin-right:16px;gap:.55em;font-size:13px;letter-spacing:.065em;pointer-events:none}
+    #menu :is(#weather,#location){padding-inline:.66em;font-size:clamp(15px,1.76vw,18px)}
+  }
+  @media (orientation:portrait){
+    #menu{--action-height:clamp(44px,6.25vh,64px);--fly-height:clamp(48px,7.2vh,72px)}
+    #menu:before{
+      background:linear-gradient(0deg,rgb(var(--slate)/.99),rgb(var(--slate)/.84) 22%,transparent 49%),
+                 linear-gradient(180deg,rgb(var(--slate)/.65),transparent 21%);
+    }
+    #menu .main{inset:var(--top) var(--right) calc(var(--bottom) + var(--tap) + 12px) var(--left);width:auto;justify-content:space-between}
+    #menu h1{margin:0;width:min(46vw,calc(100% - 144px),264px)}
+    #menu .homeActions{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+    #menu .homeActions button{
+      font-size:clamp(15px,4.7vw,24px);height:var(--action-height);
+      gap:.62em;padding-inline:.72em;letter-spacing:.034em;
+    }
+    #menu .homeActions button:not(.primary){background:linear-gradient(105deg,rgb(var(--cool)/.91),rgb(var(--cool)/.53))}
+    #menu .homeActions #fly{grid-column:1/-1;font-size:clamp(20px,5.5vw,28px);height:var(--fly-height)}
+    #menu footer{left:var(--left)}
+    @media (min-height:680px){
+      #menu .orbitHint{
+        display:flex;gap:.6em;justify-content:center;pointer-events:none;
+        position:absolute;inset:auto 0 calc(var(--tap) + var(--fly-height) + 2 * var(--action-height) + 36px);
+      }
+    }
+    #menu .theater{width:100%}
+    #menu :is(#weather,#location){flex:1;padding:0 .18em;gap:.48em;font-size:clamp(13px,3.85vw,19px)}
+    #menu :is(#locations,#weatherOptions){width:100%}
+  }
+  @media (max-width:365px){
+    #menu :is(#weather,#location) .icon:first-child{display:none}
+  }
+
+  /* Shared panel furniture. Settings uses the same reachable Back as the bay. */
+  #shade:is(.freeMode,.bayMode,.settingsMode:not(.multiplayerMode)) #panel{
+    padding:var(--top) var(--right) var(--bottom) var(--left);
+  }
+  #shade:is(.freeMode,.bayMode,.settingsMode:not(.multiplayerMode)) .panelTop{flex:none}
+  #shade:is(.freeMode,.bayMode,.settingsMode:not(.multiplayerMode)) #panelHeading{font-size:clamp(27px,4.4vh,42px)}
+  #shade:is(.freeMode,.bayMode,.dispatch,.settingsMode:not(.multiplayerMode)) #panel #close.returnNav{
+    display:inline-flex;flex:none;height:44px;min-width:84px;font-size:16px;
+  }
+  #shade:is(.freeMode,.plan,.settingsMode:not(.multiplayerMode)) .row{
+    position:relative;min-height:var(--tap);gap:8px;padding:0 8px;font-size:16px;
+  }
+  #shade:is(.freeMode,.settingsMode) label:has(+ input[type=checkbox]):after{content:'';position:absolute;inset:0}
+  #shade:is(.freeMode,.settingsMode) input[type=checkbox]{flex:none}
+  #shade:is(.freeMode,.plan,.settingsMode:not(.multiplayerMode)) .row select{
+    min-height:42px;min-width:0;max-width:65%;padding:4px 22px 4px 2px;
+    background-position:right 1px center;font-size:16px;letter-spacing:.02em;text-align-last:right;
+  }
+  @supports (appearance:base-select){
+    #shade:is(.freeMode,.plan,.settingsMode:not(.multiplayerMode)) .row select{padding-right:4px;gap:.6em}
+  }
+  #shade:is(.freeMode,.plan) .bevel{
+    width:100%;min-height:clamp(46px,7vh,64px);padding:.5em .82em;gap:.45em;
+    font-size:clamp(19px,2.8vh,25px);clip-path:none;
+  }
+
+  /* Solo and network pause menus use .stack. The debrief has a stats grid
+     and three to five direct actions. Keep the chart and lobby independent. */
+  #shade:has(#content > :is(.stack,.stats)){
+    padding:var(--top) var(--right) var(--bottom) var(--left);
+    grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);
+    background:rgb(var(--slate)/.6);
+  }
+  #panel:has(#content > :is(.stack,.stats)){
+    --space:clamp(6px,1.8vh,10px);
+    width:min(100%,680px);padding:clamp(10px,3.5vh,20px) clamp(12px,2.5vw,22px);
+    border-radius:0;border-top:2px solid var(--accent);
+  }
+  #panel:has(#content > :is(.stack,.stats)) #panelHeading{font-size:clamp(24px,6.9vh,32px);letter-spacing:.02em}
+  #shade #panel:has(#content > :is(.stack,.stats)) #close.returnNav{height:44px;flex:none;font-size:16px}
+  #content:has(> :is(.stack,.stats)){display:grid;grid-template-columns:minmax(0,1fr);margin-top:var(--space);gap:var(--space)}
+  #content:has(> :is(.stack,.stats)) > p{margin:0;font-size:15px;line-height:1.25;color:#e4e9ec}
+  #content > .stack{gap:var(--space)}
+  #content > .stats{margin:0}
+  #content > .stats div{padding:8px;gap:2px;font-size:13px;line-height:1.2;background:rgb(var(--slate)/.91)}
+  #content > .stats strong{font-size:20px}
+  #content > .stats ~ .action,#content > .stack .action{
+    justify-content:flex-start;min-height:var(--tap);height:auto;margin:0;
+    padding:.4em .8em;gap:.65em;border-radius:0;
+    font-size:clamp(16px,4.6vw,19px);line-height:1.05;letter-spacing:.04em;
+  }
+  #content > .stats ~ .action:not(.primary),#content > .stack .action:not(.primary){background:rgb(var(--slate)/.62)}
+  #content:has(> :is(.stack,.stats)) .action .icon{width:1.12em;height:1.12em}
+  @media (orientation:portrait){
+    #panel:has(#content > :is(.stack,.stats)) #panelHeading{font-size:clamp(22px,7.3vw,32px)}
+    @media (max-height:640px){
+      #panel:has(#content > :is(.stack,.stats)){--space:6px;padding:10px 12px}
+      #content > .stats div{padding:5px 7px}
+    }
+  }
+  @media (orientation:landscape) and (max-height:560px){
+    #content > .stack{grid-template-columns:repeat(2,minmax(0,1fr))}
+    #content > .stack .primary:nth-last-child(odd){grid-column:1/-1}
+    #content:has(> .stats){grid-template-columns:repeat(6,minmax(0,1fr))}
+    #content:has(> .stats) > p,#content > .stats{grid-column:1/-1}
+    #content > .stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+    #content > .stats ~ .action,#content > .stack .action{
+      min-height:clamp(44px,13vh,56px);font-size:clamp(15px,2.45vw,18px);
+      padding:.3em .65em;gap:.5em;letter-spacing:.025em;
+    }
+    /* Failure gives Try again a full row. On a win, Next and Continue
+       share the first row and the three shorter actions share the second. */
+    #content > .stats ~ .action{grid-column:span 3}
+    #content > .stats + .action:nth-last-child(3){grid-column:1/-1}
+    #content > .stats ~ [data-go=next] ~ .action:not([data-go=continue]){grid-column:span 2}
+    @media (max-height:350px), (max-width:600px){
+      #content:has(> :is(.stack,.stats)) > p{font-size:14px}
+      #content > .stats div{padding:5px 6px;font-size:12px}
+      #content > .stats strong{font-size:18px}
+    }
+  }
+
+  /* Free flight. The weapon summary sits beside the aircraft choices in wide views. */
+  #shade.freeMode{
+    background:linear-gradient(0deg,rgb(var(--slate)/.95),rgb(var(--slate)/.8) 43%,transparent 78%),
+               linear-gradient(180deg,rgb(var(--slate)/.64),transparent 24%);
+  }
+  #shade.freeMode #content{width:100%;margin:auto 0 0;padding:12px 0 0;background:none}
+  #shade.freeMode .row{padding-inline:0;border-left:0}
+  #shade.freeMode .row small{font:500 13px/1.25 Barlow,sans-serif;color:#d5dce2;margin-top:3px}
+  #shade.freeMode .row:has(small){padding-block:8px}
+  #shade.freeMode .loadLink{margin-top:12px;gap:8px}
+  #shade.freeMode .loadLink button{min-height:var(--tap);font-size:16px;flex:none}
+  #shade.freeMode #manifest{font-size:clamp(11px,2.8vw,13px);white-space:normal;text-wrap:balance}
+  #shade.freeMode #freeHelp{margin:14px 0;font:500 15px/1.34 Barlow,sans-serif;color:#e0e6eb}
+  @media (orientation:portrait) and (max-height:715px){
+    #shade.freeMode{background:linear-gradient(0deg,rgb(var(--slate)/.99),rgb(var(--slate)/.76) 61%,rgb(var(--slate)/.29))}
+    #shade.freeMode #freeHelp{font-size:14px;margin:10px 0}
+  }
+  @media (orientation:landscape) and (min-width:560px){
+    #shade.freeMode{
+      background:linear-gradient(90deg,rgb(var(--slate)/.96),rgb(var(--slate)/.77) 40%,transparent 67%),
+                 linear-gradient(0deg,rgb(var(--slate)/.95),transparent 55%);
+    }
+    #shade.freeMode #content{
+      display:grid;grid-template-columns:minmax(260px,45%) minmax(0,1fr);
+      grid-template-rows:repeat(5,auto);column-gap:clamp(18px,6vw,65px);padding-top:6px;
+    }
+    #shade.freeMode :is(.row,.loadLink){grid-column:1}
+    #shade.freeMode .row{min-height:clamp(44px,13vh,64px)}
+    #shade.freeMode .loadLink{margin-top:8px}
+    #shade.freeMode .loadLink button{min-height:46px}
+    #shade.freeMode #manifest{font-size:11px}
+    #shade.freeMode #freeHelp{
+      grid-area:1 / 2 / 5;align-self:end;
+      margin:0 0 8px;padding:.66em .83em;font-size:clamp(14px,3.6vh,17px);
+      background:rgb(var(--slate)/.74);border-top:1px solid #fff4;
+    }
+    #shade.freeMode .bevel{grid-area:5 / 2;align-self:end}
+    @media (min-height:380px){
+      #shade.freeMode .row small{display:block}
+    }
+  }
+
+  /* Options scroll independently of the section controls and explanation. */
+  #shade.settingsMode:not(.multiplayerMode) .configFoot{display:none}
+  #shade.settingsMode .sectionTabs{margin:4px 0 0;gap:0;padding:0}
+  #shade.settingsMode .sectionTabs button{flex:1;min-height:44px;padding:4px;font-size:clamp(15px,4.1vw,20px);letter-spacing:.04em}
+  #shade.settingsMode .settingsGrid{
+    display:grid;grid-template-columns:minmax(0,56fr) minmax(0,44fr);grid-template-rows:minmax(0,1fr);
+    gap:2.5vw;overflow:hidden;padding:10px 0 0;
+  }
+  #shade.settingsMode #options{display:block;overflow:auto;overscroll-behavior:contain;padding:0;scroll-padding:4px}
+  #shade.settingsMode #options .row{padding:1px 9px;min-height:var(--tap);font-size:clamp(15px,3.9vw,17px)}
+  #shade.settingsMode #options .row label{min-width:0}
+  #shade.settingsMode #options .row input[type=range]{min-height:40px}
+  #shade.settingsMode #options .soundPicker{gap:6px;flex-wrap:nowrap}
+  #shade.settingsMode #options .soundPicker select{max-width:132px;min-width:0}
+  #shade.settingsMode #hearClick{min-height:40px;padding:.3em .44em;letter-spacing:.02em}
+  #shade.settingsMode #guide .tabs button{min-height:44px;padding-inline:5px}
+  #shade.settingsMode #guide .keys{flex-wrap:wrap;justify-content:end}
+  #shade.settingsMode .briefing{padding:6px 7px 5px 2.5vw;overflow:auto;overscroll-behavior:contain}
+  #shade.settingsMode .briefing h3{margin:0;font-size:clamp(20px,3vh,28px)}
+  #shade.settingsMode .briefing p{font-size:clamp(14px,2.4vh,17px);margin:8px 0}
+  #shade.settingsMode .scope{margin:0 0 18px}
+  #shade.settingsMode #detailReadout{font-size:12px}
+  @media (max-height:470px){
+    #shade.settingsMode .sectionTabs{margin:0}
+    #shade.settingsMode .scope:not(.themePreview){display:none}
+  }
+  @media (max-width:600px), (orientation:portrait){
+    #shade.settingsMode .settingsGrid{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:12px}
+    #shade.settingsMode .scope{display:none}
+    #shade.settingsMode .briefing{border:0;border-top:1px solid #fff4;padding:12px 5px 0;max-height:26vh}
+    #shade.settingsMode .briefing p{font-size:14px}
+    #shade.settingsMode .briefing h3{font-size:21px}
+  }
+  @media (max-width:365px), (min-width:601px) and (max-width:690px){
+    #shade.settingsMode #options .row{padding-inline:5px;font-size:15px;gap:5px}
+    #shade.settingsMode #hearClick .icon{display:none}
+  }
+
+  /* Each mission opens its briefing directly. Keep the training sortie separate. */
+  #shade.dispatch #content{padding:var(--top) var(--right) var(--bottom) var(--left)}
+  #shade.dispatch #close{top:var(--top);right:var(--right)}
+  #shade.dispatch .badge{height:44px}
+  #shade.dispatch .badge:after{margin-right:102px}
+  #shade.dispatch .operationGrid{margin:0;align-items:center}
+  #shade.dispatch .roster{display:grid;gap:2px;width:min(43%,360px);min-width:0}
+  #shade.dispatch .roster h3{font-size:clamp(28px,5vh,52px);line-height:1.02}
+  #shade.dispatch .roster .eyebrow{margin:10px 0;font-size:14px;letter-spacing:.1em}
+  #shade.dispatch #content .sortie{
+    font-size:clamp(16px,2.55vh,22px);min-height:var(--tap);gap:.3em;padding:.4em .7em;
+  }
+  #shade.dispatch .sortie:not(:hover,[aria-pressed=true]){background:linear-gradient(90deg,rgb(var(--slate)/.7),rgb(var(--slate)/.33))}
+  #shade.dispatch .sortie .completed{flex:none}
+  #shade.dispatch .highlight{align-self:end}
+  @media (orientation:portrait), (max-width:590px){
+    #shade.dispatch:not(.plan){background:linear-gradient(0deg,rgb(var(--slate)/.96),rgb(var(--slate)/.68) 53%,rgb(var(--slate)/.26) 82%,rgb(var(--slate)/.52))}
+    #shade.dispatch .operationGrid{display:flex;align-items:end;flex:none;margin-top:auto;padding-top:16px}
+    #shade.dispatch .roster{width:100%;margin:0}
+    #shade.dispatch .roster h3 br{display:none}
+    #shade.dispatch .highlight{display:none}
+  }
+  @media (orientation:landscape) and (max-height:620px){
+    #shade.dispatch:not(.plan) .badge,#shade.dispatch .highlight{display:none}
+    #shade.dispatch .operationGrid{display:flex;align-items:center;margin:0;flex:1;padding-top:0}
+    #shade.dispatch .roster{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:5px;width:clamp(330px,56vw,485px)}
+    #shade.dispatch .roster h3{font-size:clamp(26px,7.4vh,40px)}
+    #shade.dispatch .roster h3 br{display:none}
+    #shade.dispatch .roster :is(h3,.eyebrow:not(.training),.sortie:has(+ .training)){grid-column:1/-1}
+    #shade.dispatch .roster .eyebrow{font-size:13px;margin:clamp(3px,1.3vh,8px) 0}
+    #shade.dispatch .roster .training{margin-right:7px}
+    #shade.dispatch #content .sortie{min-height:clamp(44px,13vh,56px);font-size:clamp(15px,4.4vh,19px)}
+  }
+
+  /* The map stays visible alongside a scrollable briefing in landscape. */
+  #shade.plan{background:linear-gradient(112deg,rgb(var(--cool)),rgb(var(--slate)) 63%)}
+  #shade.plan #content{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+    grid-template-rows:44px minmax(0,1fr);gap:8px 3vw;min-height:0;
+  }
+  #shade.plan .badge{grid-column:1/-1}
+  #shade.plan .sortieBrief{width:auto;overflow:auto;overscroll-behavior:contain;scroll-padding-bottom:60px;margin:0;font-size:15px}
+  #shade.plan .sortieBrief h3{font-size:clamp(28px,5vh,42px);margin:0 0 .27em}
+  #shade.plan .eyebrow{margin:0 0 5px;font-size:13px;letter-spacing:.115em}
+  #shade.plan .flightFacts{font-size:12px;letter-spacing:.08em;padding:7px 4px}
+  #shade.plan .flightFacts>div+div{padding-left:1em}
+  #shade.plan .flightFacts strong{font-size:18px}
+  #shade.plan #content .sortieBrief p{line-height:1.32;margin:.67em 0}
+  #shade.plan .missionAtlas{position:relative;inset:auto;z-index:0;width:100%;height:100%;margin:0;background:none}
+  #shade.plan .missionAtlas:after{display:none}
+  #shade.plan .row{margin:10px 0 5px;background:rgb(var(--slate)/.55);border-color:#fff4}
+  #shade.plan .missionKit{min-height:var(--tap);margin:0 0 6px;width:100%;justify-content:start;font-size:16px}
+  #shade.plan .bevel{position:sticky;bottom:0;box-shadow:0 12px 24px 10px rgb(var(--slate))}
+  @media (orientation:portrait), (max-width:550px){
+    #shade.plan #content{display:flex;flex:none;justify-content:start;min-height:100%;gap:0}
+    #shade.plan .badge{margin-bottom:18px}
+    #shade.plan .sortieBrief{display:contents}
+    #shade.plan .missionAtlas{order:1;flex:none;aspect-ratio:4/3;height:auto;max-height:32vh;margin-top:12px}
+    #shade.plan .sortieBrief :is(.briefInstructions,.flightLesson,.best,.row,.missionKit,.bevel){order:2}
+    #shade.plan .sortieBrief .bevel{bottom:var(--bottom)}
+    #shade.plan #content .sortieBrief p{margin:.48em 0}
+    #shade.plan #content .story{font-size:15px}
+  }
+
+  /* Keep an unobstructed drag surface between the presets and mounting stations. */
+  #shade.bayMode #panel{overflow:hidden}
+  #shade.bayMode .baySpec{gap:9px 16px;margin-top:10px;font-size:15px}
+  #shade.bayMode #presets button{min-height:44px;padding:.42em .67em}
+  #shade.bayMode #parts button{font-size:clamp(13px,3.5vw,16px);padding:.35em .13em}
+  #shade.bayMode #choices{grid-column:1/-1}
+  #shade.bayMode #choices button{min-height:48px;font-size:clamp(13px,3.4vw,15px)}
+  #shade.bayMode #kitDone{font-size:clamp(15px,3.6vw,19px)}
+  #shade.bayMode #resetKit{max-height:var(--room);max-width:calc(100vw - var(--left) - var(--right))}
+  #shade.bayMode #resetKit button{min-height:44px}
+  @media (orientation:portrait){
+    #shade.bayMode .baySpec{width:100%;grid-template-columns:auto auto;align-items:center;justify-content:space-between}
+    #shade.bayMode #kitSpec{gap:4px 10px;font-size:14px}
+    #shade.bayMode #presets{grid-column:1/-1;grid-template-columns:repeat(2,1fr)}
+    #shade.bayMode .baySpec small{grid-column:1/-1}
+    #shade.bayMode #presets button{justify-content:center;border:none;border-top:1px solid #fff5}
+    #shade.bayMode #parts small{font-size:11px;letter-spacing:.025em}
+    #shade.bayMode #kitDone:after{display:none}
+  }
+  @media (orientation:landscape) and (max-height:560px){
+    #shade.bayMode .baySpec{
+      grid-template-columns:auto 1fr;grid-template-rows:44px auto;align-items:center;
+      width:100%;margin-top:-44px;gap:5px 15px;font-size:14px;
+    }
+    #shade.bayMode .bayModel{margin-left:clamp(130px,21vw,218px)}
+    #shade.bayMode #kitSpec{display:flex;align-items:baseline;gap:6px;font-size:14px;white-space:nowrap}
+    #shade.bayMode #presets{grid-column:1/-1;grid-template-columns:repeat(4,1fr);width:min(100%,470px)}
+    #shade.bayMode #presets button{justify-content:center;padding:4px}
+    #shade.bayMode #parts button{min-height:clamp(56px,15vh,72px);padding:.16em .12em;font-size:clamp(13px,3.7vh,16px)}
+    #shade.bayMode #parts small{font-size:11px}
+    #shade.bayMode #choices button{font-size:14px;padding:.18em .1em}
+    #shade.bayMode :is(#choices,#parts) .storeSymbol{height:clamp(15px,4.5vh,22px)}
+    @media (max-width:730px){
+      #shade.bayMode .baySpec{column-gap:8px}
+      #shade.bayMode .bayModel b{display:none}
+      #shade.bayMode #customKit{border:none;padding:0}
+      #shade.bayMode #kitSpec{font-size:13px}
+    }
+  }
+}

@@ -1,0 +1,424 @@
+/* All dimensions are CSS pixels. The HUD reads the same safe edges from
+   #flight's padding on resize. Keep the glass cheap over the moving scene. */
+.touchDevice #flight {
+  --vh:1vh;
+  --left: max(12px,env(safe-area-inset-left));
+  --right: max(12px,env(safe-area-inset-right));
+  --top: max(8px,env(safe-area-inset-top));
+  --bottom: max(12px,env(safe-area-inset-bottom));
+  --tool: clamp(37px,10.7 * var(--vh),47px);
+  --key: clamp(40px,11.6 * var(--vh),54px);
+  --cell: clamp(45px,min(6.8vw,13.8 * var(--vh)),63px);
+  --gap: clamp(4px,1.45 * var(--vh),7px);
+  --columns: calc(3 * var(--cell) + 2 * var(--gap));
+  --guard: calc(max(var(--left),var(--right)) + var(--columns) + 8px);
+  --deck: var(--bottom);
+  --stick: clamp(98px,30 * var(--vh),150px);
+  --glass: linear-gradient(170deg,#353d45be,#12171cce 72%);
+  --line: #eaf3ff4d;
+  --green: #99ffc1;
+  --label: clamp(11px,3.05 * var(--vh),14px);
+  padding:var(--top) var(--right) var(--bottom) var(--left);
+  -webkit-touch-callout:none;
+  -webkit-text-size-adjust:100%;
+}
+@supports (height:1dvh) {
+  .touchDevice #flight {--vh:1dvh;height:100dvh}
+}
+.touchDevice #flight button,
+.touchDevice #flight #flightKit button,
+.touchDevice #flight #trigger {
+  padding:0;
+  color:#fff;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--glass);
+  box-shadow:inset 0 1px #fff1,0 2px 5px #05080f29;
+  text-shadow:0 1px 2px #0006;
+  touch-action:none;
+  transition:transform .09s;
+}
+.touchDevice #flight button:active,
+.touchDevice #flight #flightKit button:enabled:active,
+.touchDevice #flight #trigger:active,
+.touchDevice #flight button.active {
+  background:#e6f0f4e8;
+  color:#16202b;
+  text-shadow:none;
+  transform:scale(.96);
+}
+.touchDevice #flight .flightbar {
+  top:var(--top);
+  right:var(--right);
+  gap:0;
+  border-radius:11px;
+  background:var(--glass);
+  box-shadow:inset 0 0 0 1px var(--line),0 2px 5px #05080f29;
+}
+.touchDevice #flight .flightbar button {
+  position:relative;
+  width:var(--tool);
+  height:var(--tool);
+  border:none;
+  box-shadow:none;
+  font-size:clamp(15px,4.2 * var(--vh),18px);
+}
+.touchDevice #flight .flightbar button:not(:active):not(.active) {background:none}
+.touchDevice #flight .flightbar button + button::before {
+  content:"";
+  position:absolute;
+  left:0;
+  height:39%;
+  width:1px;
+  background:#fff3;
+}
+.touchDevice #flight .flightbar .pause {fill:currentColor;stroke-width:1}
+
+/* Left thumb. The knob moves 29% of the pad diameter at full deflection. */
+.touchDevice #flight #stick {
+  left:calc(var(--left) + (var(--columns) - var(--stick)) / 2);
+  bottom:calc(var(--deck) + var(--tool) + var(--gap));
+  width:var(--stick);
+  height:var(--stick);
+  border:1px solid #eaf2fa70;
+  background:radial-gradient(circle,#151b2042 30%,#161b215b 55%,#161c254d);
+  box-shadow:inset 0 0 16px #0b131954,0 2px 4px #0001;
+  touch-action:none;
+}
+.touchDevice #flight #stick::before,
+.touchDevice #flight #stick::after {
+  position:absolute;
+  content:"";
+  border-radius:50%;
+  pointer-events:none;
+}
+.touchDevice #flight #stick::before {
+  inset:13%;
+  border:1px solid #fff4;
+}
+.touchDevice #flight #stick::after {
+  inset:4%;
+  background:repeating-conic-gradient(from -1.5deg,#fff9 0deg 3deg,transparent 3deg 90deg);
+  mask:radial-gradient(closest-side,transparent 72%,black 74%);
+  -webkit-mask:radial-gradient(closest-side,transparent 72%,black 74%);
+}
+.touchDevice #flight #stick i {
+  z-index:1;
+  display:grid;
+  place-items:center;
+  width:40%;
+  height:40%;
+  background:linear-gradient(#ffffff9c,#d9e3ea5e);
+  border:1px solid #ffffffe0;
+  box-shadow:inset 0 2px 4px #fff4,0 2px 6px #10171c57;
+}
+.touchDevice #flight #stick i::before {
+  content:"";
+  width:14%;
+  height:14%;
+  background:#fff;
+  border-radius:50%;
+}
+.touchDevice #flight #stick.engaged {border-color:#fffd}
+.touchDevice #flight #stick.engaged i {background:#f8fcffd9}
+.touchDevice #flight #stick.engaged i::before {background:#151d28}
+.touchDevice #flight .motion {
+  left:var(--left);
+  width:var(--columns);
+  bottom:var(--deck);
+  gap:0;
+  padding:2px;
+  border-radius:11px;
+  background:var(--glass);
+  box-shadow:inset 0 0 0 1px var(--line);
+}
+.touchDevice #flight .motion button {
+  gap:2px;
+  flex-direction:column;
+  height:calc(var(--tool) - 4px);
+  min-width:0;
+  width:50%;
+  font:600 var(--label)/1 Cond,sans-serif;
+  letter-spacing:.04em;
+  border:0;
+  border-radius:9px;
+  background:transparent;
+  box-shadow:none;
+}
+.touchDevice #flight .motion button[aria-pressed=true] {
+  background:#ecf2f6;
+  color:#182129;
+  text-shadow:none;
+  box-shadow:0 1px 3px #0003;
+}
+.touchDevice #flight .motion button svg {
+  width:calc(var(--tool) * .4);
+  height:calc(var(--tool) * .4);
+}
+.touchDevice #flight #center {
+  position:absolute;
+  left:calc(var(--left) + (var(--columns) - var(--stick)) / 2);
+  bottom:calc(var(--deck) + var(--tool) + var(--gap) + (var(--stick) - var(--key)) / 2);
+  width:var(--stick);
+  height:var(--key);
+  font:600 calc(var(--label) + 2px) Cond,sans-serif;
+  text-transform:uppercase;
+  letter-spacing:.05em;
+}
+
+/* The top-left pair is reserved for Fire. Other controls stay fixed
+   when the weapon changes or the trigger disappears after a shot. */
+.touchDevice #flight .systems,
+.touchDevice #flight .power {
+  bottom:var(--deck);
+  gap:var(--gap);
+}
+.touchDevice #flight .power {
+  right:var(--right);
+  display:grid;
+  grid-template-columns:repeat(2,var(--cell));
+  grid-template-rows:repeat(3,var(--key));
+}
+.touchDevice #flight [data-act=burner] {grid-column:2;grid-row:1}
+.touchDevice #flight [data-act=brake] {grid-column:2;grid-row:2}
+.touchDevice #flight [data-act=level] {grid-column:2;grid-row:3}
+.touchDevice #flight [data-act=faster] {grid-column:1;grid-row:2}
+.touchDevice #flight [data-act=slower] {grid-column:1;grid-row:3}
+.touchDevice #flight .systems {
+  right:calc(var(--right) + 2 * (var(--cell) + var(--gap)));
+}
+.touchDevice #flight .systems button,
+.touchDevice #flight .power button {
+  flex-direction:column;
+  width:var(--cell);
+  height:var(--key);
+  gap:2px;
+  font:700 var(--label)/1 Barlow,sans-serif;
+  letter-spacing:.035em;
+}
+.touchDevice #touch svg {
+  width:calc(var(--key) * .41);
+  height:calc(var(--key) * .41);
+  stroke:currentColor;
+  stroke-width:1.9;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+  fill:none;
+}
+.touchDevice #flight .systems [data-tap=gear] {
+  height:calc(2 * var(--key) + var(--gap));
+  gap:5px;
+}
+.touchDevice #flight [data-tap=gear] span {
+  font:700 var(--label)/1 Cond,sans-serif;
+  background:#07101666;
+  color:#e8edf3;
+  width:86%;
+  border-radius:4px;
+  padding:3px 0;
+}
+.touchDevice #flight [data-tap=gear][aria-pressed=true] span {color:var(--green)}
+.touchDevice #flight [data-tap=gear][aria-pressed=mixed] span {color:#ffd085}
+.touchDevice #flight [data-tap=gear][aria-pressed=true] circle {fill:var(--green);stroke:var(--green)}
+.touchDevice #flight [data-tap=gear][aria-pressed=mixed] circle {fill:#ffd085;stroke:#ffd085}
+.touchDevice #flight .power :is([data-act=faster],[data-act=slower]) {
+  font:500 30px/1 Barlow,sans-serif;
+  padding-bottom:2px;
+}
+.touchDevice #flight .power [data-act=burner] {
+  border-color:#adf7c99c;
+  color:#c5ffdc;
+  background:linear-gradient(165deg,#243e36ca,#111f23dc);
+}
+.touchDevice #flight .power [data-act=burner]:is(.active,.burning,:active) {
+  background:var(--green);
+  color:#0c261b;
+  text-shadow:none;
+  border-color:#e2ffeb;
+  box-shadow:0 0 12px #6bffb647;
+}
+.touchDevice #flight #trigger {
+  right:calc(var(--right) + var(--cell) + var(--gap));
+  left:auto;
+  bottom:calc(var(--deck) + 2 * (var(--key) + var(--gap)));
+  min-width:0;
+  width:calc(2 * var(--cell) + var(--gap));
+  height:var(--key);
+  transform:none;
+  gap:7px;
+  font:700 clamp(15px,4 * var(--vh),18px)/1 Cond,sans-serif;
+}
+.touchDevice #flight #trigger::before {
+  content:"";
+  width:7px;
+  height:7px;
+  border:1.5px solid currentColor;
+  border-radius:50%;
+}
+.touchDevice #flight #trigger.ready {
+  background:var(--green);
+  border-color:#deffe7;
+  color:#0b2517;
+  text-shadow:none;
+}
+.touchDevice #flight #trigger.ready::before {background:currentColor}
+
+/* Stores are a single row between the thumbs. Fuel and brief notifications
+   share the slot under the camera bar, away from the flight path marker. */
+body.touchDevice #flight #flightKit {
+  top:auto;
+  left:var(--guard);
+  right:var(--guard);
+  bottom:var(--bottom);
+  flex-flow:row nowrap;
+  justify-content:center;
+  gap:var(--gap);
+}
+.touchDevice #flight #flightKit kbd {display:none}
+body:not(.touchDevice) #flightKit .icon {display:none}
+.touchDevice #flight #nextTarget span span {display:none}
+.touchDevice #flight #flightKit .icon {
+  width:calc(var(--key) * .41);
+  height:calc(var(--key) * .41);
+  stroke-width:1.9;
+}
+.touchDevice #flight #flightKit button {
+  flex:0 1 6em;
+  flex-direction:column;
+  gap:2px;
+  min-width:0;
+  height:var(--key);
+  padding:0 2px;
+  font:600 calc(var(--label) + 1px)/1.07 Cond,sans-serif;
+  letter-spacing:.035em;
+}
+.touchDevice #flight #flightKit #reload:enabled {color:#bcffd3;border-color:#aaffc58c}
+.touchDevice #flight #flightKit #reload:enabled:active {color:#16202b}
+.touchDevice #flight #flightKit #reload:disabled {color:#d2d8de;border-color:#fff3}
+.touchDevice #flight #fuelReadout,
+.touchDevice #flight #notice {
+  position:fixed;
+  left:auto;
+  right:var(--right);
+  top:calc(var(--top) + var(--tool) + var(--gap));
+  transform:none;
+  min-width:0;
+  max-width:calc(var(--tool) * 5);
+  border-radius:6px;
+  background:#111820b8;
+  padding:4px 8px;
+  font:600 calc(var(--label) + 1px)/1.12 Cond,sans-serif;
+  font-variant-numeric:tabular-nums;
+  letter-spacing:.06em;
+}
+.touchDevice #flight #notice {
+  font-family:Barlow,sans-serif;
+  font-size:var(--label);
+  text-transform:none;
+  letter-spacing:.01em;
+  text-align:left;
+}
+.touchDevice #flight:has(#notice:not(:empty)) #fuelReadout {display:none}
+.touchDevice #flight.wreck.online #notice {top:27%;left:50%;right:auto;transform:translateX(-50%)}
+.touchDevice #flight #orders {
+  bottom:var(--bottom);
+  max-width:calc(100% - 2 * var(--guard));
+  padding:5px 8px;
+  text-align:center;
+  background:#111820cc;
+  border-radius:7px;
+  line-height:1.14;
+}
+.touchDevice #flight:has(#flightKit:not([hidden]) button:not([hidden])) #orders {
+  bottom:calc(var(--bottom) + var(--key) + var(--gap));
+}
+.touchDevice #flight #orders b {display:none}
+.touchDevice #flight #orders span {font-size:calc(var(--label) + 1px)}
+.touchDevice #flight #task {
+  top:var(--top);
+  left:var(--left);
+  max-width:min(27vw,320px);
+  padding:5px 9px 6px;
+  border-left:2px solid var(--green);
+  border-radius:2px 8px 8px 2px;
+  background:linear-gradient(90deg,#111820cd,#151d26a1);
+  line-height:1.12;
+}
+.touchDevice #flight #taskName {
+  color:#fff;
+  font:700 calc(var(--label) + 3px)/1 Cond,sans-serif;
+}
+.touchDevice #flight #taskText,
+.touchDevice #flight #exposure {
+  margin-top:3px;
+  font:600 var(--label)/1.14 Barlow,sans-serif;
+}
+.touchDevice #flight #progress {margin-top:5px;height:2px}
+.touchDevice #flight #progress div {background:var(--green)}
+
+@media (max-height:348px) {
+  .touchDevice #flight {--top:max(5px,env(safe-area-inset-top));--bottom:max(7px,env(safe-area-inset-bottom))}
+}
+@media (max-width:590px) and (orientation:landscape) {
+  .touchDevice #flight {
+    --cell:40px;
+    --tool:35px;
+    --gap:4px;
+    --left:max(8px,env(safe-area-inset-left));
+    --right:max(8px,env(safe-area-inset-right));
+  }
+}
+@media (orientation:portrait) {
+  .touchDevice #flight {
+    --tool:clamp(37px,10.6vw,46px);
+    --cell:clamp(42px,14vw,59px);
+    --key:clamp(41px,min(12.8vw,7 * var(--vh)),52px);
+    --gap:clamp(4px,1.4vw,7px);
+    --stick:clamp(96px,min(35vw,19 * var(--vh)),150px);
+    --label:clamp(11px,3.15vw,14px);
+    --guard:max(var(--left),var(--right));
+    /* Keep the stick fixed while new stores or reload controls appear. */
+    --deck:calc(var(--bottom) + var(--key) + var(--gap) * 2);
+  }
+  .touchDevice #flight #fuelReadout {
+    top:var(--top);
+    left:var(--left);
+    right:auto;
+    height:var(--tool);
+    display:flex;
+    align-items:center;
+  }
+  .touchDevice #flight #task {
+    top:calc(var(--top) + var(--tool) + var(--gap));
+    max-width:54%;
+  }
+  .touchDevice #flight #notice {max-width:38%}
+  .touchDevice #flight #orders,
+  .touchDevice #flight:has(#flightKit:not([hidden]) button:not([hidden])) #orders {
+    bottom:calc(var(--deck) + max(var(--stick) + var(--tool),3 * var(--key)) + 3 * var(--gap));
+  }
+}
+
+/* Keep the optional meter clear of the pilot's altitude tape. */
+body.touchDevice:has(#flight:not([hidden])) #telemetry {
+  top:calc(max(8px,env(safe-area-inset-top)) + clamp(37px,10.7dvh,47px) + 5px);
+  right:max(12px,env(safe-area-inset-right));
+  align-items:center;gap:3px;padding:0 0 0 6px;
+  border-radius:1px 7px 7px 1px;pointer-events:none;
+}
+body.touchDevice:has(#flight:not([hidden])) #perfData {
+  font-size:clamp(10px,1.25vw,12px);line-height:1.22;
+  overflow:hidden;max-height:2.5em;max-width:21ch;
+}
+body.touchDevice #statsClose {width:38px;height:36px;pointer-events:auto}
+body.touchDevice:has(#flight:not([hidden]) #notice:not(:empty)) #telemetry {visibility:hidden}
+@media (orientation:landscape) {
+  body.touchDevice:has(#flight:not([hidden]) #task[hidden]) #telemetry {
+    left:max(12px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));right:auto;
+  }
+  body.touchDevice:has(#telemetry:not([hidden])) #flight:has(#task:not([hidden])) #fuelReadout {display:none}
+}
+@media (orientation:portrait) {
+  body.touchDevice:has(#flight:not([hidden])) #telemetry {top:calc(max(8px,env(safe-area-inset-top)) + clamp(37px,10.6vw,46px) + 5px)}
+  body.touchDevice:has(#telemetry:not([hidden])) #flight #task {max-width:calc(100% - 190px)}
+}

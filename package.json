@@ -1,0 +1,20 @@
+{
+  "name": "f-16-fighting-falcon",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A browser-based F-16 flight game with a seven-mission campaign, free flight and multiplayer for up to ten pilots.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sumohax0r/F16-Fighting-Falcon.git"
+  },
+  "homepage": "https://f16.martysullens.com/",
+  "scripts": {
+    "start": "node server/index.mjs --static",
+    "test": "node --test --test-concurrency=1 \"tests/*.mjs\""
+  }
+}

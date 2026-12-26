@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>F-16 Fighting Falcon • Dense geometry</title>
+<style>
+:root{background:#091824;color:#d5e8f4;font:15px/1.55 system-ui}
+body{max-width:1160px;margin:4vh auto;padding:0 4vw}h1{font-size:26px}
+p{color:#adc6d3}a{color:#97dac8}strong{color:#e8f3fa}
+pre{background:#0e2636;color:#e0edea;font:14px/1.85 monospace;padding:16px;overflow:auto}
+section{display:flex;gap:12px;flex-wrap:wrap}figure{flex:1 0 29%;margin:0}canvas{width:100%;display:block;margin-bottom:6px}
+button{border:0;background:#9fdfd1;color:#0c2430;padding:9px 16px;cursor:pointer}
+button:disabled{opacity:.6}output{margin-left:14px}
+</style>
+<h1>F-16 Fighting Falcon / Dense geometry</h1>
+<p>Both paths fly the same valley of instanced, indexed river rocks at 1280 × 720. WebGL2 tests the frustum in JavaScript and uploads the visible instances. WebGPU compacts them in a compute pass and draws from the GPU count. Each uses one draw, the same 33-triangle F-16 Fighting Falcon mesh and simple shading. This test isolates per-object culling. The game normally culls forest tiles.</p>
+<button disabled>Run again</button><output>Loading</output>
+<pre></pre>
+<section></section>
+<p>All times in milliseconds. <strong>Submit</strong> includes CPU work through draw submission. <strong>Wall</strong> waits for each pass to complete. <strong>GPU</strong> measures clear and drawing for WebGL2, and compute through drawing for WebGPU. Timers can be unavailable or quantized. The two APIs alternate order each frame. The test checks visible records, pixel coverage and color at three points after timing.</p>
+<p><a href="?wall">Run without GPU queries</a> · <a href="?quick">Short check</a> · <a href="./dense.html">Standard run</a></p>
+<script type="module" src="./dense.js"></script>
+</html>

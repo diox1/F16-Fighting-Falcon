@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F-16 Fighting Falcon • WebGPU flight pass</title>
+<style>
+:root{background:#091824;color:#e2f0f8;font:15px/1.5 system-ui}
+body{max-width:1180px;margin:3vh auto;padding:0 3vw 4vh}
+h1{font-size:24px;margin:0}p{color:#a9c1d0}a{color:#9ee2ce}
+header{display:flex;align-items:center;justify-content:space-between;gap:1em;flex-wrap:wrap}
+button{border:0;background:#9fdfd1;color:#0c2430;padding:9px 16px;cursor:pointer}
+button:disabled{opacity:.6}canvas{display:block;width:100%;aspect-ratio:16/9;background:#102639}
+pre{background:#0e2636;padding:16px;font:14px/1.65 ui-monospace,monospace;overflow:auto}
+</style>
+<header><h1>F-16 Fighting Falcon / WebGPU flight pass</h1><output>Preparing scene</output><button disabled>Run again</button></header>
+<p>One WebGPU device and one submission per frame. The aircraft, mountain survey and GPU-selected river rocks write the depth used by the cloud tracer. A final pass resolves the scene to the canvas.</p>
+<canvas width="2560" height="1440"></canvas>
+<pre>Loading</pre>
+<p>Production aircraft geometry, paint maps and indexed river rocks. The terrain layout, aircraft pose, lighting and sky background are simplified for this test. The flight model, instruments and effects are excluded. GPU stage timestamp intervals can overlap. The full frame uses the first and last timestamps directly. Wall time includes a GPU completion wait and excludes browser presentation. Readback checks run after timing.</p>
+<p><a href="./integrated.html">Standard run</a> · <a href="?quick">Short check</a> · <a href="?wall">Disable GPU timers</a> · <a href="?hd">1280 × 720</a> · <a href="?uhd">3840 × 2160</a> · <a href="?long">240 frames</a></p>
+<script type="module" src="./integrated.js"></script>
+</html>

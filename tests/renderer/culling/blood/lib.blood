@@ -1,0 +1,47 @@
+namespace forest
+
+// Each browser slice arrives as an address and an element count.
+// A box is min xyz, max xyz, near², far². The coarse cache test uses
+// near² == -2 to include exact far-boundary hits, as in cull.rs.
+@export("cull")
+pub fn cull(view: [f64], rows: [f64], mut result: [u32]) -> u32 {
+    let x = view[0]
+    let y = view[1]
+    let z = view[2]
+    let hits: u32 = 0
+    for i: u64 in 0..(rows.len / 8) {
+        let j = i * 8
+        let lx = rows[j]
+        let ly = rows[j + 1]
+        let lz = rows[j + 2]
+        let hx = rows[j + 3]
+        let hy = rows[j + 4]
+        let hz = rows[j + 5]
+        let p: u64 = 3
+        while p < 27 {
+            let a = view[p]
+            let b = view[p + 1]
+            let c = view[p + 2]
+            let px = if a >= 0.0 { hx } else { lx }
+            let py = if b >= 0.0 { hy } else { ly }
+            let pz = if c >= 0.0 { hz } else { lz }
+            if a * px + b * py + c * pz + view[p + 3] < 0.0 {
+                break
+            }
+            p += 4
+        }
+        if p == 27 {
+            let dx = if x < lx { lx - x } else if x > hx { x - hx } else { 0.0 }
+            let dy = if y < ly { ly - y } else if y > hy { y - hy } else { 0.0 }
+            let dz = if z < lz { lz - z } else if z > hz { z - hz } else { 0.0 }
+            let r = dx * dx + dy * dy + dz * dz
+            let near = rows[j + 6]
+            let far = rows[j + 7]
+            if r > near && (r < far || (near == -2.0 && r == far)) {
+                result[hits.to_u64()] = i.to_u32()
+                hits += 1
+            }
+        }
+    }
+    hits
+}

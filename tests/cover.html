@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>F-16 • First frame capture</title>
+<style>body{background:#102032;color:white;font:15px system-ui;margin:0} canvas{width:100%;height:90vh;object-fit:contain}output{padding:10px;display:block}</style>
+<canvas></canvas>
+<output>Preparing scenery</output>
+<aside id="telemetry" hidden><pre id="perfData"></pre></aside>
+<script type="module">
+import {outputSize} from '../dist/instrumentation.js';
+import {makeGraphics} from '../dist/visuals.js';
+import {titleShot,portrait,drawTitleFrame} from '../dist/portrait.js';
+import {sortie} from '../dist/missions.js';
+import {configure} from '../dist/payload.js';
+const canvas=document.querySelector('canvas'),result=document.querySelector('output');
+const params=new URLSearchParams(location.search),quality=Number(params.get('quality')??2);
+const g=await makeGraphics(canvas,{quality,nativeResolution:true,weather:0,shake:true,adaptiveClouds:true});
+const m=sortie(0);
+// Render full native dimensions directly into the drawing buffer. No UI,
+ // upscaling or special camera settings are involved in the cover shot.
+async function capture(name,width,height){
+  const shot=titleShot(),plan=configure();
+  g.resize(width/outputSize(width,height,devicePixelRatio||1,quality,true)[0],width,height);
+  for(let i=0;i<4;i++)drawTitleFrame(g,shot,plan);
+  if(canvas.width!==width||canvas.height!==height)throw Error('Unexpected drawing buffer size');
+  const image=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',.92));
+  if(!image||image.size<width*height*.025||canvas.getContext('webgl2').isContextLost())throw Error('Incomplete cover render');
+  if(params.has('export')){
+    const req=await fetch('/capture/'+name+'.webp',{method:'POST',body:image});
+    if(!req.ok)throw Error('Could not save '+name);
+  }
+  result.textContent+=' • '+name+' '+width+'×'+height+' '+image.size;
+}
+result.textContent='Rendered';
+if(params.has('scout')){
+  const grid=document.createElement('canvas'),c=grid.getContext('2d');
+  grid.width=1296;grid.height=3*243;
+  g.resize(864/outputSize(864,486,devicePixelRatio||1,quality,true)[0],864,486);
+  const times=[0,80,150,225,320,410,520,650,840];
+  for(const [i,t] of times.entries()){
+    const shot=titleShot();
+    shot.w.startTime=t;
+    drawTitleFrame(g,shot,configure());
+    c.drawImage(canvas,i%3*432,Math.floor(i/3)*243,432,243);
+    await new Promise(requestAnimationFrame);
+  }
+  grid.style.cssText='width:100%;height:auto';canvas.replaceWith(grid);
+  result.textContent='Weather study · '+times.join(' / ');
+}else if(params.has('exhaust')){
+  const {f,w,transform}=portrait(2);
+  const w0=[960,1600,3840][quality],h0=w0*9/16;
+  g.resize(w0/outputSize(w0,h0,devicePixelRatio||1,quality,true)[0],w0,h0);
+  const input={angle:2,range:1,orbitX:0,orbitY:0,transform};
+  const composite=document.createElement('canvas');
+  composite.width=1440;composite.height=810;
+  const c=composite.getContext('2d');
+  for(let i=0;i<9;i++){
+    input.orbitX=[0,.4,.524,.8,1.25,-.6,-1.1,.52,2.12][i];
+    input.orbitY=[0,.2,.17,-.24,.14,-.08,.05,.162,.13][i];
+    f.time=1+i*.267;
+    g.draw(f,m,input,0,3,w,0);
+    c.drawImage(canvas,i%3*480,Math.floor(i/3)*270,480,270);
+  }
+  canvas.replaceWith(composite);
+  result.textContent='Exhaust orbit • '+canvas.width+' × '+canvas.height;
+}else{
+  await capture('title-portrait',1080,2160);
+  await capture('title-tablet',1920,1440);
+  await capture('title-4k',3840,2160);
+}
+</script>

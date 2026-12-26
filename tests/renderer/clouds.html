@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>F-16 Fighting Falcon • Cloud rendering</title>
+<style>
+:root{background:#091824;color:#d5e8f4;font:15px/1.5 system-ui}body{max-width:1180px;margin:4vh auto;padding:0 4vw}h1{font-size:26px}p{color:#adc6d3}pre{background:#0e2636;color:#e0edea;font:14px/1.7 monospace;padding:16px;overflow:auto}section{display:flex;gap:9px;flex-wrap:wrap}
+figure{flex:1 0 22%;margin:0}canvas{width:100%}button{border:0;background:#9fdfd1;color:#0c2430;padding:9px 16px;cursor:pointer}output{margin-left:14px}
+</style><h1>F-16 Fighting Falcon / Cloud pass</h1>
+<p>Volumetric scattering on a clear line of sight, using the flight model's noise volume and weather. Each view follows the same path in both APIs. No terrain, time history or scene graph. Milliseconds per frame, lower is better. Each frame waits for the cloud pass to finish. <a style="color:#97dac8" href="?wall">Run without GPU timers</a> or <a style="color:#97dac8" href="?skip">compare distant sampling</a>.</p>
+<button disabled>Run again</button> <output>Loading</output>
+<pre></pre><section></section><script type="module" src="./clouds.js"></script></html>

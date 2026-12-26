@@ -1,0 +1,125 @@
+import test,{before,afterEach} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {Scene,PerspectiveCamera,Vector3,Quaternion} from '../dist/three.module.js';
+import {createTerrain} from '../dist/terrain.js';
+import {fronts} from '../dist/atmosphere.js';
+import {traceWorld,strikeWorld,resetWorld} from '../dist/worldDamage.js';
+import {crossingHit,openBridge} from '../dist/landmarks.js';
+import {buildCrossings,crossingImpact,crossingLayout,crossingSpecs} from '../dist/crossings.js';
+import {spanShadow} from '../dist/span-damage.js';
+
+const scene=new Scene(),camera=new PerspectiveCamera(55,1,1,50000);
+const crossings=buildCrossings(scene);
+let terrain,line,bridge;
+const point=(...v)=>new Vector3(...v);
+const location=(s,x,y,z=0)=>s.origin.clone().addScaledVector(s.right,x)
+  .addScaledVector(s.forward,-z).setY(s.origin.y+y);
+const flight=(s,x,y)=>({pos:location(s,x,y),rot:new Quaternion().setFromAxisAngle(point(0,1,0),s.yaw)});
+before(async()=>{
+  const fetch=globalThis.fetch;
+  globalThis.fetch=async url=>new Response(await readFile(url));
+  try{terrain=createTerrain(scene);await terrain.ready}
+  finally{globalThis.fetch=fetch}
+  [line,bridge]=crossingSpecs.map(crossingLayout);
+});
+afterEach(resetWorld);
+
+test('Skala loses selected bays, lights, deck shadow, traffic and collision on the same frame',()=>{
+  const a=point(1850,320,-7000),b=point(1850,22,-7000);
+  const beam=scene.getObjectByName('Skala Bridge · houses').geometry.attributes.position;
+  const cars=scene.getObjectByName('Skala traffic');
+  const original=beam.array.slice(),u=Math.hypot(750,550);
+  const jet={pos:point(1850,139,-7000),forward:point(0,0,-1),right:point(1,0,0)};
+  camera.position.copy(a);camera.updateMatrixWorld();
+  const draw=t=>terrain.update(camera,t,fronts[0]);
+  draw(1);
+  assert.equal(cars.count,36);
+  const hit=traceWorld(a,b);
+  assert.equal(hit.kind,'bridge');
+  assert.ok(hit.y>139&&hit.y<141);
+  assert.ok(crossingHit(jet));
+  assert.ok(strikeWorld(hit,60,2)>0);
+  assert.equal(traceWorld(a,b),null);
+  assert.equal(crossingHit(jet),false);
+  assert.ok(openBridge(u,1)&&!openBridge(u,2)&&!openBridge(u));
+  assert.ok(openBridge(u-310,2));
+  draw(5);
+  assert.ok(cars.count<36&&cars.count>20);
+  assert.equal(spanShadow.image.data[48],0);
+  assert.equal(spanShadow.image.data[17],255);
+  const falling=beam.array.slice();
+  assert.notDeepEqual(falling,original);
+  for(let i=1;i<50;i++)draw(5+i*.05);
+  assert.equal(beam.updateRanges.length,1);
+  assert.ok(beam.array.every(Number.isFinite));
+  draw(1);
+  assert.ok(crossingHit(jet)&&openBridge(u));
+  assert.equal(cars.count,36);
+  assert.equal(spanShadow.image.data[48],255);
+  assert.deepEqual(beam.array,original);
+  draw(5);
+  assert.deepEqual(beam.array,falling);
+  resetWorld();
+  assert.deepEqual(beam.array,original);
+  assert.equal(traceWorld(a,b).kind,'bridge');
+});
+
+test('a nearby hit breaks the Glacier viaduct even before the first visible frame',()=>{
+  const s=bridge,x=0,y=s.height-1;
+  const a=location(s,x,y,-60),b=location(s,x,y,60),jet=flight(s,x,y);
+  const hit=traceWorld(a,b);
+  assert.equal(hit.kind,'bridge');
+  assert.equal(crossingImpact(jet),'bridge');
+  const miss=hit.clone().addScaledVector(s.forward,9);
+  assert.equal(strikeWorld(miss,3,1),0);
+  assert.ok(strikeWorld(miss,28,2)>0);
+  assert.equal(crossingImpact(jet),null);
+  assert.equal(traceWorld(a,b),null);
+  assert.equal(crossingImpact(flight(s,77,y)),'bridge');
+  assert.equal(spanShadow.image.data[144],0);
+  const obj=scene.getObjectByName('Glacier Pass bridge');
+  const buf=obj.children[0].geometry.attributes.position.data;
+  const start=buf.array.slice(),draw=t=>crossings({position:s.origin},t);
+  draw(4);
+  assert.notDeepEqual(buf.array,start);
+  assert.ok(buf.array.every(Number.isFinite));
+  draw(1);
+  assert.equal(crossingImpact(jet),'bridge');
+  assert.deepEqual(buf.array,start);
+  assert.equal(spanShadow.image.data[144],255);
+  draw(12);
+  assert.equal(crossingImpact(jet),null);
+  resetWorld();
+  assert.deepEqual(buf.array,start);
+  assert.equal(crossingImpact(jet),'bridge');
+});
+
+test('a swept projectile severs the two circuits, shield, warning markers and line cores',()=>{
+  const s=line,x=(s.spans[0]+s.spans[1])*.5,y=s.height;
+  const a=location(s,x,y,-80),b=location(s,x,y,80);
+  const hit=traceWorld(a,b);
+  assert.equal(hit.kind,'power lines');
+  assert.ok(Math.abs(hit.distanceTo(a)-72.8)<.25);
+  const draw=t=>crossings({position:s.origin},t);
+  draw(0);
+  const group=scene.getObjectByName('Glacier Pass power lines');
+  const wire=group.children.find(o=>o.isLineSegments).geometry.attributes.position;
+  const original=wire.array.slice();
+  assert.equal(crossingImpact(flight(s,x,y+14)),'power lines');
+  assert.ok(strikeWorld(hit,20,8)>0);
+  assert.equal(traceWorld(a,b),null);
+  assert.equal(crossingImpact(flight(s,x,y)),null);
+  assert.equal(crossingImpact(flight(s,x,y+14)),null);
+  draw(10);
+  const halfway=wire.array.slice();
+  assert.notDeepEqual(halfway,original);
+  assert.ok(halfway.every(Number.isFinite));
+  draw(7);
+  assert.equal(traceWorld(a,b).kind,'power lines');
+  assert.deepEqual(wire.array,original);
+  draw(10);
+  assert.deepEqual(wire.array,halfway);
+  resetWorld();
+  assert.deepEqual(wire.array,original);
+});

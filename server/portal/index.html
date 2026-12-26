@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Falcon · Multiplayer administration</title>
+  <link rel="stylesheet" href="/admin/admin.css">
+  <script type="module" src="/admin/admin.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <div class="brand">
+        <svg aria-hidden="true" viewBox="0 0 48 48" fill="currentColor"><path d="M24 1Q27 3 27 14L29 19 42 27V24H44V35H42V33H29L28 36 34 40V45L26 43V45H22V43L14 45V40L20 36 19 33H6V35H4V24H6V27L19 19 21 14Q21 3 24 1Z"/></svg>
+        <strong>Falcon</strong><span>Administration</span>
+      </div>
+      <div id="controls" class="actions" hidden>
+        <span id="status" role="status">Connecting…</span>
+        <span id="operator"></span>
+        <button id="refresh">Refresh</button>
+        <button id="logout">Sign out</button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <p id="checking" role="status">Checking session…</p>
+    <section id="access" hidden>
+      <div class="intro">
+        <svg class="radar" viewBox="0 0 460 460" aria-hidden="true" fill="none" stroke="currentColor">
+          <circle cx="230" cy="230" r="220" stroke-dasharray="2 10"/>
+          <circle cx="230" cy="230" r="193"/><circle cx="230" cy="230" r="132"/><circle cx="230" cy="230" r="70"/>
+          <path d="M0 230H460M230 0V460M75 75L385 385M75 385L385 75" stroke-dasharray="4 5"/>
+          <path d="M230 230L333 60A199 199 0 0 1 423 183Z" fill="currentColor" opacity=".15"/>
+          <path d="M230 230L423 183"/><circle cx="285" cy="187" r="4" fill="currentColor"/>
+          <circle cx="145" cy="138" r="3" fill="currentColor"/><circle cx="101" cy="282" r="4" fill="currentColor"/>
+        </svg>
+        <div class="eyebrow">Multiplayer operations</div>
+        <h1>Admin access</h1>
+        <p>Manage servers, review activity and help pilots across the multiplayer network.</p>
+      </div>
+      <form id="login" method="post" action="/admin/api/login" autocomplete="on" aria-labelledby="loginTitle">
+        <h2 id="loginTitle">Sign in</h2>
+        <p id="invitation" hidden>This browser has been invited. Choose your admin username and password to accept.</p>
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" required autocomplete="username" spellcheck="false" autocapitalize="none" autocorrect="off">
+        <small id="usernameHint" hidden>Use 3–32 letters, numbers, periods, dashes or underscores.</small>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" required autocomplete="current-password">
+        <small id="passwordHint" hidden>Use 14–128 characters.</small>
+        <div id="confirmation"></div>
+        <p id="loginNote" role="status"></p>
+        <button id="signin" type="submit" class="primary">Sign in</button>
+        <button id="switchLogin" type="button" class="quiet" hidden></button>
+      </form>
+    </section>
+    <section id="dashboard" hidden>
+      <div class="heading">
+        <div><div class="eyebrow">Falcon</div><h1>Operations</h1></div>
+        <div id="health"></div>
+      </div>
+      <section id="presence" aria-label="Players online now" hidden></section>
+      <div id="metrics" aria-label="Multiplayer activity"></div>
+      <section id="monitor" aria-label="Hosting and network health" hidden>
+        <div class="bar">
+          <div id="hosting" class="line"></div>
+          <button id="limit">Change room cap</button>
+        </div>
+        <div id="network"></div>
+      </section>
+      <nav aria-label="Administration" id="tabs"></nav>
+      <div class="tools">
+        <h2 id="viewTitle"></h2>
+        <input id="search" type="search" placeholder="Search" aria-label="Search" spellcheck="false" autocomplete="off">
+        <select id="filter" aria-label="Filter"></select>
+        <button id="add" class="primary" hidden>Add restriction</button>
+        <form id="feedbackQuery" class="actions" role="search" aria-label="Feedback" autocomplete="off" hidden>
+          <input id="feedbackSearch" type="search" placeholder="Search feedback" aria-label="Search feedback" maxlength="100" spellcheck="false">
+          <select id="feedbackFilter" aria-label="Filter feedback by status"></select>
+          <button type="submit">Search</button>
+        </form>
+      </div>
+      <div id="warning" role="alert" hidden></div>
+      <section id="feedback" aria-labelledby="viewTitle" hidden>
+        <div class="bar">
+          <div class="line"><span class="badge">Admin only</span><small id="feedbackSummary" role="status"></small></div>
+          <button id="feedbackReload">Refresh inbox</button>
+        </div>
+        <div id="feedbackList"></div>
+        <div id="feedbackPages" class="actions" hidden>
+          <span id="feedbackPage"></span>
+          <button id="feedbackPrevious">Previous</button>
+          <button id="feedbackNext">Next</button>
+        </div>
+      </section>
+      <form id="tags" method="post" autocomplete="off" hidden>
+        <fieldset id="tagFields" disabled>
+          <legend>Google Analytics 4</legend>
+          <label for="measurementId">Measurement ID</label>
+          <input id="measurementId" placeholder="G-XXXXXXXXXX" pattern="G-[A-Z0-9]{6,16}" maxlength="18" spellcheck="false" autocapitalize="characters" aria-describedby="gaHint">
+          <small id="gaHint">For Google Analytics, enter only the measurement ID. Leave it blank to turn off the integration.</small>
+          <h3>Custom scripts</h3>
+          <p>Use trusted tags only. Scripts run in an isolated frame on the game page without access to pilot sessions or the admin page.</p>
+          <p>Each field accepts one or more classic <code>&lt;script&gt;…&lt;/script&gt;</code> tags, inline or with an HTTPS source. External scripts may use async or defer. Leave a field blank to remove its tags.</p>
+          <div class="editors">
+            <label>Header scripts <span id="headerSize"></span>
+              <textarea id="header" rows="8" aria-describedby="headerSize" spellcheck="false" autocapitalize="none" autocorrect="off"></textarea>
+            </label>
+            <label>Footer scripts <span id="footerSize"></span>
+              <textarea id="footer" rows="8" aria-describedby="footerSize" spellcheck="false" autocapitalize="none" autocorrect="off"></textarea>
+            </label>
+          </div>
+        </fieldset>
+        <div class="bar">
+          <p id="tagStatus" role="status"></p>
+          <div class="actions">
+            <button id="tagReload" type="button">Reload</button>
+            <button id="tagSave" type="submit" class="primary" disabled>Save site tags</button>
+          </div>
+        </div>
+      </form>
+      <div id="accessGuide" hidden>
+        <span>Invite a pilot from People. They have 24 hours to open this portal in the same browser and create a password.</span>
+        <button id="findPilot">Find a pilot</button>
+      </div>
+      <div id="rows" aria-labelledby="viewTitle"></div>
+      <div id="pages" class="actions" hidden>
+        <span id="count"></span><button id="previous">Previous</button><button id="next">Next</button>
+      </div>
+      <footer><span>UTC · Server activity refreshes every 3 seconds · Latest 200 log entries per category plus active sessions</span><span>Country estimates from GeoIP · April 2024</span>
+        <span>This product includes GeoLite data created by MaxMind, available from http://maxmind.com/.</span>
+      </footer>
+    </section>
+    <noscript>Enable JavaScript to sign in.</noscript>
+  </main>
+  <dialog id="feedbackDetail" aria-labelledby="feedbackTitle">
+    <div class="bar">
+      <div class="line"><span id="feedbackId" class="eyebrow"></span><span class="badge">Admin only</span></div>
+      <button id="feedbackClose" aria-label="Close feedback">×</button>
+    </div>
+    <h2 id="feedbackTitle" dir="auto"></h2>
+    <small id="feedbackDates"></small>
+    <p id="feedbackDescription" class="verbatim" dir="auto"></p>
+    <div class="line">
+      <button id="feedbackCopy">Copy as Markdown</button>
+      <small id="feedbackCopyStatus" role="status">Internal notes stay private.</small>
+    </div>
+    <textarea id="feedbackMarkdown" rows="6" aria-label="Markdown ticket" spellcheck="false" readonly hidden></textarea>
+    <form id="feedbackEdit" method="post" autocomplete="off">
+      <label for="feedbackStatus">Status</label>
+      <select id="feedbackStatus"></select>
+      <label for="feedbackNote">Internal notes <span id="feedbackLength"></span></label>
+      <textarea id="feedbackNote" rows="4" maxlength="1000" dir="auto" aria-describedby="feedbackLength" placeholder="Add context or next steps for other admins"></textarea>
+      <div class="bar">
+        <small id="feedbackMessage" role="status"></small>
+        <button id="feedbackSave" type="submit" class="primary" disabled>Save changes</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="modal" aria-labelledby="dialogTitle">
+    <div class="bar"><h2 id="dialogTitle"></h2><button id="dismiss" aria-label="Close dialog">×</button></div>
+    <div id="detail"></div>
+    <p id="problem" role="alert"></p>
+  </dialog>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>

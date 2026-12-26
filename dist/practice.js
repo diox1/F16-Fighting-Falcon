@@ -1,0 +1,149 @@
+// Free flight has two independent modes. X selects a store without a lock.
+// T hands the sight back to the practice contacts. A released round stays
+// on its own flight path when the pilot changes modes or switches cameras.
+import {position,clamp} from './flight.js';
+import {weaponCode,weaponRail,missileSpec,spreadRocket,damageScale} from './payload.js';
+import {spendWeapon} from './reload.js';
+import {weaponReleased,weaponResolved} from './ga-combat.js';
+import {freeStore,freeBomb,ballistic} from './drops.js';
+import {traceScenery} from './settlements.js';
+import {strikeVessels} from './vessels.js';
+import {traceWorld} from './worldDamage.js';
+import {blastSite} from './pressure.js';
+import {damageReporter} from './ga-damage.js';
+const nose=position(0,0,-1),up=position(1,0,0),start=position(),point=position(),step=position(),gap=position();
+const keys=['missiles','bombs'];
+const stocked=(m,i)=>(m.loadout?.[keys[i]]||0)>0;
+function clear(m){
+  m.target=m.sensor=m.lead=m.drop=m.prediction=null;
+  m.observing=false;
+  m.aim=m.ratio=0;m.ready=m.switchTarget=false;
+  m.button=m.code=m.text='';
+}
+function switchStores(f,m,play,toast){
+  if(m.bomb||m.rockets.length){toast('Finish the current shot first');return}
+  const back=m.freeAim&&m.switchTarget;
+  let index=m.freeAim?(m.air?1:2):0;
+  while(index<2&&!stocked(m,index))index++;
+  clear(m);
+  m.freeAim=!back&&index<2;
+  m.air=m.freeAim?index===0:m.enemies&&(!m.targets||stocked(m,0));
+  play('select');
+  toast(m.freeAim?weaponCode(m.loadout,m.air)+(m.air?'  ·  Nose sight':'  ·  Impact prediction'):
+    !stocked(m,0)&&!stocked(m,1)?'No weapons remaining':m.sandbox?'Target tracking':'Weapons safe',1.5);
+}
+function shoot(f,m,play,toast){
+  const kit=m.loadout,key=m.air?'missiles':'bombs',number=kit[key];
+  if(number<=0||f.grounded||f.crashed){toast(f.grounded?'Take off first':'Station empty');return}
+  const side=number%2?-1:1;
+  const rail=weaponRail(kit,m.air);
+  const b=freeStore(f,side,kit[rail]);
+  b.kind=m.air?'missile':'bomb';
+  b.serial=++m.shots;
+  if(m.air){
+    const outer=rail==='outer';
+    const pod=b.store==='rocketPod';
+    b.pos.set(side*(outer?3.51:4.901),pod?-.533:outer?-.374:.028,pod?1.241:1.13).applyQuaternion(b.rot).add(f.pos);
+    b.origin.copy(b.pos);
+    b.dir=nose.clone().applyQuaternion(b.rot);
+    spreadRocket(b);
+    b.speed=f.speed;
+  }
+  (m.manualShots??=[]).push(b);
+  spendWeapon(kit,key,f.time);
+  weaponReleased(m,b,true);
+  play(m.air?'missile':'storeRelease');
+}
+// Find the first interception with the world instead of checking only the
+// final sample. A fast shot can traverse a whole roof in a single frame.
+function missile(b,dt,ground){
+  b.age+=dt;
+  const old=b.speed;
+  const ratio=missileSpec(b.store).boost/585;
+  b.speed=Math.min(832*ratio,old+dt*328*ratio);
+  const d=dt*.5*(old+b.speed),n=Math.max(1,Math.ceil(d/10));
+  for(let i=0;i<n;i++){
+    const p=b.pos;
+    p.addScaledVector(b.dir,d/n);
+    if(p.y<=Math.max(0,ground(p.x,p.z))){
+      let lo=-d/n,hi=0;
+      for(let j=0;j<9;j++){
+        const t=(lo+hi)*.5;
+        point.copy(p).addScaledVector(b.dir,t);
+        if(point.y>Math.max(0,ground(point.x,point.z)))lo=t;else hi=t;
+      }
+      p.addScaledVector(b.dir,hi);
+      return true;
+    }
+  }
+  return false;
+}
+function intercept(p,q,center,r){
+  step.subVectors(q,p);gap.subVectors(center,p);
+  const t=clamp(gap.dot(step)/Math.max(1e-8,step.lengthSq()));
+  if(gap.addScaledVector(step,-t).lengthSq()>r*r)return false;
+  q.copy(p).addScaledVector(step,t);return true;
+}
+export function registerImpact(f,m,b,ground,toast){
+  const p=b.pos.clone(),isBomb=b.kind==='bomb';
+  const sea=!b.object&&p.y<2&&ground(p.x,p.z)<=0;
+  const kind=b.object||'';
+  let scale=isBomb?.92:.49;
+  if(kind==='car')scale*=.74;
+  if(kind==='shop'||kind==='apartment'||kind==='ship')scale*=1.26;
+  if(kind==='air')scale=.36;
+  scale*=damageScale(b.store);
+  const count=kind==='air'?0:blastSite(p,isBomb?43:16,f.time,b.store,m);
+  const entry={pos:p,time:f.time,sea,scale,kind};
+  (m.impacts??=[]).push(entry);
+  if(count)toast((kind?kind[0].toUpperCase()+kind.slice(1)+' hit':'Direct hit')+'  ·  '+count+' destroyed');
+  return entry;
+}
+function advance(f,m,dt,ground,toast){
+  const shots=m.manualShots;
+  for(let i=shots.length-1;i>=0;i--){
+    const b=shots[i];
+    start.copy(b.pos);
+    let hit=b.kind==='bomb'?freeBomb(f,b,dt,ground):missile(b,dt,ground);
+    const wall=traceWorld(start,b.pos,traceScenery(start,b.pos));
+    if(wall){b.pos.copy(wall);b.object=wall.kind;hit=true}
+    const jet=m.foe&&intercept(start,b.pos,m.foe.pos,9);
+    const blast=!jet&&hit&&b.kind==='bomb'?20*damageScale(b.store):0;
+    const surface=strikeVessels(m,start,b.pos,blast,f.time,dt);
+    if(surface){
+      b.object=surface;hit=true;
+      toast(surface==='ship'?'Ship disabled':'Radar disabled');
+    }else if(jet){
+      b.object='air';m.kills++;m.nextJet=f.time+5;m.foe=null;m.threat=0;
+      damageReporter(m)?.('air');
+      hit=true;toast('Jet down');
+    }
+    if(hit){
+      const impact=registerImpact(f,m,b,ground,toast);
+      weaponResolved(m,b,true,impact.kind||(impact.sea?'water':'terrain'));
+    }else if(b.age>(b.kind==='bomb'?165:missileSpec(b.store).life)){
+      weaponResolved(m,b,false,'none');
+    }else continue;
+    shots.splice(i,1);
+  }
+}
+export function updateFree(f,m,dt,play,toast,ground){
+  if(m.impacts)while(m.impacts.length&&f.time-m.impacts[0].time>6.25)m.impacts.shift();
+  if(m.manualShots?.length&&dt>0)advance(f,m,dt,ground,toast);
+  if(m.chooseWeapon||m.freeAim&&m.switchTarget){
+    switchStores(f,m,play,toast);m.chooseWeapon=false;
+  }
+  if(!m.freeAim)return;
+  if(m.action){shoot(f,m,play,toast);m.action=false}
+  const left=m.loadout[m.air?'missiles':'bombs'];
+  m.code=m.air?'VIS':'CCIP';
+  m.button=f.grounded||!left?'':m.air?'Fire':'Release';
+  m.text=f.grounded?'Take off to begin':!left?'Station empty  ·  Reload or switch weapon':m.air?'Nose sight  ·  No lock required':'Impact point  ·  Release at will';
+  m.ready=false;
+  if(!left||f.grounded){m.prediction=null;return}
+  if(m.air){
+    const cue=m.prediction??={point:position()};
+    cue.point.copy(nose).applyAxisAngle(up,f.aoa||0).applyQuaternion(f.rot).multiplyScalar(2300).add(f.pos);
+    cue.time=cue.range=0;
+  }else m.prediction=ballistic(f,ground,m.prediction||{});
+}

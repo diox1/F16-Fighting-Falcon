@@ -1,0 +1,173 @@
+/* Title artwork, squadron selection and sortie planning. */
+:root{--accent:#ffb51c;--pad:clamp(25px,4.1vw,108px);--edge:clamp(17px,3.8vh,63px)}
+.badge{font-size:clamp(19px,1.85vw,38px);letter-spacing:.11em;gap:.64em}
+.badge img{width:3.45em}
+.main{width:min(26vw,44vh,515px)}
+h1{width:96%;margin-bottom:5vh}
+h1 span{font:700 italic min(1.58vw,2.69vh,31px)/1.2 Chakra,sans-serif;letter-spacing:.28em}
+#menu:before{background:linear-gradient(90deg,#010d17ee,#03111e94 24%,transparent 45%),linear-gradient(0deg,#020e1cdc,transparent 28%,transparent 76%,#07172c59)}
+.utility{gap:0}
+.utility button,.utility button:hover{background:none;backdrop-filter:none;border:0;border-radius:0;position:relative;filter:drop-shadow(0 2px 4px #0009);width:clamp(43px,4vw,66px);height:40px}
+.utility button+button:before{content:'';position:absolute;height:49%;left:0;border-left:1px solid #fff7}
+.homeActions{width:100%;gap:.4vh;grid-template-columns:minmax(0,1fr)}
+.homeActions button{white-space:nowrap}
+.homeActions .primary:after{flex:none}
+.homeActions button,.homeActions button:not(.primary){position:relative;border:none;background:none;border-radius:0;backdrop-filter:none;letter-spacing:.05em;gap:1.4em;padding-left:1.15em;font-size:clamp(1.25rem,min(1.89vw,3.24vh),2.5rem);height:clamp(45px,7.7vh,86px);font-style:italic}
+.homeActions button:not(.primary){width:90%;text-shadow:0 2px 5px #020b17}
+.homeActions button:nth-child(n+3){border-top:1px solid #ddebf54a}
+.homeActions button:not(.primary):hover,.homeActions button:focus-visible:not(.primary){color:var(--accent);background:linear-gradient(90deg,#142b4099,transparent)}
+.homeActions button:before{content:'';position:absolute;left:2.92em;width:1px;height:52%;background:currentColor;opacity:.52}
+.homeActions .icon{width:1.07em;height:1.07em}
+.homeActions .icon.flight{transform:none}
+.homeActions .primary{background:linear-gradient(105deg,#ffb00e,#ffc440);clip-path:polygon(7% 0,100% 0,93% 100%,0 100%);margin-left:-.75em;padding-left:1.9em;width:108%;font-size:clamp(1.28rem,min(2.15vw,3.48vh),2.67rem)}
+.homeActions .primary:before{left:3.67em}
+.primary:focus-visible{filter:brightness(1.25)}
+.homeActions .primary:after,.bevel:after{content:'';margin-left:auto;width:.45em;height:.45em;border:solid currentColor;border-width:.11em .11em 0 0;transform:rotate(45deg);margin-right:1.7em}
+footer{bottom:1.75vh;border-top:1px solid #e5f3ff6e;padding-top:.95vh}
+.orbitHint,#location,#weather{border:none;border-radius:0;background:none;backdrop-filter:none;text-transform:uppercase;color:#fff;letter-spacing:.1em;font:600 clamp(13px,1.22vw,23px) Cond,sans-serif}
+.orbitHint{gap:1em}
+#weather{border-left:1px solid #dfeeff7a;padding:.34em .32em .34em 1.32em}
+#weather .icon:first-child{color:white}
+#location{padding:.34em .25em}
+#location:hover,#weather:hover{background:transparent;color:var(--accent)}
+#panel{border-radius:1px;background:linear-gradient(113deg,#0a1b29fa,#071320f7);border-color:#a8c8e539}
+.action.primary,.bevel{clip-path:polygon(0 0,100% 0,100% calc(100% - .77em),calc(100% - .77em) 100%,0 100%);border-radius:0}
+.bevel{font:700 clamp(20px,2vw,35px)/1 Cond,sans-serif;min-height:50px;letter-spacing:.04em;text-transform:uppercase;padding:.57em 1.1em;gap:1.15em}
+.bevel:after{margin-right:.37em}
+#shade.dispatch{padding:0;backdrop-filter:none;background:linear-gradient(90deg,#010c16f7 2%,#041421ca 24%,transparent 58%),linear-gradient(0deg,#020c16ea,transparent 41%)}
+.dispatch #panel{border:0;background:transparent;box-shadow:none;padding:0;position:relative;width:100%;height:100%;display:flex;flex-direction:column}
+.dispatch .panelTop{display:contents}
+.dispatch #panelHeading{position:absolute;clip-path:inset(100%);pointer-events:none;width:1px;height:1px;overflow:hidden}
+.dispatch #close{position:absolute;z-index:3;top:3vh;right:var(--pad);background:#04152282}
+.dispatch #content{isolation:isolate;position:relative;flex:1;display:flex;flex-direction:column;margin:0;padding:3vh var(--pad) 5vh;min-height:100%}
+.dispatch .badge{height:38px;flex-shrink:0;display:flex;align-items:center;font-size:clamp(18px,1.57vw,30px);gap:.75em}
+.dispatch .badge:after{content:'';height:1px;flex:1;margin:0 56px 0 .8em;background:linear-gradient(to right,#edfaff85,#edfaff29)}
+.operationGrid{flex:1;display:flex;align-items:end;justify-content:space-between;gap:6vw;margin-top:3vh}
+.roster{width:clamp(283px,29vw,575px);margin:auto 0}
+.dispatch h3{margin:0;text-transform:uppercase;font:700 clamp(40px,min(5vw,7.65vh),98px)/.94 Cond,sans-serif;text-shadow:0 3px 25px #01081284;letter-spacing:-.018em}
+.eyebrow{font:700 clamp(13px,1.23vw,24px)/1.22 Raj,sans-serif;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin:1em 0}
+.training{color:white;display:flex;gap:15px;align-items:center}
+.training:after{content:'';height:1px;flex:auto;background:#cee9ff5c}
+.dispatch #content .sortie{padding:.28em .5em;margin:0;border:none;border-radius:0;border-top:1px solid #cee9ff5c;background:none;font:600 clamp(18px,min(1.86vw,3.36vh),36px) Cond,sans-serif;text-transform:uppercase;letter-spacing:.031em;min-height:clamp(37px,6vh,70px);gap:.96em}
+.dispatch #content .sortie:hover,.dispatch #content .sortie[aria-pressed=true]{color:#070f15;background:linear-gradient(90deg,var(--accent),#ffb11bcf 85%,transparent)}
+.dispatch .leg,.dispatch .leg .icon,.dispatch .sortie .check{color:inherit;font:inherit;font-size:.9em}
+.dispatch .sortie .check{margin-left:auto;width:1.1em;height:1.1em}
+.dispatch .sortie .leg{display:block;flex:none;min-width:1.55em}
+.dispatch #content .sortie[aria-pressed=true]{background:linear-gradient(97deg,var(--accent) 4%,#ffc14beb 75%,#ffb11b82);clip-path:polygon(0 0,100% 0,97% 100%,0 100%);padding-right:1em}
+.highlight{width:min(31vw,590px);text-shadow:0 2px 7px #030910}
+.highlight h3{font-size:clamp(32px,3.65vw,72px)}
+#preview p{color:white;font-size:clamp(16px,1.4vw,26px);margin:.55em 0 1em}
+.dispatch .bevel{text-shadow:none}
+body:has(.dispatch:not([hidden])) #menu>*:not(#startScene){visibility:hidden}
+body:has(.dispatch:not([hidden])) #menu:before{opacity:0}
+#shade.plan{background:#061320}
+.plan #content{justify-content:space-between}
+.plan .badge{z-index:2}
+.sortieBrief{width:39%;max-width:780px;font-size:clamp(16px,1.23vw,26px);margin:auto 0}
+.sortieBrief h3{font-size:clamp(36px,4.9vw,92px)}
+#content .sortieBrief p{line-height:1.4;margin:.9em 0}
+#content .sortieBrief .flightLesson{font-size:.92em;color:#aec5d5}
+#content .story{font-size:1.08em;color:white}
+.flightFacts{display:flex;justify-content:space-between;border-block:1px solid #fff3;padding:.85em 0;gap:7px;font:700 .85em Raj,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:#b5c9dc}
+.flightFacts>div+div{padding-left:1.7em;border-left:1px solid #f1fdff4d}
+.flightFacts strong{display:block;color:#fff;font:600 clamp(20px,2.03vw,40px)/1.2 Cond,sans-serif;letter-spacing:.02em;white-space:nowrap}
+.missionAtlas{position:absolute;z-index:-1;right:0;top:0;bottom:0;width:61%;overflow:hidden;display:grid;place-items:center;background:radial-gradient(#173949,#061320)}
+.missionAtlas:after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,#061320,transparent 18%),linear-gradient(180deg,#06132082,transparent 14%,transparent 88%,#06132045)}
+.missionAtlas canvas{width:100%;height:100%;object-fit:contain;position:absolute;opacity:0;transition:opacity .4s}
+.missionAtlas.plotted canvas{opacity:1}
+.missionAtlas.plotted span{display:none}
+.sortieBrief .row{border:0;margin:0 0 1.3em;padding:.65em .88em;background:#061320cc;border:1px solid #d1e2ea75}
+.sortieBrief .row label{font:600 1.03em Cond,sans-serif;text-transform:uppercase;letter-spacing:.075em}
+.sortieBrief select{max-width:70%;padding:3px 30px 3px 7px;border:0;background-color:transparent}
+.sortieBrief .bevel{width:75%}
+@media(max-aspect-ratio:13/10){
+ .main{width:min(32vw,43vh)}
+ h1 span{font-size:min(1.95vw,2.63vh)}
+ .sortieBrief{width:45%}
+ .missionAtlas{width:54%}
+ .highlight{width:39vw}
+}
+@media(max-aspect-ratio:9/10){
+ .main{width:88vw;bottom:12%;left:6vw}
+ #menu:before{background:linear-gradient(0deg,#04121efc,#04121eec 36%,transparent 66%),linear-gradient(180deg,#03142573,transparent 21%)}
+ h1{width:52vw;margin:0 0 2vh}
+ h1 span{font-size:3.18vw}
+ .homeActions{gap:0}
+ .homeActions button,.homeActions button:not(.primary){height:6.7vh;min-height:41px;font-size:clamp(19px,2.5vh,32px)}
+ .homeActions .primary{margin-left:0;width:100%}
+ .theater{gap:4px}
+ #weather{padding:.25em .7em}
+ .dispatch .badge{height:32px}
+ .sortieBrief,.roster{width:100%}
+ .operationGrid{display:block;margin-top:6vh}
+ .highlight{display:none}
+ .roster h3{font-size:min(11vw,6vh)}
+ .dispatch #content .sortie{font-size:clamp(18px,2.8vh,28px);min-height:6vh}
+ #shade.dispatch:not(.plan){background:linear-gradient(90deg,#020c19e8,#01132082)}
+ .missionAtlas{position:relative;order:3;aspect-ratio:4/3;min-height:180px;flex:none;width:100%;margin-top:16px}
+ .missionAtlas:after{display:none}
+ .sortieBrief .bevel{width:100%}
+}
+@media(max-height:615px) and (min-aspect-ratio:9/10){
+ .main{width:min(33vw,51vh)}
+ h1 span{font-size:min(2.03vw,3.13vh)}
+ .homeActions button,.homeActions button:not(.primary){height:9.6vh;min-height:29px;font-size:clamp(15px,4vh,20px)}
+ .orbitHint,#location,#weather{font-size:12px}
+ .badge{font-size:16px}
+ .utility button{height:32px;width:38px}
+ .dispatch #content{padding-block:2vh}
+ .dispatch .badge{height:27px;font-size:15px}
+ .dispatch #close{top:2vh}
+ .operationGrid{margin-top:2vh}
+ .roster{width:36vw;min-width:244px}
+ .dispatch h3{font-size:clamp(25px,6.6vh,36px)}
+ .roster h3 br{display:none}
+
+ .eyebrow{font-size:12px;margin:.6em 0}
+ .dispatch #content .sortie{min-height:28px;padding:.15em .36em;font-size:16px}
+ .bevel{min-height:38px;font-size:17px}
+ #preview p{font-size:15px}
+ .sortieBrief{font-size:14px;width:48%}
+ .sortieBrief .row{margin:7px 0;padding:4px 10px}
+ .flightFacts{font-size:11px;padding:4px 0}
+ .flightFacts strong{font-size:16px}
+ .missionAtlas{width:51%}
+ #content .sortieBrief p{margin:.5em 0}
+ #content .sortieBrief .story{display:none}
+}
+@media(min-aspect-ratio:9/10){
+ #fly{font-size:min(2.05vw,3.38vh,41px);padding-right:.7em}
+ .homeActions #fly:after{margin-right:1.05em}
+}
+@media(max-height:615px) and (min-aspect-ratio:9/10){
+ #fly{font-size:clamp(14px,min(2.62vw,4.3vh),21px);gap:1.2em}
+ .homeActions #fly:after{margin-right:.82em}
+ .missionAtlas:after{background:linear-gradient(90deg,#061320,transparent 16%)}
+ #content .sortieBrief h3{margin-bottom:.3em}
+}
+@media(min-width:590px) and (max-aspect-ratio:9/10){
+ .homeActions{grid-template-columns:1fr 1fr}
+ .homeActions button,.homeActions button:not(.primary){font-size:min(3vw,2.5vh)}
+}
+@media(max-width:365px){#location,#weather{font-size:10px}}
+/* Keep the power controls under the right tape in landscape. The
+   afterburner stays next to its throttle even on a 320px-high screen. */
+@media(max-height:525px) and (min-width:561px){
+ .touchDevice .power{display:grid;grid-template-columns:53px 53px;bottom:max(4%,env(safe-area-inset-bottom))}
+ .touchDevice [data-act=burner]{grid-column:2;grid-row:1}
+ .touchDevice .systems{right:calc(max(4%,env(safe-area-inset-right)) + 118px);bottom:max(4%,env(safe-area-inset-bottom))}
+ .touchDevice #trigger{right:max(4%,env(safe-area-inset-right));width:112px;bottom:calc(max(4%,env(safe-area-inset-bottom)) + 100px)}
+ .touchDevice #orders{max-width:min(45%,calc(92% - 345px));font-size:12px}
+ .touchDevice .flightbar{top:max(7px,env(safe-area-inset-top))}
+ .touchDevice #stick{width:min(106px,25vh);height:min(106px,25vh);bottom:50px}
+ #telemetry{top:45px;gap:4px;align-items:center;padding:3px 4px 3px 7px}
+ #telemetry pre{font-size:10px;line-height:1.25}
+ #statsClose{height:27px}
+}
+@media(max-height:370px) and (min-width:561px){
+ .touchDevice #orders span{font-size:11px}
+ .touchDevice #taskName{font-size:13px}
+ .touchDevice #taskText,.touchDevice #exposure{font-size:11px}
+ .touchDevice #task{line-height:1.1}
+}
+@media(prefers-reduced-motion:reduce){.missionAtlas canvas,#menu.live #startScene{transition:none}.sweep{animation:none}}

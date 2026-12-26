@@ -1,0 +1,162 @@
+// Sparse deformation on the same 6.25 m lattice as the contact mesh.
+// A 200 m page has one shared row and column on its far edges. A hit can
+// touch at most four pages, so 60 impacts fit in 240 byte-addressed slots.
+import * as T from './three.module.js';
+import {crosswindEdge} from './field.js';
+
+export const craterLimit=60;
+const step=6.25,cells=32,side=cells+1,width=side*16;
+const pages=new Uint8Array(512*512),data=new Uint8Array(width*side*15*4);
+const history=[];
+let applied=0,slots=0;
+function texture(buffer,w,h,format,filter){
+  const map=new T.DataTexture(buffer,w,h,format);
+  map.minFilter=map.magFilter=filter;
+  map.needsUpdate=true;
+  return {value:map};
+}
+const bounds=new T.Vector4(1,1,0,0);
+export const craterUniforms={
+  craterBounds:{value:bounds},
+  craterPages:texture(pages,512,512,T.RedFormat,T.NearestFilter),
+  craterAtlas:texture(data,width,side*15,T.RGBAFormat,T.LinearFilter)
+};
+
+// Return metres of displacement, disturbance and the two slope components.
+// The near geometry samples texel centres. Filtered pigment and slopes
+// preserve the strike on distant rings with triangles wider than the hit.
+export const craterShader=`
+uniform vec4 craterBounds;
+uniform sampler2D craterPages,craterAtlas;
+vec4 craterSample(vec2 point){
+  if(any(lessThan(point,craterBounds.xy))||any(greaterThan(point,craterBounds.zw)))return vec4(0.);
+  vec2 page=floor(point/200.);
+  int slot=int(texelFetch(craterPages,ivec2(page)&511,0).r*255.+.5)-1;
+  if(slot<0)return vec4(0.);
+  vec2 cell=vec2(ivec2(slot&15,slot>>4))*33.+.5+(point-page*200.)/6.25;
+  vec4 v=textureLod(craterAtlas,cell/vec2(528.,495.),0.);
+  return vec4((v.r*255.-128.)*.125,v.g,(v.ba*255.-128.)/96.);
+}
+float craterHeight(vec2 point){return craterSample(point).x;}
+`;
+const pageKey=(i,j)=>(i&511)+(j&511)*512;
+const pixel=(slot,i,j)=>4*((slot&15)*side+i+((slot>>4)*side+j)*width);
+function delta(x,z){
+  const slot=pages[pageKey(x>>5,z>>5)]-1;
+  return slot<0?0:(data[pixel(slot,x&31,z&31)]-128)*.125;
+}
+// Match both triangles, including their diagonal. Avoid all page reads on
+// the normal flight path, outside the area that actually took damage.
+export function craterOffset(x,z){
+  if(!applied||x<bounds.x||z<bounds.y||x>bounds.z||z>bounds.w)return 0;
+  const u=x/step,v=z/step,i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j;
+  const l=delta(i+1,j),r=delta(i,j+1);
+  return a+b<=1?l*a+r*b+delta(i,j)*(1-a-b)
+    :delta(i+1,j+1)*(a+b-1)+l*(1-b)+r*(1-a);
+}
+
+const slope=(a,b)=>Math.min(255,Math.max(0,Math.round(128+(a-b)*48/step)));
+function bake(count){
+  applied=count;
+  if(!count){bounds.set(1,1,0,0);return}
+  bounds.set(Infinity,Infinity,-Infinity,-Infinity);
+  pages.fill(0);slots=0;
+  data.fill(128);
+  for(let i=1;i<data.length;i+=4)data[i]=0;
+  for(let n=0;n<count;n++){
+    const hit=history[n];
+    bounds.x=Math.min(bounds.x,hit.x-hit.radius-step);
+    bounds.y=Math.min(bounds.y,hit.z-hit.radius-step);
+    bounds.z=Math.max(bounds.z,hit.x+hit.radius+step);
+    bounds.w=Math.max(bounds.w,hit.z+hit.radius+step);
+    // Claim adjoining empty pages as well when the final changed sample
+    // is exactly on the boundary, for the interpolating triangle there.
+    for(let i=Math.floor((hit.x-hit.radius-step)/200);i<=(hit.x+hit.radius+step)/200;i++)
+      for(let j=Math.floor((hit.z-hit.radius-step)/200);j<=(hit.z+hit.radius+step)/200;j++)
+        pages[pageKey(i,j)]||=++slots;
+    for(const [x,z,height,shade,floor] of hit.points){
+      const slot=pages[pageKey(x>>5,z>>5)];
+      const k=pixel(slot-1,x&31,z&31);
+      data[k]=Math.max(floor,Math.min(156,data[k]+height));
+      data[k+1]=Math.max(data[k+1],shade);
+    }
+  }
+  // After combining overlapping hits, differentiate the resulting surface.
+  // Include an extra texel outside each page for seamless linear filtering.
+  for(let key=0;key<pages.length;key++){
+    const slot=pages[key]-1;
+    if(slot<0)continue;
+    const x=(key&511)*cells,z=(key>>9)*cells;
+    for(let j=0;j<=cells;j++)for(let i=0;i<=cells;i++){
+      const k=pixel(slot,i,j),u=x+i,v=z+j;
+      if(i===cells||j===cells){
+        const source=pages[pageKey(u>>5,v>>5)]-1;
+        if(source<0)continue;
+        const next=pixel(source,u&31,v&31);
+        data[k]=data[next];data[k+1]=data[next+1];
+      }
+      if(!data[k+1])continue;
+      data[k+2]=slope(delta(u-1,v),delta(u+1,v));
+      data[k+3]=slope(delta(u,v-1),delta(u,v+1));
+    }
+  }
+  craterUniforms.craterPages.value.needsUpdate=true;
+  craterUniforms.craterAtlas.value.needsUpdate=true;
+}
+export function resetTerrain(){
+  history.length=0;
+  bake(0);
+}
+export function seekCraters(time){
+  let n=history.length;
+  while(n&&history[n-1].time>time+.0001)n--;
+  if(n!==applied)bake(n);
+}
+
+// Preserve both runway clearways, including a guard wider than a contact
+// triangle so a crater on the boundary cannot sink a taxi lane.
+const protectedGround=(x,z)=>Math.abs(x-2000)<720&&Math.abs(z)<2110||crosswindEdge(x,z)<10;
+const clamp=t=>Math.min(1,Math.max(0,t));
+export function stampCrater(baseGround,p,blast,time,store){
+  if(!p||![p.x,p.y,p.z,blast,time].every(Number.isFinite)||blast<=0)return false;
+  const {x,z}=p;
+  if(Math.abs(x)>1e7||Math.abs(z)>1e7||protectedGround(x,z))return false;
+  const y=baseGround(x,z);
+  if(y<=0||Math.abs(p.y-y-craterOffset(x,z))>Math.min(45,blast))return false;
+  const glide=store==='bombGlide',light=store==='missileLite'||store==='rocketPod';
+  const radius=Math.max(11,Math.min(86,blast*(glide?1.07:light?.92:1)));
+  const dx=(baseGround(x+9,z)-baseGround(x-9,z))/18;
+  const dz=(baseGround(x,z+9)-baseGround(x,z-9))/18;
+  const steep=clamp(Math.hypot(dx,dz));
+  const ratio=store==='rocketPod'?.094:light?.125:blast<22?.163:glide?.224:.208;
+  const depth=Math.min(15.75,radius*ratio*(1+.24*steep));
+  const phase=x*.113+z*.237+time*.74,points=[];
+  // Shorten the cut across a steep face and throw more rock downhill.
+  // Alternate angular harmonics break up the excavated lip and ejecta.
+  for(let j=Math.ceil((z-radius)/step);j<=(z+radius)/step;j++){
+    for(let i=Math.ceil((x-radius)/step);i<=(x+radius)/step;i++){
+      const u=i*step,v=j*step,a=u-x,b=v-z;
+      if(protectedGround(u,v))continue;
+      const angle=Math.atan2(b,a),rise=(a*dx+b*dz)/Math.max(1,Math.hypot(dx,dz));
+      const debris=Math.sin(angle*5+phase)+.62*Math.sin(angle*9-phase*1.1);
+      const t=Math.sqrt(a*a+b*b+.44*rise*rise)/radius;
+      const d=t*(1.08+.047*debris);
+      if(d>=1)continue;
+      const h=baseGround(u,v);
+      if(h<=0)continue;
+      const bowl=clamp(1-(d/.69)**2)**1.42;
+      const lip=clamp(1-((d-.728)/.235)**2)**2;
+      const lift=lip*(.174+.044*debris-.096*rise/radius);
+      const height=Math.round(8*depth*(lift-bowl*(1+.17*rise/radius)));
+      const shade=Math.round(255*(1-d*d)*(1-.18*d));
+      const floor=Math.max(0,128-Math.floor(Math.max(0,h-.125)*8));
+      points.push([i,j,height,shade,floor]);
+    }
+  }
+  if(!points.length)return false;
+  while(history.length&&history.at(-1).time>time)history.pop();
+  history.push({x,z,time,radius,points});
+  if(history.length>craterLimit)history.shift();
+  bake(history.length);
+  return true;
+}

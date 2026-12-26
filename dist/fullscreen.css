@@ -1,0 +1,23 @@
+#shade.installMode{padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+#shade.installMode #panel{width:min(100%,480px);border-radius:4px;padding:clamp(16px,3.4vh,26px)}
+#shade.installMode #panelHeading{font-size:clamp(22px,6vw,30px)}
+#shade.installMode #content{margin-top:1em}
+.installSheet{font:500 1rem/1.4 Barlow,sans-serif;color:var(--dim)}
+.installBrand{display:flex;align-items:center;gap:.9em;padding-block:.85em;border-block:1px solid var(--line)}
+.installSheet img{border-radius:22%;box-shadow:0 0 0 1px var(--line)}
+.installSheet strong{display:block;font:600 1.36em/1.12 Cond,sans-serif;color:var(--text)}
+.installSheet ol{padding-left:1.55em;margin:1em 0}
+.installSheet li{padding-left:.3em;margin-block:.6em}
+.installSheet li::marker{font:600 1.12em Cond,sans-serif;color:var(--accent)}
+.installSheet b{color:var(--text);font-weight:600}
+.installSheet svg{width:1.12em;height:1.12em;vertical-align:-.16em;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.installLaunch{font-size:.94em;color:var(--text)}
+@media(max-height:460px) and (orientation:landscape){
+  #shade.installMode #panel{width:min(100%,660px);padding-block:12px}
+  #shade.installMode #content{margin-top:.5em}
+  .installSheet{font-size:.93rem}
+  .installSheet img{width:42px;height:42px}
+  .installBrand{padding-block:.5em}
+  .installSheet ol{margin:.65em 0}
+  .installSheet li{margin-block:.35em}
+}

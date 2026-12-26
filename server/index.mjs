@@ -1,0 +1,417 @@
+// Node 24, built-in modules only. Single-process, in-memory room ownership.
+import {createServer} from 'node:http';
+import {randomBytes,randomInt} from 'node:crypto';
+import {isIP} from 'node:net';
+import {createReadStream,readdirSync,statSync} from 'node:fs';
+import {join,resolve,extname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {relief,Match,scenarios,separations,aiRespawns,maxAI} from './simulation.mjs';
+import {createCapacity} from './capacity.mjs';
+import {createAdmission} from './admission.mjs';
+import {frameLine} from './frames.mjs';
+import {visitor,moderation} from './moderation.mjs';
+import {createPresenceTracker} from './presence.mjs';
+
+const validName=/^[\p{L}\p{M}\p{N} ._'’-]+$/u;
+const token=(length=24)=>randomBytes(length).toString('base64url');
+const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const code=()=>Array.from({length:6},()=>alphabet[randomInt(alphabet.length)]).join('');
+const failure=(status,message)=>{throw Object.assign(new Error(message),{status})};
+const check=(value,message='Invalid room request')=>{if(!value)failure(400,message)};
+function label(text,max,what){
+  check(typeof text==='string'&&text.trim().length&&text.trim().length<=max&&validName.test(text.trim()),
+    'Enter a '+what+' using 1–'+max+' letters, numbers or simple punctuation');
+  return text.trim();
+}
+function configuration(update,previous={}){
+  const {mode=previous.mode??'coop',scenario=previous.scenario??'low',separation=previous.separation??8000}=update;
+  check(mode==='coop'||mode==='teams','Choose co-op or team play');
+  check(typeof scenario==='string'&&Object.hasOwn(scenarios,scenario),'Unknown scenario');
+  check(separations.includes(separation),'Invalid starting separation');
+  const {aiCount=previous.aiCount??0,aiRespawn=previous.aiRespawn??5}=update;
+  check(Number.isInteger(aiCount)&&aiCount>=0&&aiCount<=maxAI,'Select automatic or 1–25 interceptors');
+  check(aiRespawns.includes(aiRespawn),'Choose an interceptor respawn interval');
+  return {mode,scenario,separation,aiCount,aiRespawn};
+}
+async function read(req,limit=2048){
+  if(req.headers['content-type']?.split(';')[0]!=='application/json')failure(415,'Expected JSON');
+  if(Number(req.headers['content-length'])>limit)failure(413,'Request too large');
+  const chunks=[];
+  let length=0;
+  for await(const bytes of req){
+    length+=bytes.length;
+    if(length>limit)failure(413,'Request too large');
+    chunks.push(bytes);
+  }
+  let data;
+  try{data=JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{failure(400,'Invalid JSON')}
+  check(data&&typeof data==='object'&&!Array.isArray(data));
+  return data;
+}
+function json(res,status,data){
+  res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
+  res.end(data?JSON.stringify(data):undefined);
+}
+
+const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css',
+  '.jpg':'image/jpeg','.webp':'image/webp','.png':'image/png','.svg':'image/svg+xml','.woff2':'font/woff2',
+  '.webmanifest':'application/manifest+json',
+  '.bin':'application/octet-stream','.mp3':'audio/mpeg','.txt':'text/plain'};
+function files(dir,prefix='',out=new Map()){
+  for(const entry of readdirSync(dir,{withFileTypes:true})){
+    if(entry.name.startsWith('.'))continue;
+    const path=join(dir,entry.name),key=prefix+'/'+encodeURIComponent(entry.name);
+    if(entry.isDirectory())files(path,key,out);
+    else if(entry.isFile()&&Object.hasOwn(types,extname(path)))out.set(key,path);
+  }
+  return out;
+}
+let survey;
+export function createMultiplayerServer({
+  serveStatic=false,dist=fileURLToPath(new URL('../dist/',import.meta.url)),graceMs=15000,maxRooms=32,
+  trustProxy=false,origin='',ground=null,pressure=null,admission={},
+  registry,admin:auth,region=()=>'XX',health,emptyMs=35000
+}={}){
+  ground??=(survey??=relief(join(dist,'fjord.bin')));
+  const site=serveStatic?files(dist):new Map();
+  const rooms=new Map(),sessions=new Map(),limits=new Map();
+  const presence=createPresenceTracker();
+  const monitor=pressure?null:createCapacity();
+  const capacity=pressure??(()=>monitor.sample());
+  const roomLimit=()=>registry?.getLimit()??maxRooms;
+  const gate=createAdmission({pressure:capacity,
+    full:()=>rooms.size>=roomLimit(),open:openRoom},admission);
+  const service=moderation({registry,auth,rooms,remove,closeRoom,write,read,json,limit,
+    pressure:()=>({presence:presence.counts(),capacity:{...capacity(),maxRooms:roomLimit(),queued:gate.queued},health:health?.sample()??{networkAvailable:false}})});
+  // Fixed-size keys, no arbitrary request strings retained.
+  function limit(key,count,period=60000){
+    let row=limits.get(key);
+    if(!row||row.until<=Date.now()){
+      if(!row&&limits.size>=4096)failure(429,'Service busy. Try again shortly');
+      limits.set(key,row={until:Date.now()+period,count:0});
+    }
+    if(++row.count>count)failure(429,'Too many attempts. Try again shortly');
+  }
+  // Keep discovery independent of authenticated snapshots. A private room
+  // can be found without exposing its roster, flight positions or admin.
+  function listing(r){
+    const {code,title,phase,mode,scenario,separation}=r;
+    return {code,title,phase,mode,scenario,separation,private:!!r.pin,count:r.players.size};
+  }
+  function describe(r){
+    const {admin,version,match,aiCount,aiRespawn}=r;
+    return {...listing(r),admin,version,match,aiCount,aiRespawn,
+      players:Array.from(r.players.values(),p=>{
+        const entry={id:p.id,name:p.name,team:p.team};
+        if(r.game)entry.spawn=r.game.actors.get(p.id).spawn;
+        return entry;
+      })};
+  }
+  function snapshot(p){
+    const data={room:describe(p.room)};
+    if(p.id===p.room.admin&&p.room.pin)data.pin=p.room.pin;
+    return data;
+  }
+  function write(p,line,important=false){
+    const res=p.stream;
+    if(!res||res.destroyed)return;
+    // Never enqueue an unbounded history for a slow observer.
+    if(res.writableNeedDrain){
+      if(important)p.refresh=true;
+      return;
+    }
+    if(!res.write(line))p.stalled=Date.now();
+  }
+  function publish(room){
+    room.version++;
+    for(const p of room.players.values())if(p.stream)write(p,JSON.stringify(snapshot(p))+'\n',true);
+  }
+  function stream(p,res,compact){
+    p.stream?.end();
+    health?.event('open');
+    p.stream=res;p.compact=compact;p.stalled=0;p.refresh=false;
+    res.writeHead(200,{'Content-Type':'application/x-ndjson','X-Accel-Buffering':'no',
+      'Cache-Control':'private, no-cache, no-store, no-transform'});
+    res.once('close',()=>{
+      if(p.stream===res){health?.event('disconnect');p.stream=null;p.expires=Date.now()+graceMs}
+    });
+    res.on('drain',()=>{
+      if(p.stream!==res)return;
+      p.stalled=0;
+      if(p.refresh){p.refresh=false;write(p,JSON.stringify(snapshot(p))+'\n',true)}
+    });
+    write(p,JSON.stringify(snapshot(p))+'\n',true);
+    if(p.room.game)write(p,frameLine(p.room.game.frame(),compact));
+    if(registry)write(p,JSON.stringify({type:'history',messages:registry.history(p.room.code,32,p.team)})+'\n');
+  }
+  function closeRoom(r,reason){
+    if(!rooms.delete(r.code))return;
+    registry?.closeRoom(r,reason);
+  }
+  function remove(p,reason='Left'){
+    const r=p.room;
+    const stream=p.stream;p.stream=null;
+    if(reason!=='Left'&&stream)stream.end(JSON.stringify({type:'removed',message:reason})+'\n');
+    else stream?.end();
+    sessions.delete(p.key);r.players.delete(p.id);
+    registry?.leave(r,p,reason);
+    if(!r.players.size){
+      // An empty lobby retains its code, PIN and setup but no active
+      // simulation or host credential. Explicit moderator removals win.
+      if(emptyMs>0&&(reason==='Left'||reason==='Disconnected')){
+        r.game=null;r.phase='lobby';r.admin=null;r.emptyUntil=Date.now()+emptyMs;
+      }else closeRoom(r,reason);
+      return;
+    }
+    // Map iteration preserves actual join order, including same-tick joins.
+    if(r.admin===p.id)r.admin=r.players.keys().next().value;
+    r.game?.remove(p.id);
+    if(r.game&&r.mode==='teams'&&new Set([...r.players.values()].map(q=>q.team)).size<2){
+      r.phase='lobby';r.game=null;
+    }
+    publish(r);
+  }
+  function seat(room,name,identity){
+    if(room.phase!=='lobby')failure(409,'The match has already started');
+    if(room.players.size>=10)failure(409,'This room is full');
+    const members=Array.from(room.players.values());
+    if(members.some(p=>p.name.toLowerCase()===name.toLowerCase()))failure(409,'That pilot name is already in use');
+    const blue=members.filter(p=>p.team==='blue').length;
+    const team=room.mode==='teams'&&blue>members.length-blue?'red':'blue';
+    const p={id:token(8),key:token(),room,name,team,identity,stream:null,expires:Date.now()+graceMs};
+    registry?.join(room,p,identity);
+    room.emptyUntil=0;
+    room.players.set(p.id,p);sessions.set(p.key,p);room.admin??=p.id;
+    publish(room);
+    return {...snapshot(p),id:p.id,token:p.key};
+  }
+  function allowed(identity,name,title){
+    if(!registry)return;
+    if(registry.check(identity)||title&&registry.check({title}))failure(403,'Access restricted by a moderator.');
+    if(registry.blocked(name)||title&&registry.blocked(title))failure(400,'Blocked by room moderation.');
+  }
+  function openRoom({name,private:locked,identity,...draft}){
+    allowed(identity,name,draft.title);
+    const room={...draft,phase:'lobby',pin:locked?String(randomInt(10000)).padStart(4,'0'):null,
+      version:0,match:0,players:new Map(),game:null};
+    do{room.code=code()}while(rooms.has(room.code));
+    registry?.openRoom(room);
+    rooms.set(room.code,room);
+    try{return seat(room,name,identity)}
+    catch(error){rooms.delete(room.code);registry?.closeRoom(room,'Admission cancelled');throw error}
+  }
+  function access(action,b,ip,identity){
+    const name=label(b.name,20,'pilot name');
+    if(action==='create'){
+      limit('create:'+ip,24);
+      const title=label(b.title,32,'room name');
+      check(b.private===undefined||typeof b.private==='boolean');
+      allowed(identity,name,title);
+      return gate.create({...configuration(b),name,title,private:!!b.private,identity});
+    }
+    limit('join:'+ip,100);
+    const room=rooms.get(b.code);
+    if(!room)failure(404,'Room not found');
+    if(room.pin){
+      const peer='pin:'+room.code+':'+ip,all='pin-room:'+room.code;
+      for(const [key,max] of [[peer,5],[all,24]]){
+        const row=limits.get(key);
+        if(row&&row.until>Date.now()&&row.count>=max)failure(429,'Too many PIN attempts. Try again in a minute');
+      }
+      if(b.pin!==room.pin){
+        limit(peer,5);limit(all,24);
+        failure(403,'Enter the four-digit room PIN');
+      }
+    }
+    allowed(identity,name);
+    return seat(room,name,identity);
+  }
+  function admin(p,action,b){
+    const r=p.room;
+    if(r.admin!==p.id)failure(403,'Only the room admin can do that');
+    if(b.match!==r.match)failure(409,'The match changed. Try again');
+    if(action==='lobby'){
+      if(!r.game)failure(409,'Already in the lobby');
+      r.game=null;r.phase='lobby';
+    }else{
+      if(r.game)failure(409,'Return to the lobby before changing teams or settings');
+      if(action==='move'){
+        const member=r.players.get(b.id);
+        check(member&&r.mode==='teams'&&['red','blue'].includes(b.team),'Invalid team assignment');
+        member.team=b.team;
+      }else if(action==='configure'){
+        const next=configuration(b,r);
+        if(next.mode!==r.mode){
+          let i=0;
+          for(const member of r.players.values())member.team=next.mode==='teams'&&i++%2?'red':'blue';
+        }
+        Object.assign(r,next);
+      }else{
+        if(r.mode==='teams'&&new Set([...r.players.values()].map(q=>q.team)).size<2)
+          failure(409,'Assign at least one pilot to each team');
+        r.match++;r.game=new Match(r,ground);r.phase='playing';r.broadcast=0;r.returnAt=0;
+      }
+    }
+    publish(r);return snapshot(p);
+  }
+  const queueActions=new Set(['wait','claim','cancel']);
+  const actions=new Set(['create','join','configure','start','lobby','move','leave','fire','state','chat',...queueActions]);
+  async function route(req,res){
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Cache-Control','no-store');
+    const path=req.url.split('?')[0],method=req.method;
+    const portal=path==='/admin'||path.startsWith('/admin/');
+    if(!portal&&!path.startsWith('/multiplayer/')){
+      const file=site.get(path==='/'?'/index.html':path);
+      if(!file||!['GET','HEAD'].includes(method))failure(404,'Not found');
+      res.writeHead(200,{'Content-Type':types[extname(file)],'Content-Length':statSync(file).size});
+      if(method==='HEAD')res.end();
+      else createReadStream(file).on('error',()=>res.destroy()).pipe(res);
+      return;
+    }
+    const action=path.slice('/multiplayer/'.length),real=req.headers['x-real-ip'];
+    const ip=trustProxy&&typeof real==='string'&&isIP(real)?real:req.socket.remoteAddress;
+    if(req.headers.origin){
+      let ok=false;
+      try{
+        const url=new URL(req.headers.origin);
+        ok=origin?url.origin===origin:url.host===req.headers.host&&['http:','https:'].includes(url.protocol);
+      }catch{}
+      if(!ok)failure(403,'Origin denied');
+    }
+    if(portal)return service.portal(req,res,path,ip);
+    if(action==='feedback'&&method==='POST'){
+      limit('feedback:'+ip,6);
+      if(!registry)failure(503,'Feedback is unavailable. Try again later.');
+      return json(res,201,registry.submitFeedback(await read(req,16384)));
+    }
+    if(action==='presence'&&(method==='GET'||method==='POST')){
+      limit('presence:'+ip,600,10000);
+      if(method==='POST')check(presence.update(await read(req,192)),'Invalid heartbeat');
+      return json(res,200,presence.counts());
+    }
+    if(action==='site-tags'&&method==='GET'){
+      limit('site-tags:'+ip,180);
+      return json(res,200,registry?.getTags()??{});
+    }
+    if(action==='health'&&method==='GET')return json(res,200,{ok:true});
+    if(action==='list'&&method==='GET'){
+      limit('list:'+ip,360);
+      return json(res,200,{rooms:Array.from(rooms.values(),listing)});
+    }
+    if(!(method==='POST'&&actions.has(action)||method==='GET'&&action==='stream'))failure(404,'Unknown action');
+    if(action==='create'||action==='join'){
+      const data=access(action,await read(req),ip,registry?visitor(req,res,ip,region):null);
+      return json(res,data.queue?202:200,data);
+    }
+    if(queueActions.has(action)){
+      limit('queue:'+ip,900,10000);
+      const ticket=req.headers.authorization?.match(/^Bearer (q_[A-Za-z0-9_-]{32})$/)?.[1];
+      if(!ticket)failure(401,'Queue ticket required');
+      await read(req);
+      const data=gate.request(action,ticket);
+      return json(res,!data?204:data.queue?202:200,data);
+    }
+    const key=req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]{32})$/)?.[1];
+    if(!key||!sessions.has(key))failure(401,'Session ended');
+    if(action==='stream'){
+      limit('stream:'+ip,180);
+      return stream(sessions.get(key),res,req.headers['x-falcon-frames']==='compact-1');
+    }
+    const b=await read(req),p=sessions.get(key);
+    if(!p)failure(401,'Session ended');
+    if(action==='leave'){remove(p);return json(res,204)}
+    const room=p.room;
+    if(action==='state'){
+      limit('flight:'+p.id,36,1000);
+      if(!room.game||b.match!==room.match)failure(409,'Inactive match');
+      check(room.game.state(p.id,b),'Invalid flight update');
+      return json(res,204);
+    }
+    limit('action:'+p.id,45,5000);
+    if(action==='chat'){
+      if(!registry)failure(503,'Chat unavailable.');
+      limit('chat:'+p.id,6,6000);
+      service.chat(room,p,b.text,b.channel);
+      return json(res,200,{ok:true});
+    }
+    if(action==='fire'){
+      if(!room.game||b.match!==room.match||!room.game.fire(p.id,b.target,b.life))
+        failure(409,'Wait for a lock and a ready missile');
+      return json(res,204);
+    }
+    return json(res,200,admin(p,action,b));
+  }
+  const server=createServer({maxHeaderSize:8192,requestTimeout:10000,headersTimeout:8000},(req,res)=>{
+    route(req,res).catch(error=>{
+      if(res.headersSent)return res.destroy();
+      json(res,error.status||500,{error:error.status?error.message:'Room unavailable'});
+    });
+  });
+  let last=performance.now(),sweep=0,heartbeat=0;
+  const tick=setInterval(()=>{
+    const now=performance.now(),dt=minStep((now-last)/1000);last=now;
+    if(now>sweep){
+      sweep=now+500;
+      const stamp=Date.now();
+      for(const room of rooms.values())
+        if(!room.players.size&&room.emptyUntil<=stamp)closeRoom(room,'Empty lobby expired');
+      for(const p of sessions.values()){
+        if(!p.stream&&stamp>p.expires)remove(p,'Disconnected');
+        else if(p.stream&&p.stalled&&stamp-p.stalled>30000){health?.event('timeout');p.stream.destroy()}
+        else if(p.stream&&now>heartbeat)write(p,'\n');
+      }
+      if(now>heartbeat)heartbeat=now+5000;
+      gate.tick();
+      for(const [key,row] of limits)if(row.until<=stamp)limits.delete(key);
+    }
+    for(const r of rooms.values())if(r.game){
+      if(!r.game.won)r.game.step(dt);
+      if(r.game.won){
+        if(!r.returnAt)r.returnAt=now+8000;
+        if(now>=r.returnAt){
+          r.game=null;r.phase='lobby';publish(r);continue;
+        }
+      }
+      if(now>=r.broadcast){
+        r.broadcast=now+90;
+        // Serialize once per requested format, even in mixed-version rooms.
+        let frame,compact,plain;
+        for(const p of r.players.values())if(p.stream){
+          if(p.stream.writableNeedDrain){health?.event('backpressure');continue}
+          frame??=r.game.frame();
+          if(p.compact)write(p,compact??=frameLine(frame,true));
+          else write(p,plain??=frameLine(frame,false));
+        }
+      }
+    }
+  },50);
+  tick.unref();
+  server.on('close',()=>{clearInterval(tick);monitor?.close();health?.close()});
+  return server;
+}
+const minStep=dt=>Math.max(0,Math.min(dt,.2));
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  const host=process.env.HOST||'127.0.0.1',port=Number(process.env.PORT||8787);
+  process.umask(0o077);
+  const {createRegistry}=await import('./registry.mjs');
+  const {createRegions}=await import('./regions.mjs');
+  const {createHealth}=await import('./health.mjs');
+  const {createAdminAuth}=await import('./admin-auth.mjs');
+  const registry=createRegistry(process.env.FALCON_DB||':memory:');
+  const auth=createAdminAuth({path:process.env.FALCON_ACCOUNTS||':memory:'});
+  const server=createMultiplayerServer({serveStatic:process.argv.includes('--static'),
+    registry,region:createRegions(process.env.FALCON_GEOIP),health:createHealth(),admin:auth,
+    trustProxy:process.env.TRUST_PROXY==='1',origin:process.env.PUBLIC_ORIGIN||''});
+  server.on('close',()=>{auth.close();registry.close()});
+  server.listen(port,host,()=>console.log('Multiplayer listening at http://'+host+':'+server.address().port+'/multiplayer/'));
+  // An open room stream is intentionally long lived. Close existing
+  // sockets too, so a service stop never waits for the last pilot.
+  function stop(){
+    server.close();
+    server.closeAllConnections?.();
+    setTimeout(()=>process.exit(0),2500).unref();
+  }
+  process.once('SIGTERM',stop);
+  process.once('SIGINT',stop);
+}

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>F-16 Fighting Falcon • Render tests</title>
+<style>
+:root{background:#0a1925;color:#d6e8f4;font:15px system-ui}body{max-width:1170px;padding:2vh 4vw;margin:auto}
+h1{font-weight:560;font-size:28px}p{color:#9dbac8}output,a{color:#87e1cb}
+pre{line-height:1.55;overflow:auto;background:#112636;padding:16px}canvas{width:100%;display:block}section{display:flex;gap:10px;flex-wrap:wrap}
+figure{width:210px;margin:0;font:12px/2 monospace}button{color:#06252a;background:#a5e2d2;border:none;padding:10px 13px;cursor:pointer}
+button:disabled{opacity:.45}
+</style>
+<h1>F-16 Fighting Falcon / Rendering bench</h1>
+<p>Shared airframe and airfield meshes. Fixed lighting, no textures or MSAA. Milliseconds per frame, lower is better. Queue time includes the synchronization cost. Use <a href="/?run&amp;timers">GPU timers</a> for separate pass samples. They add driver overhead. Error is the mean absolute RGB difference from the first image on a scale of 0–255.</p>
+<button id="start">Run comparison</button> <button id="reverse">Reverse order</button> <a href="/tests/renderer/reprojection.html">Adaptive clouds</a> · <a href="/tests/renderer/clouds.html">Cloud APIs</a> · <a href="/tests/renderer/culling/index.html">Forest culling</a> · <a href="/tests/scenes.html?profile=1">Flight scenes</a>
+<p><a href="/tests/scenes.html?profile=1&amp;pace&amp;gate&amp;width=2560&amp;quality=2&amp;motion=1&amp;frames=1200">60 FPS flight test</a> · <a href="/tests/renderer/culling/index.html?blood">Blood / Wasm</a> · <a href="/tests/renderer/integrated.html">Combined WebGPU flight pass</a> · <a href="/tests/renderer/dense.html">GPU visibility and indirect drawing</a> · <a href="/tests/renderer/reprojection.html?gpu&amp;strata">Adaptive WebGPU clouds</a></p>
+<p><output>Preparing geometry</output></p><section></section><pre></pre><details><summary>Renderer details</summary><pre id="info"></pre></details>
+<script type="module" src="/tests/renderer/trial.js"></script></html>

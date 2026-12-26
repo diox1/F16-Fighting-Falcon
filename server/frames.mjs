@@ -1,0 +1,20 @@
+// compact-1 is a complete, independently decodable snapshot. References
+// are indexes within this frame, so dropped frames and reconnects need
+// no replay. Preserve IDs in events for players who have since departed.
+export function packFrame({match,time,scores,actors,shots,events,won}){
+  const slots=new Map();
+  for(let i=0;i<actors.length;i++)slots.set(actors[i].id,i);
+  const ref=id=>slots.get(id)??id;
+  const frame=[match,time,scores.blue,scores.red,
+    actors.map(a=>[a.id,a.name,(a.team==='red'?1:0)|(a.npc?2:0)|(a.alive?4:0),
+      a.pos,a.rot,a.speed,a.burner,a.gear,a.life,a.respawn,ref(a.target),a.lock,a.cooldown,a.kills,a.deaths,
+      ...(a.ammo==null?[]:[a.ammo,a.service,a.refills])]),
+    shots.map(s=>[s.id,ref(s.from),ref(s.to),s.pos,s.rot]),
+    events.map(e=>[e.id,e.time,e.type,ref(e.from),ref(e.to),e.pos])];
+  if(won)frame.push(true);
+  return frame;
+}
+
+export function frameLine(frame,compact){
+  return JSON.stringify(compact?{compact:packFrame(frame)}:{frame})+'\n';
+}
