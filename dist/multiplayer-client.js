@@ -3,28 +3,38 @@
 export const scenarios={low:'Low altitude',high:'High altitude',sea:'Open sea'};
 export const defaultSeparation=8000;
 export const separations=[2000,4000,8000,12000,16000,24000];
-export const defaultAI={aiCount:0,aiRespawn:5};
+export const defaultAI={aiCount:0,aiRespawn:5,difficulty:1};
 export const respawnTimes=[0,3,5,10,15,30,60,120];
 
 // Decode the opt-in compact-1 layout from server/frames.mjs. All numbers
 // and vectors use the original JSON precision and no previous frame.
-export function unpackFrame([match,time,blue,red,rows,rounds,log,won]){
+export function unpackFrame([match,time,blue,red,rows,rounds,log,won,battle]){
   const idAt=ref=>typeof ref==='number'?rows[ref][0]:ref;
-  const actors=rows.map(([id,name,flags,pos,rot,speed,burner,gear,life,respawn,target,lock,cooldown,kills,deaths,ammo,service,refills])=>({
+  const actors=rows.map(([id,name,flags,pos,rot,speed,burner,gear,life,respawn,target,lock,cooldown,kills,deaths,ammo,service,refills,rescue])=>({
     id,name,team:flags&1?'red':'blue',npc:!!(flags&2),pos,rot,speed,burner,gear,
     alive:!!(flags&4),life,respawn,target:idAt(target),lock,cooldown,kills,deaths,
-    ...(ammo==null?{}:{ammo,service,refills})
+    ...(ammo==null?{}:{ammo,service,refills}),
+    ...(flags&8?{relaunch:true}:{}),
+    ...(rescue?{rescue:{status:rescue[0],pos:rescue[1],heading:rescue[2],bank:rescue[3],deploy:rescue[4]}}:{})
   }));
   const shots=rounds.map(([id,from,to,pos,rot])=>({id,from:idAt(from),to:idAt(to),pos,rot}));
-  const events=log.map(([id,time,type,from,to,pos])=>({id,time,type,from:idAt(from),to:idAt(to),pos}));
+  const events=log.map(([id,time,type,from,to,pos,kind,roundId])=>({id,time,type,from:idAt(from),to:idAt(to),pos,
+    ...(kind?{kind,roundId}:{})}));
   const frame={match,time,actors,shots,events,scores:{blue,red}};
   if(won===true)frame.won=true;
+  if(battle)frame.battle=battle;
   return frame;
 }
 
 const lerp=(a,b,t)=>a+(b-a)*t;
 function interpolate(a,b,t){
   if(!a||a.life!==b.life||a.alive!==b.alive)return b;
+  if(a.rescue&&b.rescue?.status==='descending'){
+    const r=a.rescue,s=b.rescue,turn=s.heading-r.heading;
+    return {...b,rescue:{...s,pos:s.pos.map((x,i)=>lerp(r.pos[i],x,t)),
+      heading:r.heading+t*Math.atan2(Math.sin(turn),Math.cos(turn)),
+      bank:lerp(r.bank,s.bank,t),deploy:lerp(r.deploy,s.deploy,t)}};
+  }
   const pos=b.pos.map((x,i)=>lerp(a.pos[i],x,t));
   // q and -q describe the same rotation. Interpolate the short way.
   const sign=a.rot.reduce((dot,x,i)=>dot+x*b.rot[i],0)<0?-1:1;
@@ -33,14 +43,16 @@ function interpolate(a,b,t){
 }
 
 const tidy=text=>text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').trim();
-export function createMultiplayer({onRoom=()=>{},onFrame=()=>{},onChat=()=>{},onError=()=>{},onExit=()=>{},base='/multiplayer/'}={}){
+export const playerBuild=globalThis.document?.querySelector?.('meta[name="falcon-build"]')?.content||'dev';
+const admissions=new Set(['create','join','claim','start']);
+export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=()=>{},onError=()=>{},onExit=()=>{},base='/multiplayer/'}={}){
   const root=base.replace(/\/*$/,'/');
   let session=null,pending=null;
   const net={id:null,pin:null,room:null,frame:null,queue:null,messages:[],
     list:async()=> (await request('list')).rooms,
-    create(name,{aiCount=defaultAI.aiCount,aiRespawn=defaultAI.aiRespawn,...options}={}){
+    create(name,{aiCount=defaultAI.aiCount,aiRespawn=defaultAI.aiRespawn,difficulty=defaultAI.difficulty,...options}={}){
       const room={separation:defaultSeparation,...options,name};
-      if(room.mode!=='teams')Object.assign(room,{aiCount,aiRespawn});
+      if(room.mode!=='teams')Object.assign(room,{aiCount,aiRespawn,difficulty});
       return enter('create',room);
     },
     join:(name,code,pin='')=>enter('join',{name,code:code.trim().toUpperCase(),pin}),
@@ -50,12 +62,19 @@ export function createMultiplayer({onRoom=()=>{},onFrame=()=>{},onChat=()=>{},on
     move:(id,team)=>command('move',{id,team}),
     start:()=>command('start',{}),
     lobby:()=>command('lobby',{}),
-    fire:target=>command('fire',{target,life:me()?.life}),
+    // A release should use the pose under the pilot's sight. Waiting
+    // for the next state interval can move the plane an entire deck width.
+    fire:(target,f)=>command('fire',{target,life:me()?.life,
+      ...(f&&session?{pose:flightPose(f,target,null,true)}:{})}),
     send,sample,spawn,leave,chat
   };
   const me=()=>net.frame?.actors.find(a=>a.id===net.id);
   async function request(path,body,s,stream=false){
     const headers={};
+    if(admissions.has(path)){
+      if(updates?.blocked)throw new Error(updates.stale?'Reload the game to play.':'New matches are paused for an update.');
+      headers['X-Falcon-Build']=updates?.build||playerBuild;
+    }
     if(stream)headers['X-Falcon-Frames']='compact-1';
     if(s)headers.Authorization='Bearer '+s.token;
     if(body)headers['Content-Type']='application/json';
@@ -70,6 +89,7 @@ export function createMultiplayer({onRoom=()=>{},onFrame=()=>{},onChat=()=>{},on
     if(res.status===204)return;
     const data=await res.json().catch(()=>null);
     if(!res.ok||!data){
+      if(data?.update)updates?.receive(data.update);
       const err=new Error(data?.error||'Multiplayer service unavailable');
       err.status=res.status;throw err;
     }
@@ -99,6 +119,7 @@ export function createMultiplayer({onRoom=()=>{},onFrame=()=>{},onChat=()=>{},on
   }
   function accept(s,message,admission){
     if(s!==session)return;
+    if(message.type==='update')return updates?.receive(message);
     if(message.type==='removed'){
       clear(s,'removed');onError(new Error(typeof message.message==='string'?tidy(message.message).slice(0,240):'Removed from the room.'));
       return;
@@ -226,21 +247,35 @@ export function createMultiplayer({onRoom=()=>{},onFrame=()=>{},onChat=()=>{},on
     if(data)accept(s,data);
     return net.room;
   }
-  function send(f,target=null){
+  function flightPose(f,target,rescue,release=false){
+    session.sent=performance.now();
+    // Ordinary flight updates are compact. A single launch packet keeps
+    // the exact sight pose so rounding doesn't move an edge-of-deck hit.
+    const pos=[f.pos.x,f.pos.y,f.pos.z],rot=[f.rot.x,f.rot.y,f.rot.z,f.rot.w];
+    const body={match:net.room.match,life:me()?.life??1,seq:++session.seq,target,recovery:true,
+      pos:release?pos:pos.map(x=>Math.round(x*10)/10),
+      rot:release?rot:rot.map(x=>Math.round(x*10000)/10000),
+      speed:release?f.speed:Math.round(f.speed),gear:f.gear??0,burner:f.burner??0,crashed:!!(f.crashed||f.failure||rescue)};
+    // Localized reason text stays on this device. Keep the aircraft's
+    // last pose separate from the pilot during a canopy descent.
+    if(rescue)body.rescue={status:rescue.status,heading:rescue.heading,bank:rescue.bank,deploy:rescue.deploy,
+      pos:[rescue.pos.x,rescue.pos.y,rescue.pos.z].map(x=>Math.round(x*100)/100)};
+    return body;
+  }
+  function send(f,target=null,rescue=null){
     const s=session,now=performance.now();
     if(!s||net.room?.phase!=='playing'||net.frame?.won||s.inflight>=2||now-s.sent<75)return;
     const actor=me();
-    if(actor&&!actor.alive)return;
-    s.sent=now;s.inflight++;
-    const body={match:net.room.match,life:actor?.life??1,seq:++s.seq,target,
-      pos:[f.pos.x,f.pos.y,f.pos.z].map(x=>Math.round(x*10)/10),
-      rot:[f.rot.x,f.rot.y,f.rot.z,f.rot.w].map(x=>Math.round(x*10000)/10000),
-      speed:Math.round(f.speed),gear:f.gear??0,burner:f.burner??0,crashed:!!(f.crashed||f.failure)};
+    if(actor&&!actor.alive&&(!rescue||actor.rescue&&actor.rescue.status!=='descending'))return;
+    s.inflight++;
+    const body=flightPose(f,target,rescue);
     request('state',body,s).catch(error=>{
       if(session===s&&error.status===400&&!s.rejected){s.rejected=true;onError(error)}
     }).finally(()=>s.inflight--);
   }
   function spawn(){
+    const actor=me();
+    if(actor?.relaunch)return {pos:[...actor.pos],hdg:0,speed:0,throttle:0,grounded:true,gear:1};
     const start=net.room?.players.find(p=>p.id===net.id)?.spawn;
     return start?{...start,pos:[...start.pos]}:null;
   }
@@ -249,8 +284,11 @@ export function createMultiplayer({onRoom=()=>{},onFrame=()=>{},onChat=()=>{},on
     if(!a||!b)return b;
     const t=Math.min(1,(performance.now()-session.received)/Math.max(1,1000*(b.time-a.time)));
     if(t>=1)return b;
-    return {...b,actors:b.actors.map(p=>interpolate(a.actors.find(x=>x.id===p.id),p,t)),
-      shots:b.shots.map(p=>interpolate(a.shots.find(x=>x.id===p.id),p,t))};
+    const mix=(old,now)=>now.map(p=>interpolate(old.find(x=>x.id===p.id),p,t));
+    const frame={...b,actors:mix(a.actors,b.actors),shots:mix(a.shots,b.shots)};
+    if(a.battle&&b.battle?.rounds.length)
+      frame.battle={...b.battle,rounds:mix(a.battle.rounds,b.battle.rounds)};
+    return frame;
   }
   return net;
 }

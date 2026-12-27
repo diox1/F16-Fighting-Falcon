@@ -75,9 +75,9 @@ function reset(){
   $('tabs').replaceChildren();$('operator').replaceChildren();
   $('accessGuide').hidden=$('switchLogin').hidden=true;
   $('loginNote').textContent='';
-  $('monitor').hidden=$('presence').hidden=true;
+  $('monitor').hidden=$('presence').hidden=$('patchStatus').hidden=true;
   $('presence').replaceChildren();
-  for(const id of ['rows','metrics','health','warning','status','count','network','hosting'])$(id).replaceChildren();
+  for(const id of ['rows','metrics','health','warning','status','count','network','hosting','patchStatus'])$(id).replaceChildren();
 }
 function loginMode(create){
   enrolling=create;
@@ -467,7 +467,32 @@ $('tags').onsubmit=event=>{
   action('Save site tags?',updates.join(' · ')+'. Only save code you trust. Players will receive these changes when they load the game.',
     'Save changes',tags,null,false,'tags');
 };
-function updateSummary({summary,capacity,health:network,live,presence}){
+function patchStatus(update){
+  const panel=$('patchStatus');
+  panel.hidden=!update;
+  if(!update){panel.replaceChildren();return}
+  const {current,next,phase,matches,players}=update;
+  const active=number(matches)+(matches===1?' active match':' active matches')+' · '+
+    number(players)+(players===1?' pilot':' pilots');
+  const row=div('line',element('strong','','Game build'),badge(current));
+  let note='';
+  if(phase!=='ready'){
+    if(!next){
+      row.append(badge('Patch unavailable','warn'));
+      note='New matches are paused. Check the queued build on the server.';
+    }else if(phase==='draining'){
+      row.append(badge('Patch queued · '+next,'warn'));
+      note='New matches are paused. The update starts after the last match ends. Pilots will need to reload.';
+    }else{
+      row.append(badge('Applying patch · '+next,'warn'));
+      note='All matches have ended. Pilots can reload and play once the new build is live.';
+    }
+  }
+  row.append(element('span','inMatch',active));
+  // Keep polling from repeating the same announcement or interrupting a copy.
+  if(panel.textContent!==row.textContent+note)panel.replaceChildren(row,...(note?[muted(note)]:[]));
+}
+function updateSummary({summary,capacity,health:network,live,presence,update}){
   $('presence').hidden=!presence;
   if(presence){
     const totals=[['total','Online now'],['single','Single-player'],['multi','Multiplayer'],['menu','In menu']];
@@ -485,8 +510,9 @@ function updateSummary({summary,capacity,health:network,live,presence}){
   }
   $('metrics').replaceChildren(...cards);
   const health=[];
+  patchStatus(update);
   if(capacity){
-    const full=live.length>=capacity.maxRooms,paused=capacity.blocked||full;
+    const full=live.length>=capacity.maxRooms,paused=capacity.blocked||full||update&&update.phase!=='ready';
     health.push(badge(paused?'New rooms paused':'Hosting open',paused?'warn':'ok'));
     for(const [key,title] of [['cpu','CPU'],['memory','Memory']]){
       if(!Number.isFinite(capacity[key]))continue;
@@ -499,7 +525,7 @@ function updateSummary({summary,capacity,health:network,live,presence}){
     const reason=capacity.blocked?'Resource pressure'+(capacity.reason?' · '+capacity.reason.toUpperCase():''):
       capacity.maxRooms===0?'Hosting disabled':full?'Room cap reached':'';
     $('hosting').replaceChildren(element('strong','',live.length+' / '+(capacity.maxRooms??'—')+' rooms'),
-      badge(number(capacity.queued)+' queued'),reason?badge(reason,'warn'):'');
+      badge(number(capacity.queued)+' in room queue'),reason?badge(reason,'warn'):'');
     if(network){
       const speed=n=>Number.isFinite(n)?n.toFixed(2):'—';
       const io=network.networkAvailable?

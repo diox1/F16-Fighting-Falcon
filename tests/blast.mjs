@@ -62,3 +62,27 @@ test('manual ship hits spray water while air contacts leave no surface wave',()=
     assert.ok(particles.every(p=>p.pos.length()<1500));
   }
 });
+
+test('the new sensor strikes show the correct surface plume in live and replay frames',()=>{
+  for(const id of [9,10,11]){
+    const water=id===10;
+    const m={id,tower:id===9,blast:point(0,water?15:125,0),blastAge:.54,
+      groundBlast:true,loadout:{outer:['bombLite','bomb','bombXL'][id-9]}};
+    const {draw,ring,smoke}=range(m);
+    draw(.54);
+    assert.ok(ring.visible&&smoke.visible);
+    assert.ok(cloud(smoke).some(p=>p.kind===(water?3:4)));
+  }
+});
+
+test('a guided missile striking a cliff produces ground debris instead of an air flash',()=>{
+  const m={id:5,burst:point(0,101,0),burstTime:0,burstGround:true};
+  const {draw,ring,smoke}=range(m);
+  draw(.4);
+  assert.ok(ring.visible&&smoke.visible);
+  assert.ok(cloud(smoke).some(p=>p.kind===4));
+  draw(1.8);
+  assert.ok(smoke.visible);
+  draw(3.4);
+  assert.ok(!smoke.visible);
+});

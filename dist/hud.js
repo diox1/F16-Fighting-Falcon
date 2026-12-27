@@ -3,6 +3,7 @@ import {direction,gateStations,gateHalfWidth} from './pass.js';
 import {miniMap} from './chart.js';
 import {guidance,waypointCue} from './navigation.js';
 import {weaponLabel,weaponCode} from './payload.js';
+import {baseTarget,battleWeapon,battleCue} from './battle-hud.js';
 const {round,floor,sin,cos,abs,PI,min,max,tan}=Math;
 const temp=position(),up=position(),right=position(),dir=position();
 // A screen-space control, independent of the helmet display or chase camera.
@@ -25,6 +26,7 @@ function stickCue(c,{x,y,dx,dy,radius,dead}){
   c.lineWidth=1.15;c.strokeStyle='#e4fff3b8';c.stroke();
   c.restore();
 }
+import {drawStrikeOptics} from './strike-optics.js';
 export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
   c.clearRect(0,0,W,H);
   const cockpit=view===1,small=H<600||W<720;
@@ -32,6 +34,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
   const S=n=>Math.round(n*scale);
   if(flash>.01){c.fillStyle='rgba(215,229,255,'+flash*.056+')';c.fillRect(0,0,W,H)}
   if(hide)return;
+  if(drawStrikeOptics(c,W,H,f,m,input,touch))return;
   const actors=m.networkFrame?.actors;
   if(cockpit&&!actors){if(input.drag)stickCue(c,input.drag);return}
   c.save();
@@ -79,12 +82,13 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
   }
   // The selected pilot already has a lock cue. Other aircraft get a small
   // ally chevron or hostile diamond. Keep names apart in tight formations.
+  const base=baseTarget(m);
   let selected;
   if(actors&&m.playerId!=null&&m.team){
     const labels=[],r=max(4,S(6));
     for(const actor of actors){
       if(!actor.alive||actor.id===m.playerId)continue;
-      if(actor.id===m.targetId&&m.target&&!f.grounded){selected=actor;continue}
+      if(!base&&actor.id===m.targetId&&m.target&&!f.grounded){selected=actor;continue}
       const p=right.fromArray(actor.pos),range=p.distanceToSquared(camera.position);
       if(range>20000**2)continue;
       const [x,y]=screen(p);
@@ -104,7 +108,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
     if(input.drag)stickCue(c,input.drag);
     return;
   }
-  const onlineWeapon=m.online?'AAM × '+(m.loadout?.missiles??4):'';
+  const onlineWeapon=battleWeapon(m);
   // Keep the centre clear of fixed instruments. The only central cues are
   // angular references and the flight vector or the next world-space gate.
   const compact=H<530||W<730;
@@ -223,9 +227,9 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
     text(f.g.toFixed(1)+' G',x,y-S(26),font,ink,'left');
     const rate=round(f.climb*FT*60/50)*50;
     text((rate>0?'+':'')+rate+' FPM',W-pad,y-S(26),font,ink,'right');
-    if(m.id===5||m.id===7||m.sandbox||m.freeAim){
+    if(m.id===5||m.id===7||m.strike||m.sandbox||m.freeAim){
       const tx=x+2,ty=y-S(59);
-      const air=m.id===5||m.air,ammo=m.loadout?.[air?'missiles':'bombs']??max(0,(m.id===5?4:2)-m.shots);
+      const air=m.id===5||m.air||m.baseMode==='missile',ammo=m.loadout?.[air?'missiles':'bombs']??max(0,(m.id===5?4:2)-m.shots);
       const label=onlineWeapon||(m.loadout?weaponLabel(m.loadout,air):weaponCode(null,air)+' × '+ammo);
       path([tx,ty,tx+8,ty-3,tx+41,ty-3,tx+46,ty-7,tx+46,ty+7,tx+41,ty+3,tx+8,ty+3,tx,ty]);
       text(label,W-pad,ty,max(14,S(18)),ammo&&(!m.online||!m.cooldown)?ink:amber,'right');
@@ -273,7 +277,11 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
       path([-10,-9,3,0,-10,9],amber,3);c.restore();
     }else{
       const r=active?max(14,S(19)):max(7,S(9));
-      if(active&&(m.sandbox||m.id===3||m.id===5||m.id===7||m.id===6&&m.phase===1)){
+      if(active&&base){
+        // Leave the predicted impact visible inside the objective outline.
+        const h=r*1.2;
+        path([x,y-h,x+h,y-h*.54,x+h,y+h*.54,x,y+h,x-h,y+h*.54,x-h,y-h*.54,x,y-h],m.ready?ink:amber,2);
+      }else if(active&&(m.sandbox||m.id===3||m.id===5||m.id===7||m.id===6&&m.phase===1)){
         const green='#85ffad',col=m.ready||m.bomb||m.active&&m.aim>0?green:amber;
         if(m.id===5||m.id===3||m.air)path([x-r,y-r,x+r,y-r,x+r,y+r,x-r,y+r,x-r,y-r],col,1.8);
         else for(const s of [-1,1])for(const v of [-1,1])path([x+s*r*.5,y+v*r,x+s*r,y+v*r,x+s*r,y+v*r*.5],col,2.15);
@@ -287,9 +295,10 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
     if(active){
       const offset=max(28,S(36)),flip=bottomRow&&y+offset>clearY-12;
       if(selected?.name&&!far&&!flip)text(selected.name.slice(0,16),x,y-offset,max(12,S(15)),danger);
-      const kind=m.sandbox?(m.air?'JET  ':m.ships?'SHIP  ':'RADAR  '):m.id===5?'DRONE  ':'';
-      const label=m.id===4?'RWY 36':(m.ready&&m.aim>=1?(m.drop?'DROP  ':'LOCK  '):kind)+(delta.length()/NM).toFixed(1)+' NM';
-      text(label,x,y+(flip?-offset:offset),max(12,S(15)),amber);
+      const kind=m.sandbox?(m.air?'JET  ':(m.surfaceLabel||'SITE')+'  '):m.id===5?'DRONE  ':m.strike?(m.phase===3?'EXIT  ':m.phase===0?'GATE  ':'SITE  '):'';
+      const type=base?base+'  ':m.ready&&m.aim>=1?(m.drop?'DROP  ':'LOCK  '):kind;
+      const label=m.id===4?'RWY 36':type+(delta.length()/NM).toFixed(1)+' NM';
+      text(label,x,y+(flip?-offset:offset),max(12,S(15)),base&&m.ready?ink:amber);
     }
   }
   // A personal waypoint has its own heading bug and a cyan ring. Draw it
@@ -322,15 +331,19 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
   if(m.prediction&&!f.grounded){
     const cue=m.prediction,[x,y]=screen(cue.point),r=max(10,S(14));
     if(temp.z<1&&x>0&&x<W&&y>0&&y<H){
-      if(!m.air){
+      if(!m.air&&m.baseMode!=='missile'){
         const [a,b]=screen(dir.copy(f.forward).multiplyScalar(4100).add(f.pos));
         const dx=x-a,dy=y-b,d=max(1,Math.hypot(dx,dy));
         if(d>2*r)path([a+dx*r/d,b+dy*r/d,x-dx*r/d,y-dy*r/d],ink,1.15);
       }
-      circle(x,y,r);circle(x,y,1.7);
-      for(const side of [-1,1])path([x+side*r,y,x+side*r*1.65,y]);
-      text(m.air?'VIS':cue.time.toFixed(1)+' S   '+round(cue.range)+' M',x,y+r+S(14),max(12,S(14)));
-    }else if(!m.air)text('IMPACT BELOW VIEW  ·  '+cue.time.toFixed(1)+' S',mid,
+      const color=base&&!m.ready?amber:ink;
+      circle(x,y,r,color);circle(x,y,1.7,color);
+      for(const side of [-1,1])path([x+side*r,y,x+side*r*1.65,y],color);
+      if(base){
+        const offset=max(28,S(36)),flip=bottomRow&&y+offset>clearY-12;
+        text(battleCue(m),x,y+(flip?offset:-offset),max(12,S(14)),color);
+      }else text(m.air?'VIS':cue.time.toFixed(1)+' S   '+round(cue.range)+' M',x,y+r+S(14),max(12,S(14)));
+    }else if(!m.air&&m.baseMode!=='missile')text(base?battleCue(m)+'  ·  OFFSCREEN':'IMPACT BELOW VIEW  ·  '+cue.time.toFixed(1)+' S',mid,
       bounds?min(.73*H,clearY-18):.73*H,font,amber);
   }
   if(m.drop&&!m.bomb&&m.button==='Release'){
@@ -372,7 +385,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
     if(m.lead)target(m.lead,false);
     else if(m.id!==7&&m.path?.[m.index+1])target(m.path[m.index+1],false);
     target(m.target,true);
-  }
+  }else if(m.freeAim&&m.lead&&!f.grounded)target(m.lead,false);
   if(m.sandbox&&!f.grounded){
     const stats=[];
     if(touch)stats.push(onlineWeapon||weaponLabel(m.loadout,m.air));

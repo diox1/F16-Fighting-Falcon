@@ -137,6 +137,9 @@ meter::-webkit-meter-optimum-value{background:var(--accent)}
 #monitor{background:#121a21;border:1px solid var(--edge);border-radius:8px;margin-top:12px;padding:14px 18px}
 #monitor .line{gap:12px}
 #monitor small{margin-top:7px;font-variant-numeric:tabular-nums}
+#patchStatus{margin-top:12px;padding-top:12px;border-top:1px solid var(--edge)}
+#patchStatus .badge{max-width:100%;line-height:1.35}
+#patchStatus .inMatch{margin-left:auto;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
 nav{display:flex;gap:22px;margin-top:26px;border-bottom:1px solid var(--edge);overflow-x:auto;padding-top:3px;scrollbar-width:thin}
 nav button{border:0;border-radius:0;border-bottom:2px solid transparent;color:var(--muted);background:none;padding:12px 3px;white-space:nowrap;font-size:15px}
 nav button[aria-pressed=true]{color:var(--fg);border-color:var(--accent)}
@@ -204,6 +207,8 @@ dd{min-width:0}
   .metric small{font-size:12px}
   #metrics{gap:8px}
   .row,.roomHead,#monitor{padding:13px;gap:12px}
+  #monitor #patchStatus .line{gap:7px 10px}
+  #patchStatus .inMatch{width:100%}
   .roomHead .actions,.row .actions{gap:6px}
   .roomHead .actions button{flex:auto}
   nav{gap:16px;margin-top:14px}

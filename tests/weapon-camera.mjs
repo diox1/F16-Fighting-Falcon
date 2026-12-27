@@ -215,6 +215,111 @@ test('network tracking filters old shots, other pilots and stale kill events',()
   assert.ok(!watch.active);
 });
 
+// Fly toward a wall from the south. The valley is bounded on the east,
+// so an unchecked clockwise orbit would pass behind two mountains.
+for(const hz of [30,60,240])test('mountain strike at '+hz+' Hz backs away before orbiting on the open side',()=>{
+  const ground=(x,z)=>Math.max(12,140-6*z,12+Math.max(0,x-65)*8);
+  const cam=new PerspectiveCamera(53,16/9,.55,70000);
+  const watch=createWeaponCamera(ground),step=1/hz;
+  const hit=position(0,140,0),f={forward:position(0,0,-1)};
+  const round={dir:f.forward,pos:position(0,140,540),speed:540,serial:1,side:1};
+  const m={shots:0,manualShots:[]},previous=position(),ray=position();
+  let first,initial,impactFrames=0,returned=false;
+  for(let frame=0;frame<hz*7;frame++){
+    previous.copy(cam.position);
+    watch.before(f,m,{fireHeld:true},step);
+    m.shots=1;
+    round.pos.z=Math.max(0,540*(1-frame/hz));
+    if(frame<hz)m.manualShots[0]=round;
+    else if(frame===hz){
+      m.impacts=[{pos:hit.clone(),scale:.49}];m.manualShots.length=0;
+    }
+    watch.after(f,m,step);
+    cam.position.set(-400,290,700+frame*50*step);cam.quaternion.identity();cam.fov=53;
+    watch.apply(cam);
+    if(watch.phase==='idle'&&frame>hz){returned=true;break}
+    if(!watch.active)continue;
+    const p=cam.position;
+    assert.ok(p.y>ground(p.x,p.z)+1,'camera collided with terrain');
+    if(watch.phase==='flight'){
+      inView(cam,round.pos);
+      if(frame===hz-1)assert.ok(p.distanceTo(round.pos)>29,'no anticipatory pullback');
+      continue;
+    }
+    if(watch.phase!=='impact')continue;
+    assert.deepEqual(watch.impactPoint,hit);
+    assert.equal(watch.impactScale,.49);
+    assert.ok(Math.abs(watch.impactAge-impactFrames*step)<.0001);
+    if(!impactFrames++){
+      first=p.distanceTo(hit);initial=p.clone().sub(hit);
+      assert.ok(p.distanceTo(previous)<1,'cut at the moment of detonation');
+    }
+    inView(cam,hit);
+    for(let j=1;j<=40;j++){
+      ray.lerpVectors(hit,p,j/40);
+      assert.ok(ray.y>ground(ray.x,ray.z),'crater hidden by terrain');
+    }
+    if(frame===hz*2){
+      assert.ok(p.distanceTo(hit)>first+100);
+      assert.ok(p.y>180);
+    }
+    if(frame===hz*5){
+      assert.ok(p.x<0&&p.z>0,'orbit should go west into the open valley');
+      assert.ok(ray.subVectors(p,hit).angleTo(initial)>.7);
+    }
+  }
+  assert.equal(impactFrames,5*hz);
+  assert.ok(returned&&watch.impactPoint===null&&watch.impactScale===0);
+});
+
+for(const kind of ['bomb','missile'])test('a multiplayer base '+kind+' follows only its own round and impact',()=>{
+  const {m,camera,watch,step}=setup();
+  m.playerId='pilot';
+  const old={id:101,from:'pilot',kind,pos:[500,190,-100],rot:[0,0,0,1]};
+  const own={...old,id:105,pos:[0,90,-500]};
+  const frame=m.networkFrame={time:4,shots:[],battle:{rounds:[old]},events:[]};
+  step(true,noop);
+  frame.battle.rounds.push({...old,id:104,from:'wing'},own);
+  for(let i=0;i<12;i++)step(true,noop);
+  assert.equal(watch.phase,'flight');
+  inView(camera,position(...own.pos));
+  frame.battle.rounds.pop();
+  frame.events.push({from:'pilot',type:'baseHit',roundId:101,pos:old.pos},
+    {from:'pilot',type:kind==='bomb'?'baseBomb':'baseMissile',roundId:105,pos:own.pos});
+  step(true,noop);
+  assert.equal(watch.phase,'flight');
+  const at=[0,7,-511];
+  frame.events.push({from:'pilot',type:kind==='bomb'?'baseHit':'baseMiss',roundId:105,pos:at});
+  step(true,noop);
+  assert.equal(watch.phase,'impact');
+  assert.deepEqual(watch.impactPoint.toArray(),at);
+  assert.equal(watch.impactScale,kind==='bomb'?1:.5);
+  inView(camera,position(...at));
+});
+
+test('the return path starts rising before it reaches a mountain ridge',()=>{
+  const terrain=(_x,z)=>z>600&&z<920?520:0;
+  const cam=new PerspectiveCamera(56,16/9,.55,70000),watch=createWeaponCamera(terrain);
+  const f={forward:position(0,0,-1)},m={shots:0};
+  const b={serial:1,velocity:position(0,-100,-180),pos:position(0,120,0),kind:'bomb'};
+  let prior,most=0,peak=0;
+  for(let i=0;i<74;i++){
+    watch.before(f,m,{fireHeld:i<20},dt);
+    m.shots=1;m.manualShots=[b];
+    watch.after(f,m,dt);
+    cam.position.set(0,200,1500);cam.quaternion.identity();cam.fov=56;
+    watch.apply(cam);
+    if(watch.phase==='return'){
+      peak=Math.max(peak,cam.position.y);
+      assert.ok(cam.position.y>terrain(cam.position.x,cam.position.z));
+      if(prior)most=Math.max(most,Math.abs(cam.position.y-prior.y));
+    }
+    prior=cam.position.clone();
+  }
+  assert.ok(peak>525&&most<50,'large jump at ridge instead of a continuous rise');
+  assert.equal(watch.phase,'idle');
+});
+
 test('keyboard, touch and gamepad expose the hold independently of the one-shot launch',t=>{
   for(const key of ['window','document','navigator']){
     const old=Object.getOwnPropertyDescriptor(globalThis,key);

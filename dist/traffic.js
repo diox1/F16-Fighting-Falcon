@@ -7,27 +7,53 @@ const {min,max,abs,hypot,floor}=Math;
 const sides=[-1,1],V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z);
 
 function circuit(segments,curve,speed){
-  const spine=[];
+  const spine=[],joins=[];
   for(const [line,first,last] of segments){
     const road=curve(line),a=first/(line.length-1),b=last/(line.length-1);
     const steps=max(8,Math.ceil(abs(b-a)*road.getLength()/6));
     const start=road.getPoint(a),end=road.getPoint(b);
+    // The two adjacent streets meet here. Keep the common station so a
+    // long segment cannot cut across a yard at a sharp junction.
+    joins.push(spine.length);
+    spine.push(start);
     for(let j=1;j<steps;j++){
       const q=road.getPoint(a+(b-a)*j/steps);
       if(q.distanceTo(start)>5&&q.distanceTo(end)>5)spine.push(q);
     }
   }
+  // Round off the turn without pulling the path far from the junction.
+  // A finite radius keeps the two offset lanes apart through the apex.
+  const corner=V();
+  for(const i of joins){
+    const l=spine.length;
+    corner.addVectors(spine[(i+l-1)%l],spine[(i+1)%l]).multiplyScalar(.5);
+    spine[i].lerp(corner,min(.59,3.45/max(.01,corner.distanceTo(spine[i]))));
+  }
   const path=new T.CatmullRomCurve3(spine,true);
   path.arcLengthDivisions=spine.length*3;
   const n=Math.ceil(path.getLength()/2.45),p=path.getSpacedPoints(n);
-  const stamp=new Float32Array(n+1);
+  const stamp=new Float32Array(n+1),speed2=new Float32Array(n),length=new Float32Array(n);
   const a=V(),b=V();
   for(let i=0;i<n;i++){
     a.subVectors(p[i],p[(i+n-6)%n]).normalize();
     b.subVectors(p[(i+6)%n],p[i]).normalize();
-    const velocity=speed/(1+1.82*(1-a.dot(b)));
-    stamp[i+1]=stamp[i]+p[i].distanceTo(p[i+1])/velocity;
+    const velocity=speed/(1+2.48*(1-a.dot(b)));
+    speed2[i]=velocity*velocity;
+    length[i]=p[i].distanceTo(p[i+1]);
   }
+  // Limit acceleration in either direction along the closed loop. The two
+  // sweeps across the seam let cars brake before the bend even on replay.
+  for(let k=0;k<2;k++){
+    for(let i=0;i<n;i++){
+      const j=(i+1)%n;
+      speed2[j]=min(speed2[j],speed2[i]+5.5*length[i]);
+    }
+    for(let i=n-1;i>=0;i--)speed2[i]=min(speed2[i],speed2[(i+1)%n]+5.5*length[i]);
+  }
+  for(let i=0;i<n;i++){
+    stamp[i+1]=stamp[i]+2*length[i]/(Math.sqrt(speed2[i])+Math.sqrt(speed2[(i+1)%n]));
+  }
+  const brake=i=>speed2[(i+n-2)%n]-speed2[(i+2)%n];
   return (time,phase,lane,point,forward)=>{
     const z=time*lane+phase*stamp[n];
     const sec=z-stamp[n]*floor(z/stamp[n]);
@@ -41,6 +67,8 @@ function circuit(segments,curve,speed){
     a.subVectors(p[i+1],p[(i+n-1)%n]);
     b.subVectors(p[(i+2)%n],p[i]);
     forward.lerpVectors(a,b,u).normalize().multiplyScalar(lane);
+    // Signed change of speed over ~10 metres lights only the slowing lane.
+    return min(1,max(0,(lane*(brake(i)*(1-u)+brake(i+1)*u)-5)/39));
   };
 }
 
@@ -49,7 +77,10 @@ function circuit(segments,curve,speed){
 export function parkedCar({face},P,paint){
   const ring=(w,h,a,b)=>[P(-w,h,a),P(w,h,a),P(w,h,b),P(-w,h,b)];
   const base=ring(.87,.04,-2.14,2.14),belt=ring(.91,.83,-2.05,2.05);
-  const cowl=ring(.88,.83,-1.22,1.66),roof=ring(.73,1.47,-.52,1.04);
+  // Vary the silhouette without changing parking, hitboxes or lot seeds.
+  const wagon=(paint&3)===1,hatch=(paint&3)===2;
+  const aft=wagon?1.87:hatch?1.76:1.55,tip=wagon?1.69:hatch?1.4:.98;
+  const cowl=ring(.88,.83,-1.22,aft),roof=ring(.73,1.47,-.52,tip);
   face(0x353432,ring(1,.024,-2.19,2.21));
   for(let i=0;i<4;i++){
     const j=(i+1)%4;
@@ -58,8 +89,12 @@ export function parkedCar({face},P,paint){
   }
   face(paint,belt,7);face(paint,roof,7);
   for(const k of sides){
-    const z=k*2.154;
-    face(k>0?0xb12c24:0xbcc5c3,[P(-.76,.47,z),P(.76,.47,z),P(.76,.65,z),P(-.76,.65,z)]);
+    // The lamp housings follow the rake of the body ends.
+    for(const i of sides)face(k>0?0xb12c24:0xbcc5c3,[
+      P(.41*i,.47,k*2.108),P(.806*i,.47,k*2.108),P(.806*i,.68,k*2.084),P(.41*i,.68,k*2.084)
+    ]);
+    face(0x24282c,[P(k*.893,.83,.22),P(k*.893,.83,.35),P(k*.743,1.47,.35),P(k*.743,1.47,.22)]);
+    if(wagon)face(0x3e4547,[P(.59*k,1.47,-.45),P(.59*k,1.47,1.55),P(.59*k,1.54,1.5),P(.59*k,1.54,-.4)]);
   }
 }
 
@@ -157,7 +192,8 @@ function glows(scene,uniforms,count){
         bool pole=lamp.z>1.5;
         vec3 col=pole?vec3(1.,.608,.253):lamp.z<.5?vec3(1.,.035,.006):vec3(.92,.92,.79);
         float dusk=max(gold,storm);
-        float on=pole?dusk*.56:(.11+.73*dusk)*(.22+.78*stretch);
+        float brake=max(0.,-lamp.z);
+        float on=pole?dusk*.56:(.11+.73*dusk+brake*1.6)*(.22+.78*stretch);
         light=col*on*exp(-r*fog)*(1.-smoothstep(1100.,1970.,r));
         gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
         gl_PointSize=clamp(2240./r,3.,pole?18.:13.);
@@ -212,8 +248,10 @@ function lowBeams(scene,uniforms,count,ground){
       varying vec2 coord;
       varying float gain;
       void main(){
-        float lobe=exp(-2.9*coord.y)*(1.-smoothstep(.33,.92,abs(coord.x)));
-        gl_FragColor=vec4(1.,.84,.56,gain*lobe*.108);
+        float spread=abs(coord.x);
+        float pair=1.-smoothstep(.03,.39,abs(spread-.52));
+        float lobe=exp(-2.9*coord.y)*(1.-smoothstep(.33,.92,spread));
+        gl_FragColor=vec4(1.,.84,.56,gain*lobe*(.092+.13*pair*(1.-coord.y)));
         #include <colorspace_fragment>
       }`
   }));
@@ -233,25 +271,40 @@ function lowBeams(scene,uniforms,count,ground){
   };
 }
 
-export function createTraffic(scene,ground,uniforms,roads,lanes,curve,batch,mat,poles,damage){
+export function createTraffic(scene,ground,uniforms,roads,lanes,curve,batch,mat,poles,damage,portals=[]){
   let seed=89532;
   const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
   const paint=[0x9f3021,0xd5d5d3,0x37393b,0x354a54,0x737f82,0xbebbb5,0x534944,0xe9e4de];
   const vehicles=[];
-  function loop(segments,speed,count,offset,bypass=false){
+  // Use the actual planes of the tunnel mouths. The road tiles stop at
+  // the last complete station, several metres outside the runway mask.
+  const entrances=portals.map(({pair:[a,b],side})=>({
+    x:(a[0]+b[0])*.5,z:(a[1]+b[1])*.5,
+    dx:side*(b[0]-a[0])/19.26,dz:side*(b[1]-a[1])/19.26
+  }));
+  function underground(x,z){
+    if(!belowRunway(x,z,26))return false;
+    if(belowRunway(x,z,3))return true;
+    for(const q of entrances){
+      const u=x-q.x,v=z-q.z,d=u*q.dz-v*q.dx;
+      if(d>=0&&d<30&&abs(u*q.dx+v*q.dz)<9.64)return true;
+    }
+    return false;
+  }
+  function loop(segments,speed,count,offset,bypass=false,outerArc=false){
     const route=circuit(segments,curve,speed);
     const surface=({x,z})=>bypass&&x>2606?deckHeight(x,z,ground):ground(x,z)+(offset>2?.16:.115);
     for(const lane of sides)for(let i=0;i<count;i++){
       const van=rand()<.167;
       const color=new T.Color(van?0xd2d1c5:paint[floor(rand()*paint.length)]);
       const body=van?damage.body('car',2.02,2.3,5.52,surface):damage.body('car',1.82,1.52,4.42,surface);
-      vehicles.push({body,route,lane,phase:(i+.67*rand())/count,color,van,offset:bypass&&i%2?8.9:offset,bypass});
+      vehicles.push({body,route,lane,phase:(i+.67*rand())/count,color,van,offset:bypass&&i%2?8.9:offset,bypass,outerArc});
     }
   }
   const r=(n,i,j)=>[roads[n],i,j],l=(n,i,j)=>[lanes[n],i,j];
   // Perimeter and north shore, market circuit, high pastures, eastern
   // residential loops and the two approaches to the harbour.
-  loop([r(0,0,15),r(3,0,10),r(10,0,8),r(1,8,14),r(9,0,4),r(2,14,0)],16.1,28,2.37);
+  loop([r(0,0,15),r(3,0,10),r(10,0,8),r(1,8,14),r(9,0,4),r(2,14,0)],16.1,28,3.62);
   loop([l(16,0,5),l(20,5,2),l(15,4,2)],10.1,6,1.45);
   loop([l(27,2,6),l(30,0,2)],9.85,3,1.45);
   loop([l(4,2,4),l(5,0,3),l(3,3,2),l(4,1,2)],8.6,3,1.43);
@@ -260,7 +313,7 @@ export function createTraffic(scene,ground,uniforms,roads,lanes,curve,batch,mat,
   loop([l(48,2,5),l(49,6,3),l(51,3,0)],8.7,3,1.43);
   loop([l(56,0,3),l(55,1,4),l(53,6,3),l(52,4,1)],9.2,5,1.43);
   // Vesterport's waterfront and inland ring, and the Alder Valley farms.
-  loop([r(13,1,5),r(14,9,4),l(66,0,3)],12.8,8,1.81);
+  loop([r(13,1,5),r(14,9,4),l(66,0,3)],12.8,8,1.81,false,true);
   loop([l(63,1,6),r(14,8,7),l(64,5,0),r(14,2,1)],10.7,6,1.45);
   loop([r(15,0,7),l(74,5,0)],14.1,5,1.73);
   // The expressway reconnects to the perimeter road at both ends.
@@ -298,11 +351,15 @@ export function createTraffic(scene,ground,uniforms,roads,lanes,curve,batch,mat,
       const {body}=v;
       body.ready=false;
       if(time>=body.hit)continue;
-      v.route(time,v.phase,v.lane,p,f);
+      const brake=v.route(time,v.phase,v.lane,p,f);
       const merge=v.bypass?max(0,min(1,(p.x-2606)/28)):0;
-      const offset=v.bypass?2.37+(v.offset-2.37)*merge:v.offset;
+      // Airport drivers use the outside lane of the wide perimeter road.
+      // The express loop exits into its own inner lane. Vesterport's two
+      // routes likewise keep separate lanes on their shared southern arc.
+      const offset=v.bypass?1.28+(v.offset-1.28)*merge:
+        v.outerArc?v.offset+1.95*max(0,min(1,(p.z-4250)/80)):v.offset;
       const x=p.x-f.z*offset,z=p.z+f.x*offset;
-      if(belowRunway(x,z,3))continue;
+      if(underground(x,z))continue;
       const bypass=merge>0,grade=bypass?deck:ground,y=grade(x,z);
       const d=(x-eye.x)**2+(z-eye.z)**2+(y-eye.y)**2;
       if(y<1)continue;
@@ -322,7 +379,7 @@ export function createTraffic(scene,ground,uniforms,roads,lanes,curve,batch,mat,
         const s=side*.61,along=sign*(len+.06),h=v.van?.884:.7;
         glow.add(x+right.x*s-back.x*along+up.x*h,
           level+right.y*s-back.y*along+up.y*h,z+right.z*s-back.z*along+up.z*h,
-          sign*f.x,sign*f.z,sign<0?0:1);
+          sign*f.x,sign*f.z,sign<0?-brake:1);
       }
       if(dusk>.04&&d<(quality===0?290:680)**2)beams.add(x,z,f.x,f.z,len,bypass);
     }

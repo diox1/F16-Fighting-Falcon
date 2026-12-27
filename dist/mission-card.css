@@ -1,0 +1,37 @@
+/* Keep the renderer sized while the camera is free of flight instruments. */
+body.inMissionCut :is(#hud,#flight,#telemetry){display:none!important}
+#missionCard{
+  position:fixed;inset:0;z-index:80;display:grid;place-items:center;isolation:isolate;
+  overflow:hidden;touch-action:none;user-select:none;
+}
+.missionBlack{position:absolute;inset:0;opacity:0;background:#000}
+.missionStamp{
+  position:relative;display:grid;justify-items:center;opacity:0;text-align:center;
+  font:700 min(8.4vw,14vh,178px)/1 Cond,'Arial Narrow',sans-serif;
+  text-transform:uppercase;letter-spacing:.025em;color:#f4f8ff;
+}
+.missionStamp svg{width:1.48em;fill:#ffbf59;margin-bottom:.23em;filter:drop-shadow(0 0 .15em #f89a1938)}
+.missionStamp strong{font:inherit;white-space:nowrap}
+.missionStamp span{
+  display:flex;align-items:center;gap:1.05em;margin-top:1.45em;
+  font:500 clamp(11px, min(1.34vw,2.3vh),28px)/1.15 Mono,monospace;
+  letter-spacing:.26em;color:#ffcb7a;
+}
+.missionStamp span:before,.missionStamp span:after{
+  content:"";width:4.4em;height:1px;background:linear-gradient(90deg,transparent,#ffcb7a88)
+}
+.missionStamp span:after{transform:scaleX(-1)}
+#missionSkip{
+  position:absolute;bottom:max(3.5vh,env(safe-area-inset-bottom));right:max(3.25vw,env(safe-area-inset-right));
+  padding:0 1em;min-height:44px;gap:.75em;background:#02091285;border:1px solid #fff3;
+  border-radius:2px;color:#fff;font:600 clamp(15px,1.16vw,22px)/1 Cond,sans-serif;
+  letter-spacing:.1em;text-transform:uppercase;
+}
+#missionSkip kbd{font:500 .75em/1 Mono,monospace;letter-spacing:0;text-transform:none;color:inherit;border:1px solid #fff7}
+#missionSkip svg{width:1em;fill:currentColor;display:none}
+#missionSkip:is(:hover,:focus-visible){color:var(--accent);background:#07121ee0}
+@media(pointer:coarse){
+  #missionSkip kbd{display:none}
+  #missionSkip svg{display:block}
+}
+@media(prefers-reduced-motion:reduce){#missionSkip{transition:none;transform:none}}

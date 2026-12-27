@@ -29,7 +29,7 @@ function steer(f,target,height){
 }
 import {passPilot as chase} from './pass-pilot.js';
 const recon=(f,m)=>steer(f,m.target,!m.phase?98:m.index<3?515:137);
-const strike=(f,m)=>({...steer(f,m.target,m.phase?335:90),action:m.ready});
+const strike=(f,m)=>({...steer(f,m.target,m.phase?(m.index===1?600:335):90),action:m.ready});
 
 function fly(id,pilot,seconds,storm=0,hz=60){
   const calls=[],notices=[],play=name=>calls.push(name),toast=text=>notices.push(text);
@@ -59,20 +59,27 @@ function success(result){
 
 for(const storm of [0,1]){
   const weather=storm?' in turbulence':' in calm air';
-  test('Glacier Pursuit rejects an early shot, dodges the first missile and allows a second lock'+weather,()=>{
+  test('Glacier Pursuit permits an opening launch and rewards a patient second shot'+weather,()=>{
     let tried=false,droneClearance=Infinity;
+    const launches=[];
     const {m,calls,notices}=success(fly(5,(f,m)=>{
       const p=m.target;
       if(p)droneClearance=Math.min(droneClearance,p.y-ground(p.x,p.z));
       const early=m.button&&!m.ready&&!tried;
       if(early)tried=true;
-      return {...chase(f,m),action:early||m.ready};
-    },180,storm));
-    assert.ok(m.tracking>=80&&m.hit&&m.shots===2&&m.loadout.missiles===2);
+      const fire=m.ready&&(!m.shots||m.station>m.total*.79);
+      if(fire)launches.push(m.station);
+      return {...chase(f,m),action:early||fire};
+    },205,storm));
+    assert.ok(launches[0]<1000&&launches[1]>m.total*.79);
+    assert.ok(m.droneKill&&m.tracking>=80&&m.hit&&m.shots===2&&m.loadout.missiles===2);
     assert.ok(calls.filter(k=>k==='terrain').length<=1,'a safe river run should not repeat pull-up calls');
     assert.ok(droneClearance>90&&Number.isFinite(droneClearance));
     assert.ok(notices.includes('Hold for lock'));
-    assert.deepEqual(calls.filter(k=>['locked','missile','airBurst','splashDrone'].includes(k)),
+    // Waiting for the final straight means deliberately letting several
+    // locks expire. Both launches must still have a fresh lock.
+    const events=calls.filter(k=>['locked','missile','airBurst','splashDrone'].includes(k));
+    assert.deepEqual(events.filter((k,i)=>k!=='locked'||events[i-1]!=='locked'),
       ['locked','missile','airBurst','locked','missile','splashDrone']);
   });
   test('Silent Shutter photographs the post, crosses the ridge and transmits over water'+weather,()=>{
@@ -80,9 +87,9 @@ for(const storm of [0,1]){
     const {m,f}=success(fly(6,(f,m)=>{
       stages.add(m.index);
       return {...recon(f,m),action:m.ready&&!m.active};
-    },120,storm));
-    assert.ok(m.hold>=15&&m.data>=3&&m.track>=9);
-    assert.deepEqual([...stages],[0,1,2,3,4]);
+    },200,storm));
+    assert.ok(m.hold>=15&&m.data>=3&&m.track===10);
+    assert.deepEqual([...stages],[0,1,2,3,4,5,6]);
     assert.ok(ground(f.pos.x,f.pos.z)<0&&f.agl*FT<650);
   });
   test('Black Tide arms, turns between locks and disables both moving ships'+weather,()=>{
@@ -91,11 +98,11 @@ for(const storm of [0,1]){
       if(m.armed&&m.ready){
         headings.push(f.heading);
         assert.ok(m.drop.aligned&&Math.abs(m.drop.steer)<=1&&Math.abs(m.drop.seconds)<=m.drop.window);
-        assert.ok(f.agl*FT>=900&&f.agl*FT<=1600);
+        assert.ok(m.index===0?f.agl*FT>=900&&f.agl*FT<=1600:f.agl*FT>=1650&&f.agl*FT<=2300);
       }
       return strike(f,m);
-    },132,storm));
-    assert.ok(m.armed&&m.hold>=12&&m.shots===2);
+    },215,storm));
+    assert.ok(m.armed&&m.hold>=12&&m.secondHold>=10&&m.shots===2);
     assert.ok(m.ships.every(s=>s.disabled));
     assert.equal(calls.filter(k=>k==='locked').length,2);
     assert.ok(headings.length===2&&headings[0]-headings[1]>.55);
@@ -165,8 +172,8 @@ test('Glacier Pursuit rewards fast exits and leaves time to react to braking cue
     const stick=chase(f,{id:m.id,lead:m.lead,...cue});
     if(stick.brake)brakes++;
     if(stick.burner)burner++;
-    return {...stick,action:m.ready};
-  },180));
+    return {...stick,action:m.ready&&(!m.shots||m.station>m.total*.79)};
+  },205));
   assert.ok(fastest>270&&slowest<150&&lead>1350);
   assert.ok(high-low>130&&high<300&&crossings===crossingSpecs.length);
   assert.ok(brakes>220&&burner>340&&m.hit&&m.shots===2);
@@ -178,7 +185,7 @@ test('Glacier Pursuit drone outruns a pilot cruising at the pass pace',()=>{
     return {...stick,burner:false,throttle:f.ias<goal-6?1:f.ias>goal+6?-1:0,action:m.ready};
   },235);
   assert.match(f.failure,/drone escaped/);
-  assert.ok(m.tracking<80&&!m.shots);
+  assert.ok(!m.droneKill&&m.shots===1,'without a sprint the drone should open a gap after the first lock');
 });
 test('Glacier Pursuit flies through bends and lock breaks without pose jumps at 240 Hz',()=>{
   const noop=()=>{},dt=1/240;
@@ -253,7 +260,7 @@ test('a close burner push through the last hairpin keeps the rendered drone outs
 });
 for(const hz of [30,120]){
   test('Glacier Pursuit can keep up and score at '+hz+' Hz',()=>{
-    const {m}=success(fly(5,(f,m)=>({...chase(f,m),action:m.ready}),210,0,hz));
+    const {m}=success(fly(5,(f,m)=>({...chase(f,m),action:m.ready&&(!m.shots||m.station>m.total*.79)}),210,0,hz));
     assert.ok(m.hit&&m.shots===2&&m.loadout.missiles===2);
   });
   test('five switchbacks reward braking at '+hz+' Hz',()=>{
@@ -284,11 +291,64 @@ test('banking away during a recording resets the frame count',()=>{
     return attempted?{roll:1}:{...recon(f,m),action:m.ready&&!m.active};
   },61);
   assert.ok(!f.failure&&attempted&&m.active&&!m.ready&&m.data===0);
+  assert.equal(m.frameLosses,1);
+});
+test('Silent Shutter needs both steady, low relay passes and the marked exit',()=>{
+  const noop=()=>{},sea=()=>-100;
+  const f=new Flight(missions[6].start,sea,noop),m=sortie(6);
+  Object.assign(m,{phase:2,index:4,target:m.path[4],data:3});
+  f.time=120;
+  const run=(seconds,terrain=sea)=>{
+    for(let i=0;i<seconds*30;i++){
+      f.time+=1/30;
+      tick(f,m,1/30,noop,noop,terrain);
+    }
+  };
+  const approach=(i,dist,height=135)=>{
+    f.pos.copy(m.path[i]).setY(height);f.pos.z+=dist;
+    f.rot.identity();f.sync();
+  };
+  approach(5,750);run(6);
+  approach(4,780);f.bank=1;run(6);
+  f.bank=0;run(6,()=>12);
+  assert.equal(m.track,0);
+  approach(4,1180);run(6);
+  assert.equal(m.track,5);
+  assert.equal(m.index,4,'must still fly through the relay');
+  approach(4,740);run(1);
+  assert.equal(m.index,5);
+  assert.equal(m.track,5);
+  approach(5,800);run(6);
+  assert.equal(m.track,10);
+  assert.equal(m.index,6);
+  assert.equal(m.done,false);
+  approach(6,680,260);run(1);
+  assert.equal(m.done,false);
+  approach(6,650);run(1);
+  assert.ok(m.done&&!f.failure);
+});
+test('Black Tide resets arming and exposure between ships and gives a full camera recovery before the second sweep',()=>{
+  let hit;
+  const {f,m}=fly(7,(f,m)=>{
+    if(!m.index)return strike(f,m);
+    if(hit===undefined){
+      hit=f.time;
+      assert.ok(!m.armed&&!m.phase&&!m.secondHold);
+      assert.equal(m.exposure,0);
+    }
+    if(m.blastAge<15)assert.ok(!m.radar&&!m.exposure);
+    return steer(f,m.target,340);
+  },140);
+  assert.match(f.failure,/500 ft/);
+  assert.ok(f.time-hit>23&&f.time-hit<25);
+  assert.equal(m.peakExposure,1);
+  assert.ok(m.ships[0].disabled&&!m.ships[1].disabled);
 });
 test('An unarmed flyover lets the convoy escape',()=>{
-  const {f,m}=fly(7,(f,m)=>m.phase?steer(f,null,335):steer(f,m.target,90),135);
+  const {f,m,notices}=fly(7,(f,m)=>m.phase?steer(f,null,335):steer(f,m.target,90),217);
   assert.ok(!m.armed&&!m.done&&m.shots===0);
   assert.match(f.failure,/convoy reached/);
+  assert.deepEqual(notices.filter(t=>t.includes('strait')),[60,30,15].map(t=>'Convoy reaches the strait in '+t+' s'));
 });
 test('Black Tide rejects early presses and permits a two-second response in the release window',()=>{
   const lockTimes=[],releaseTimes=[];
@@ -305,7 +365,7 @@ test('Black Tide rejects early presses and permits a two-second response in the 
       if(stick.action)releaseTimes.push(f.time);
     }
     return stick;
-  },132));
+  },215));
   assert.ok(early&&notices.includes('Wait for the green release cue'));
   assert.equal(releaseTimes.length,2);
   assert.equal(m.shots,2);
@@ -323,11 +383,11 @@ function breakTurn(seconds){
 test('A brief break in guidance can be recovered',()=>{
   const pilot=breakTurn(1.5);
   let lost=0;
-  success(fly(7,(f,m)=>{
+  const {m}=success(fly(7,(f,m)=>{
     lost=Math.max(lost,m.bomb?.lost??0);
     return pilot(f,m);
-  },132));
-  assert.ok(lost>1);
+  },215));
+  assert.ok(lost>1&&m.guidanceLoss>=lost&&m.guidanceLoss<2);
 });
 test('A prolonged turn loses guidance before impact',()=>{
   const {f,m}=fly(7,breakTurn(3),80);

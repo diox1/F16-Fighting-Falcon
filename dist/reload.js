@@ -19,6 +19,7 @@ const full=(kit,capacity)=>kit.missiles>=capacity.missiles&&kit.bombs>=capacity.
 
 export function reloadWeapons(f,m,play,toast){
   if(unavailable(f,m))return false;
+  if(m.strike){toast('Two stores issued  ·  No airborne resupply',2);return false}
   if(m.online){toast('Stop on the carrier or airport runway for 5 s to rearm',3);return false}
   if(f.losses>=4){toast('Wing damaged  ·  Reload unavailable',1.5);return false}
   const kit=m.loadout,capacity=targetCounts(f,kit);
@@ -37,7 +38,7 @@ export function reloadWeapons(f,m,play,toast){
 }
 
 export function showReload(button,f,m){
-  const hide=!!(m.online||unavailable(f,m)||f.losses>=4||!m.loadout.reloadAt||
+  const hide=!!(m.online||m.strike||unavailable(f,m)||f.losses>=4||!m.loadout.reloadAt||
     f.losses===3&&full(m.loadout,targetCounts(f,m.loadout)));
   if(button.hidden!==hide)button.hidden=hide;
   if(hide)return;

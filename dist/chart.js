@@ -1,5 +1,6 @@
 import {points as passLine} from './pass.js';
 import {carrier} from './airfields.js';
+import {baseTarget} from './battle-hud.js';
 import {ground} from './terrain.js';
 import {crosswind,crossPoint} from './field.js';
 import * as coast from './coast.js';
@@ -147,12 +148,23 @@ export function miniMap(c,f,m,x,y,r){
   const point=p=>[(p.x-f.pos.x)*scale,(p.z-f.pos.z)*scale];
   const [ax,ay]=point(field);
   const [bx,by]=point(carrier);
-  line(c,ink,6,[bx,by+5],[bx,by-5]);line(c,ice,3,[bx,by+5],[bx,by-5]);
+  const deck=m.battle?'#ff998f':ice,runway=m.battle?'#85dcff':ice;
+  line(c,ink,6,[bx,by+5],[bx,by-5]);line(c,deck,3,[bx,by+5],[bx,by-5]);
   const cross=runwayEnds.map(point);
-  line(c,ink,4,...cross);line(c,ice,2,...cross);
+  line(c,ink,4,...cross);line(c,runway,2,...cross);
   line(c,ink,4,[ax,ay-1600*scale],[ax,ay+1600*scale]);
-  line(c,ice,2,[ax,ay-1600*scale],[ax,ay+1600*scale]);
-  const path=(m.path?.length?m.path.slice(m.index):m.target?[m.target]:[]).map(point);
+  line(c,runway,2,[ax,ay-1600*scale],[ax,ay+1600*scale]);
+  if(m.battle){
+    // A home mark at the edge keeps the return course visible in a fight.
+    const red=m.team==='red',x=red?bx:ax,y=red?by:ay,d=Math.hypot(x,y);
+    if(d>r){
+      c.save();c.translate(x*(r-9)/d,y*(r-9)/d);c.rotate(f.heading);
+      polygon(c,[[-5,4],[-5,-1],[0,-6],[5,-1],[5,4]],red?deck:runway,ink,2);
+      c.restore();
+    }
+  }
+  const mark=mapContact(m);
+  const path=(m.path?.length?m.path.slice(m.index):mark?[mark]:[]).map(point);
   if(path.length){
     if(!canyon){line(c,ink,3.6,[0,0],...path);line(c,amber,1.8,[0,0],...path)}
     for(const [px,py] of path)circle(c,px,py,3,amber,ink,1);
@@ -179,9 +191,10 @@ export function miniMap(c,f,m,x,y,r){
 // current position and, when nearby, the airfield. Never let altitude zoom it.
 function extent(f,m,w,h){
   const all=[f.pos,...(m.path||[]).slice(m.index)];
-  if(m.target)all.push(m.target);
+  if(mapContact(m))all.push(mapContact(m));
+  if(m.air&&m.sandbox&&m.lead)all.push(m.lead);
   if(waypoint(f))all.push(waypoint(f));
-  if(!m.id&&distance(f.pos,field)<42000)all.push(carrier,field);
+  if(m.battle||!m.id&&distance(f.pos,field)<42000)all.push(carrier,field);
   if(distance(f.pos,field)<42000)all.push(field,{x:0,z:-7300});
   const xs=all.map(p=>p.x),zs=all.map(p=>p.z);
   const minX=Math.min(...xs),maxX=Math.max(...xs),minZ=Math.min(...zs),maxZ=Math.max(...zs);
@@ -332,7 +345,8 @@ function symbols(c,f,m,box,w,h){
   const point=p=>at(p.x,p.z);
   const notes=labels(c,w,h,compact);
   const [px,py]=point(f.pos);
-  const points=m.path?.length?m.path:m.target?[m.target]:[];
+  const mark=mapContact(m);
+  const points=m.path?.length?m.path:mark?[mark]:[];
   const index=m.path?.length?m.index||0:0;
   const route=points.map(point);
   c.save();c.lineJoin='round';
@@ -343,7 +357,10 @@ function symbols(c,f,m,box,w,h){
   const beam=Math.max(4,25/step);
   polygon(c,[[cx-beam,cy+size],[cx-beam,cy-size*.65],[cx,cy-size],[cx+beam,cy-size*.65],[cx+beam,cy+size]],ice,ink,2);
   notes.reserve(px,py,22);
-  notes.text('CARRIER  ·  360°',cx,cy,ice,true);
+  if(m.battle){
+    notes.text(compact?'RED  ·  CARRIER':'RED  ·  CARRIER  ·  360°',cx,cy,'#ff998f',true);
+    notes.text(compact?'BLUE  ·  NORTH COAST':'BLUE  ·  NORTH COAST  ·  36 / 18',ax,ay,'#85dcff',true);
+  }else notes.text('CARRIER  ·  360°',cx,cy,ice,true);
   const wp=waypoint(f);
   if(wp)notes.reserve(...point(wp),16);
   for(const [x,y] of route)notes.reserve(x,y,10);
@@ -375,10 +392,15 @@ function symbols(c,f,m,box,w,h){
       const color=active?amber:i<index?'#8edbba':'#ffe9ad';
       if(active)circle(c,x,y,14,null,amber,2);
       diamond(c,x,y,active?9:7,color,ink);
+      if(m.strike){
+        const label=i===m.path.length-2?m.strike.plan.label.toUpperCase():i===m.path.length-1?'EXIT':
+          Math.round(m.path[i].y*3.28084)+' FT';
+        notes.text(label,x,y,color,true);
+      }
       if(m.id===2)notes.text(gateName(i),x,y,color,true,i>=3);
       if(m.id===8)notes.text('PASS '+(i+1),x,y,color,true,i>=4);
-      if(m.online||m.sandbox||m.id===3||m.id===5)notes.text(m.id===5?'DRONE':'CONTACT',x,y,color,true);
-      if(m.id===6)notes.text(['LOW','DISH','RIDGE','BAY','EXIT','COAST'][i],x,y,color,true,i>3);
+      if(!baseTarget(m)&&(m.online||m.sandbox||m.id===3||m.id===5))notes.text(m.id===5?'DRONE':contactName(m),x,y,color,true);
+      if(m.id===6)notes.text(['LOW','DISH','RIDGE','BAY','RELAY A','RELAY B','EXIT'][i],x,y,color,true,i>3);
       if(m.id===7)notes.text('JAMMER '+(i+1),x,y,color,true,i===1);
     }
   }
@@ -391,8 +413,13 @@ function symbols(c,f,m,box,w,h){
     circle(c,x,y,3.5,cyan,ink,2);
     notes.text('WP',x,y,cyan,true,true);
   }
+  if(m.air&&m.sandbox&&m.lead&&!m.freeAim&&m.surfaceLabel){
+    const [x,y]=point(m.lead);
+    diamond(c,x,y,7,ice,ink);
+    notes.text(m.surfaceLabel,x,y,ice,true);
+  }
   const right= ax<w-(compact?285:238);
-  notes.text('NORTH COAST   36 / 18   11 / 29',ax+(right?34:-7),ay-12,ice,true,right);
+  if(!m.battle)notes.text('NORTH COAST   36 / 18   11 / 29',ax+(right?34:-7),ay-12,ice,true,right);
   notes.reserve(ax,ay,1600/step);
   if(!compact){
     for(const {name,x,z} of coast.landmarks||[]){
@@ -427,14 +454,22 @@ function background(c,box,w,h,detail){
   }
 }
 
+function mapContact(m){
+  return m.target||(m.freeAim?m.lead:null);
+}
+function contactName(m){
+  return m.online||!m.sandbox?'CONTACT':m.air&&!m.freeAim?'JET':m.surfaceLabel||'SITE';
+}
+
 export function drawMap(canvas,f,m,weather=''){
   warmChart();
   const c=canvas.getContext('2d'),panel=canvas.closest('#panel');
   const status=panel.querySelector('#chartStatus'),clear=panel.querySelector('#chartClear');
   const [pilot,fix,sky]=panel.querySelector('#chartInfo').children;
-  const target=m.target||field;
-  const name=!m.target?'RWY 36':m.online||m.sandbox||m.id===3?'CONTACT':
-    m.id===2?gateName(m.index):m.id===8?'PASS '+(m.index+1):m.id===5?'DRONE':
+  const redHome=m.battle&&m.team==='red',objective=baseTarget(m);
+  const markPoint=mapContact(m),target=markPoint||(redHome?carrier:field);
+  const name=!markPoint?(redHome?'CARRIER':'RWY 36'):objective?objective:m.online||m.sandbox||m.id===3?contactName(m):
+    m.strike?(m.phase===3?'EXIT':m.phase===0?'GATE':m.strike.plan.label.toUpperCase()):m.id===2?gateName(m.index):m.id===8?'PASS '+(m.index+1):m.id===5?'DRONE':
     m.id===6?(m.index===1?'DISH':'ROUTE'):m.id===7?'SHIP':'RWY 36';
   pilot.textContent='HDG '+headingText(f.heading)+'°  ·  '+Math.round(f.pos.y*FT).toLocaleString('en-US')+' FT';
   fix.textContent=name+'  '+brg(f.pos,target)+'  /  '+nautical(distance(f.pos,target));

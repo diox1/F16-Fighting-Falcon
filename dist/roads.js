@@ -268,6 +268,40 @@ function hasArea(poly){
 }
 export function streetPlan(){
   const bins=new Map(),tiles=[],portals=[];
+  // Lot gates are placed after the survey. Keep their frontage clear of
+  // barriers and signs without holding a global list between map loads.
+  const verges=new Map();
+  function markDriveway([x,,z],halfWidth,lot){
+    const key=floor(x/32)*65536+floor(z/32);
+    if(!verges.has(key))verges.set(key,[]);
+    verges.get(key).push({x,z,halfWidth});
+    if(!lot)return;
+    // Cut a splayed entrance through the footway. Use the original survey
+    // frame so the kerb follows the street even when a house is set askew.
+    const a=lot.dx*lot.sign,b=lot.dz*lot.sign,local=lot.road<6;
+    const depth=local?1.83:4.79,w=halfWidth+.56;
+    const at=(u,v)=>[x+a*u-b*v,z+b*u+a*v];
+    const mouth=[at(-w,-depth),at(-halfWidth,.86),at(halfWidth,.86),at(w,-depth)];
+    const r=w+depth;
+    for(let i=floor((x-r)/32);i<=floor((x+r)/32);i++)for(let j=floor((z-r)/32);j<=floor((z+r)/32);j++){
+      const bin=bins.get(i*65536+j);
+      if(!bin)continue;
+      for(const tile of bin){
+        if(tile.type!==(local?5:6)||tile.cutBy.length||tile.aprons?.at(-1)===mouth)continue;
+        if(separate(mouth,tile.quad)||separate(tile.quad,mouth))continue;
+        (tile.aprons??=[]).push(mouth);
+      }
+    }
+  }
+  function clearVerge(x,z,margin=0){
+    const key=floor(x/32)*65536+floor(z/32);
+    for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
+      const list=verges.get(key+i*65536+j);
+      if(list)for(const p of list)
+        if((x-p.x)**2+(z-p.z)**2<=(p.halfWidth+margin)**2)return false;
+    }
+    return true;
+  }
   function add(road,quad,type,prev){
     const x0=min(quad[0][0],quad[1][0],quad[2][0],quad[3][0]),x1=max(quad[0][0],quad[1][0],quad[2][0],quad[3][0]);
     const z0=min(quad[0][1],quad[1][1],quad[2][1],quad[3][1]),z1=max(quad[0][1],quad[1][1],quad[2][1],quad[3][1]);
@@ -323,10 +357,21 @@ export function streetPlan(){
     for(const tile of tiles){
       const {quad,type,cutBy}=tile;
       if(!cutBy.length){
-        const ahead=tile.next?.cutBy.length,behind=tile.prev?.cutBy.length;
-        if((ahead||behind)&&type>=5){
+        const ahead=crosswalk(tile.next),behind=crosswalk(tile.prev);
+        if((ahead||behind)&&(type===5||type===6)){
           const at=quad[ahead?2:0][3];
           callback(quad.map(([x,z,u,v])=>[x,z,ahead?u:-u,abs(v-at)]),type+.18,tile);
+        }else if(tile.aprons){
+          let pieces=[quad];
+          for(const aperture of tile.aprons){
+            const next=[];
+            for(const poly of pieces){
+              const inside=cut(poly,aperture,next);
+              if(inside&&hasArea(inside))callback(inside,5.4,tile);
+            }
+            pieces=next;
+          }
+          for(const poly of pieces)if(hasArea(poly))callback(poly,type,tile);
         }else callback(quad,type,tile);
         continue;
       }
@@ -351,7 +396,34 @@ export function streetPlan(){
       return (v-b)*(x-a)>=(u-a)*(z-b);
     }));
   }
-  return {survey,emit,portals,tiles,obstructed};
+  return {survey,emit,portals,tiles,obstructed,markDriveway,clearVerge};
+}
+
+// Never mark pedestrian crossings for dirt tracks or two contiguous
+// lengths of the same road. Slip roads supply their own merge paint.
+function crosswalk(tile){
+  return tile?.cutBy.some(other=>other.type>=5&&other.road!==tile.road);
+}
+
+// Give-way signs stand on the inbound right verge of a side road where
+// its lane meets a larger street. Faces share the close street batch.
+function yieldSign(tile,plan,ground,layers){
+  const ahead=crosswalk(tile.next);
+  const junction=ahead?tile.next:tile.prev;
+  if(!junction?.cutBy.some(other=>other.type===6))return;
+  const a=tile.quad[ahead?2:0],b=tile.quad[ahead?1:3];
+  const dx=b[0]-a[0],dz=b[1]-a[1],len=hypot(dx,dz);
+  if(len<6)return;
+  const u=dx/len,v=dz/len,x=a[0]+u*4.58-v*.69,z=a[1]+v*4.58+u*.69;
+  if(!plan.clearVerge(x,z,.83)||plan.obstructed(x,z,tile.road))return;
+  const g=layers(x,z)[2],y=ground(x,z);
+  const P=(w,h,d)=>[x+w*v+u*d,y+h,z-w*u+v*d];
+  g.face(0x6e7777,[P(-.054,-.16,0),P(.054,-.16,0),P(.054,3.19,0),P(-.054,3.19,0)]);
+  g.face(0x889091,[P(0,-.16,-.054),P(0,-.16,.054),P(0,3.19,.054),P(0,3.19,-.054)]);
+  const plate=(d,w,h,t,color)=>g.face(color,[P(-w,h,d),P(w,h,d),P(0,t,d)]);
+  plate(-.06,.585,3.27,2.25,0x828784);
+  plate(.06,.585,3.27,2.25,0xaf2e23);
+  plate(.084,.39,3.15,2.47,0xf2ead5);
 }
 
 // Cut-and-cover entrances keep the airport strip clear. Traffic disappears
@@ -377,6 +449,7 @@ export function streetFurniture(plan,ground,layers,register){
   // A shared point on each station keeps the folded rail continuous on
   // tight bends. Check beyond the graded shoulder to find the cliff edge.
   for(const tile of plan.tiles){
+    if(tile.type===5&&!tile.cutBy.length)yieldSign(tile,plan,ground,layers);
     if(tile.type<6||tile.cutBy.length)continue;
     for(const i of [0,1]){
       const a=tile.quad[i],b=tile.quad[3-i],dx=b[0]-a[0],dz=b[1]-a[1],l=hypot(dx,dz);
@@ -384,6 +457,7 @@ export function streetFurniture(plan,ground,layers,register){
       const u=(i?1:-1)*(-dz/l),v=(i?1:-1)*dx/l;
       const y=ground(a[0],a[1]),far=ground(a[0]+u*42,a[1]+v*42);
       if(y-far<8.5&&tile.type!==6.36)continue;
+      if(!plan.clearVerge(a[0]+dx*.5,a[1]+dz*.5,l*.5+.4))continue;
       const wall=layers(a[0],a[1])[1];
       const point=(q,r)=>{
         const d=tile.type===6.36?.36:.85;

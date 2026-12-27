@@ -7,7 +7,7 @@ import {ground} from '../../dist/terrain.js';
 import {attach,presets} from '../../dist/payload.js';
 import {sortie} from '../../dist/missions.js';
 
-export function create(g,settings){
+export function create(g,settings,count=120){
   settings.weather=2;
   const w=weather(2),m=sortie(0),input={orbitX:0,orbitY:0,range:1};
   const span=Math.hypot(1500,1100),c=1500/span,s=1100/span;
@@ -26,7 +26,7 @@ export function create(g,settings){
   // Sample the 120 Hz simulation once. Repeated frame requests during
   // shader warm-up and still previews must not advance the flight.
   const frames=[];
-  for(let i=0;i<240;i++){
+  for(let i=0;i<count*2;i++){
     if(i%2===0){
       if(g.noise)blendWeather(w,2,1/60,f,g.noise);
       const state={pos:f.pos.clone(),rot:f.rot.clone()};
@@ -39,7 +39,7 @@ export function create(g,settings){
     f.step(1/120,{roll,pitch,burner:1},false,w.storm);
   }
   return (t,frame=Math.round(t*60))=>{
-    const {state,rain,wet}=frames[clamp(frame,0,119)];
+    const {state,rain,wet}=frames[clamp(frame,0,count-1)];
     Object.assign(f,state);
     f.sync();
     w.rain=rain;w.wet=wet;

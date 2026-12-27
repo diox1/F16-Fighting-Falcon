@@ -5,6 +5,7 @@ import {PerspectiveCamera,Group} from '../dist/three.module.js';
 import {drawMap} from '../dist/chart.js';
 import {drawHud} from '../dist/hud.js';
 import {projector} from '../dist/combiner.js';
+import {battleWeapon,baseTarget} from '../dist/battle-hud.js';
 import {waypoint,guidance,setWaypoint,clearWaypoint,waypointCue} from '../dist/navigation.js';
 
 const jet=()=>new Flight({pos:[110500,1200,300],speed:185.2,throttle:.5,hdg:0},()=>0,()=>{});
@@ -155,6 +156,40 @@ test('the cue stays conformal ahead, moves to the edge and turns back for a wayp
   near(right.x,60);near(right.y,0);near(right.angle,0);
   assert.equal(view(position(0,-500,20)).angle,Math.PI);
   assert.equal(view(position(0,-100,-5)).angle,Math.PI/2);
+});
+
+test('team battles map both bases and distinguish predicted impacts from air locks in both views',t=>{
+  const f=jet();
+  f.pos.set(2000,220,5000);
+  const target=position(2000,0,0);
+  const m={online:true,sandbox:true,id:0,path:[],index:0,target,team:'red',battle:{},
+    baseMode:'bomb',air:false,ready:true,aim:1,loadout:{bombs:2,missiles:3},
+    prediction:{point:target,time:5,range:5000}};
+  const {paint,ctx}=chart(t,f,m);
+  paint();
+  assert.ok(ctx.labels.some(s=>s.includes('RED  ·  CARRIER')));
+  assert.ok(ctx.labels.some(s=>s.includes('BLUE  ·  NORTH COAST')));
+  assert.ok(!ctx.labels.includes('CONTACT'));
+  const camera=new PerspectiveCamera(60,16/9,.1,90000);
+  camera.position.copy(f.pos);camera.updateMatrixWorld();
+  const display=projector(new Group());
+  for(const [mode,label,action] of [['bomb','BOMB × 2','RELEASE'],['missile','ASM × 3','FIRE']]){
+    m.baseMode=mode;
+    const c=pen();
+    drawHud(c,1280,720,f,m,camera,{},0,0,{},false,0,false);
+    assert.ok(c.labels.includes(label));
+    assert.ok(c.labels.some(s=>s.startsWith(action+'  5.0 S')));
+    assert.ok(c.labels.some(s=>s.startsWith('AIRFIELD  ')));
+    assert.ok(!c.labels.some(s=>s.startsWith('LOCK  ')||s.startsWith('RADAR  ')));
+    ctx.arcs.length=0;
+    f.time+=1;display(f,m,{},camera);
+    // The combiner uses stroke lettering and renders an impact ring
+    // instead of a target lock. Only canvas fallback text uses fillText.
+    assert.equal(battleWeapon(m,' '),label.replace(' × ',' '));
+    assert.equal(baseTarget(m),'AIRFIELD');
+    assert.ok(ctx.arcs.includes(20));
+    assert.ok(!ctx.arcs.includes(28));
+  }
 });
 
 test('online lock, mission target, aim and weapon cues survive marking and clearing',t=>{

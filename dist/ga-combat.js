@@ -23,7 +23,7 @@ const emit=(s,event,params)=>track(event,{...s.context,...params});
 
 export function beginCombat(f,m){
   if(!m||m.replay||f?.replay||sessions.has(m))return;
-  const id=Number.isInteger(m.id)&&m.id>=1&&m.id<=8&&!m.online?m.id:0;
+  const id=Number.isInteger(m.id)&&m.id>=1&&m.id<=11&&!m.online?m.id:0;
   const context={game_mode:m.online?'multiplayer':id?'mission':'free_flight',mission_id:id};
   sessions.set(m,{f,context,shots:new WeakMap(),encounter:null,tags:m.tags||0,
     flareTime:m.flares?.at(-1)?.time??-Infinity,latest:0});
@@ -87,6 +87,15 @@ export function combatEvent(m,event,frame){
   s.latest=event.id;
   const own=event.from===m.playerId;
   if(!own&&event.to!==m.playerId)return;
+  if(own&&['baseBomb','baseMissile','baseHit','baseMiss'].includes(event.type)){
+    const weapon={weapon_type:event.kind==='bomb'?'bomb':'missile',aim_mode:'manual'};
+    if(event.type==='baseHit'||event.type==='baseMiss'){
+      const hit=event.type==='baseHit';
+      const target_type=hit?(event.to==='red'?'ship':'airfield_fixture'):'none';
+      emit(s,hit?'weapon_impact':'weapon_miss',{...weapon,target_type});
+    }else emit(s,event.type==='baseBomb'?'bomb_dropped':'missile_fired',weapon);
+    return;
+  }
   if(!['fire','kill','miss'].includes(event.type))return;
   const other=frame.actors.find(a=>a.id===(own?event.to:event.from));
   const opponent=other?.npc?'ai':'player';

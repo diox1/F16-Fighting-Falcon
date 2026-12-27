@@ -3,6 +3,7 @@ import * as T from './three.module.js';
 import {windshield} from './windscreen.js';
 import {clamp} from './flight.js';
 import {cinematicGain} from './chase.js';
+import {separateParticles,restoreParticles} from './airborne.js';
 const v=(...a)=>new T.Vector3(...a).normalize();
 const c=(...a)=>new T.Color(...a);
 export const fronts=[
@@ -203,9 +204,7 @@ float hash(vec2 uv){return fract(52.982*fract(dot(uv,vec2(.06711056,.00583715)))
 `;
 const clouds=common+`
 uniform float steps,deckStorm,frameOffset,historyWeight,historyTime;
-#ifdef SPARSE_RAYS
 layout(location=1) out highp vec4 rayTravel;
-#endif
 uniform mat4 historyClip;
 uniform vec2 previousArea;
 uniform sampler2D historyMap;
@@ -367,9 +366,7 @@ void upperDeck(int level,vec3 d,float limit,float jitter,inout vec3 light,inout 
 }
 void main(){
   vec3 un=rayDir(),d=normalize(un);
-  #ifdef SPARSE_RAYS
-    rayTravel=vec4(0.);
-  #endif
+  rayTravel=vec4(0.);
   // Looking away from the entire atmosphere needs no depth fetch.
   bool missesSky=(d.y<0.&&eye.y<base)||(d.y>=0.&&eye.y>11230.);
   if(missesSky){gl_FragColor=vec4(0.);return;}
@@ -487,11 +484,10 @@ void main(){
     for(int k=0;k<3;k++)upperDeck(k,d,limit,jitter,light,T,rangeMoment);
   }
   vec4 cloudColor=vec4(light*.5,1.-T);
-  #ifdef SPARSE_RAYS
-    // A second attachment keeps the absorption-weighted distance. Encode
-    // the moment before filtering so clear neighbours contribute nothing.
-    rayTravel=vec4(sqrt(rangeMoment*(1.-T)/50000.),0.,0.,1.);
-  #else
+  // Keep the absorption-weighted distance on full and staggered frames.
+  // Clear neighbours contribute neither range nor coverage when filtered.
+  rayTravel=vec4(sqrt(rangeMoment*(1.-T)/50000.),1.-T,0.,1.);
+  #ifndef SPARSE_RAYS
   // Reproject only the water droplets, in the moving cloud frame. This
   // integrates sub-pixel billows without ghosting the jet, horizon or HUD.
   if(historyWeight>0. && T<.988){
@@ -517,11 +513,13 @@ uniform vec2 sampleShift;
 void main(){vUv=uv+sampleShift;gl_Position=vec4(position.xy,0.,1.);}
 `;
 const reconstruct=common+`
+layout(location=1) out highp vec4 rayTravel;
 uniform sampler2D rays,distances,historyMap;
 uniform vec2 traceArea,sampleShift,previousArea;
 uniform mat4 historyClip;
 uniform float historyTime;
 void main(){
+  rayTravel=vec4(0.);
   vec2 halfPixel=.5/vec2(textureSize(rays,0));
   vec2 coord=clamp((vUv-sampleShift)*traceArea,halfPixel,traceArea-halfPixel);
   vec4 now=texture2D(rays,coord);
@@ -541,6 +539,7 @@ void main(){
   // A sky ray next to a ridge may contribute to this interpolated
   // pixel. Discard the sample before it can enter the history buffer.
   if(travel>1.09*limit+90.){gl_FragColor=vec4(0.);return;}
+  rayTravel=vec4(moment,now.a,0.,1.);
   vec3 parcel=eye+dir*min(travel,limit);
   parcel+=cloudWind(parcel.y)*historyTime;
   vec4 prev=historyClip*vec4(parcel,1.);
@@ -611,11 +610,16 @@ void main(){
   gl_FragColor=vec4(amount*.19,sqrt(reach/4900.),1.);
 }`;
 
+// The front, weaker tail and final wake each have time to cross a wide
+// display before this branch and its aircraft-space transform switch off.
+const shockDuration=1.32;
 const composite=common+`
 uniform sampler2D lightVolume;
 uniform float airEnabled;
 uniform vec3 sunClip;
 uniform sampler2D landscape,skyMap;
+uniform sampler2D skyRange,particles,particleDepth;
+uniform bool hasParticles;
 uniform float afterburner,stress,darkness,deckStorm;
 uniform vec2 skyTexel,skyArea;
 uniform vec4 shutter;
@@ -628,7 +632,8 @@ uniform sampler2D waterFilm;
 uniform vec2 shockCenter;
 uniform vec3 nozzle,exhaustDir;
 uniform float engineHeat;
-uniform float shockAge,compression;
+uniform float shockAge;
+uniform vec3 compression;
 uniform vec3 noseView;
 uniform vec4 liftVapor;
 vec3 clearSky(vec3 d){
@@ -666,25 +671,12 @@ vec3 clearSky(vec3 d){
     float r=length(offset);
     float disc=1.-smoothstep(.0063,.0078,r);
     float glare=.59/(1.+900.*r*r)+.51/(1.+96.*r);
-    // Short on-axis veiling flare. Keep the disc, aperture and off-axis
-    // falloff unchanged. The same depth and cloud cover mask the light.
+    // Short on-axis veiling flare. Keep the halo circular at every angle.
     vec2 lens=sunClip.xy*vec2(aspect,1.);
     float axis=1.-smoothstep(.0006,.018,dot(lens,lens)/max(.01,sunClip.z*sunClip.z));
     glare+=axis*(.94/(1.+3600.*r*r)+.16/(1.+290.*r*r));
-    float spikes=0.;
-    if(r<.176){
-      // Six aperture blades with a weaker opposing set. Evaluate only
-      // inside the glare. Neither shadows nor the blue zenith get a tint.
-      vec2 p=vec2(dot(offset,normalize(rayMatrix[0].xyz)),dot(offset,normalize(rayMatrix[1].xyz)));
-      vec2 a=vec2(.9759*p.x+.2182*p.y,.9759*p.y-.2182*p.x);
-      vec2 b=abs(a);
-      float w=.00069+.009*r;
-      vec2 crossRay=min(b,abs(.5*b-.8660254*b.yx))/w;
-      vec2 flare=1./(1.+crossRay*crossRay);
-      spikes=(.48*flare.y+.11*flare.x)*(1.-smoothstep(.0,.151,r));
-    }
     vec3 centre=mix(vec3(1.,.995,.969),vec3(1.,.91,.745),gold);
-    col+=(centre*(disc*5.4+1.76*spikes)+mix(centre,sunlight,.41)*glare)
+    col+=(centre*disc*5.4+mix(centre,sunlight,.41)*glare)
       *((1.-storm)*(1.-smoothstep(.176,.27,r)));
   }
   return col;
@@ -835,15 +827,13 @@ void main(){
     }
   }
   float pressure=0.,rarefaction=0.,collar=0.,silverRim=0.;
-  if(shockAge<1.05||compression>.001){
+  if(shockAge<${shockDuration}||compression.y>.001){
     // Inside, use a cone measured in aircraft coordinates. The front
     // crosses the side windows later than the windscreen. Looking left
     // or right must carry the wave off-axis with the nose.
     vec2 radial=(vUv-shockCenter)*vec2(aspect,1.);
     float r=length(radial);
-    float age=min(shockAge,1.05);
-    float pulse=1.-step(1.05,shockAge);
-    float wind=clock*.33+age*pulse*.92;
+    float age=shockAge;
     float eddy=0.;
     if(glass>.5){
       vec3 local=normalize(localRay*rayDir());
@@ -851,42 +841,40 @@ void main(){
       radial=(vUv-.5)*vec2(aspect,1.)*(-noseView.z)-noseView.xy;
       // Approach haze follows the azimuth of each ray. Pull the wet
       // front out past the canopy on release, shedding wisps behind it.
-      float release=age*pulse;
+      float release=compression.z;
+      float wind=clock*.33+release*.92;
       vec3 p=vec3(local.xy*(.82-.26*release),local.z*.6-wind*.63);
       vec4 curl=textureLod(noiseTex,p,0.);
       vec4 wisps=textureLod(noiseTex,2.8*p+.21*curl.rgr-vec3(0.,0.,wind*.37),0.);
       float fine=textureLod(noiseTex,p*7.1+wisps.grr*.22,0.).r;
       eddy=dot(curl.rg-.5,vec2(.77,.43))+.44*(wisps.g-.5)+.23*(fine-.5);
-      float opening=.33-.092*compression+release*(.98+2.35*release);
-      float edge=r-opening+.14*eddy;
+      float edge=r-compression.x+.14*eddy;
       float veil=smoothstep(-.06,.245,edge)*(1.-smoothstep(.54,1.43,edge));
-      float humidity=.70+.26*wet+.17*mist;
-      float surge=pulse*(1.-smoothstep(.26,.68,age));
-      float opacity=(.59*compression+surge*(.6+.46*smoothstep(0.,.09,age)))*humidity;
+      float opacity=compression.y*(.74+.23*wet+.16*mist);
       float torn=smoothstep(-.4+.48*release,.21+.51*release,eddy);
-      collar=clamp(veil*opacity*(.24+.94*torn),0.,.86);
-      silverRim=(1.-smoothstep(.022,.15,abs(edge-.09)))*opacity*torn;
+      collar=clamp(veil*opacity*(.19+.92*torn+.18*fine),0.,.86);
+      silverRim=(1.-smoothstep(.018,.138,abs(edge-.074)))*opacity*torn;
     }else{
       eddy=textureLod(noiseTex,vec3(radial*.89,age*.35),0.).r-.5;
     }
-    if(pulse>.5){
-      // Three successively weaker compression and rarefaction pairs,
-      // coupled to the opening crack, the tail strike and a softer wake.
+    if(age<${shockDuration}){
+      // A broad front accelerates over the canopy, followed by two
+      // weaker rebounds. Widen it with speed so it reads even at 30 Hz.
       float kick=0.;
       for(int i=0;i<3;i++){
-        float t=age-(i==0?0.:i==1?.13:.235);
+        float t=age-(i==0?0.:i==1?.17:.335);
         if(t<0.)continue;
-        float strength=(i==0?1.:i==1?.68:.39)*smoothstep(0.,.019,t)
-          *(1.-smoothstep(glass>.5?.54:.39,.815,t));
-        float front=r-(glass>.5?.19+t*(1.79+2.09*t):.075+t*(1.38+1.55*t));
+        float strength=(i==0?1.:i==1?.56:.28)*smoothstep(0.,.022,t)
+          *(1.-smoothstep(.68,.96,t));
+        float front=r-(glass>.5?.236+t*(1.22+1.8*t):.057+t*(1.18+1.31*t));
         front+=eddy*(.041+.032*t);
-        float u=front/(.035+.051*t);
+        float u=front/(.048+.083*t+.008*float(i));
         float peak=exp(-u*u);
         kick+=strength*2.16*u*peak;
-        pressure+=strength*peak*(.49+.66*peak)*(1.+eddy*.48);
+        pressure+=strength*peak*(.58+.73*peak)*(1.+eddy*.48);
         rarefaction+=strength*max(0.,-u*peak);
       }
-      uv+=radial/max(.003,length(radial))*vec2(1./aspect,1.)*kick*(glass>.5?.036:.042);
+      uv+=radial/max(.003,length(radial))*vec2(1./aspect,1.)*kick*(glass>.5?.041:.051);
       uv=clamp(uv,vec2(.0005),vec2(.9995));
     }
   }
@@ -902,7 +890,11 @@ void main(){
     uv-=.056*speedGain*edgeSpeed*flow;
     smear=.023*speedGain*edgeSpeed*flow;
   }
-  vec3 d=normalize((rayMatrix*vec4(uv*2.-1.,1.,1.)).xyz);
+  // Sample distance on the same ray as depth, including the speed lens,
+  // heat distortion and pressure waves.
+  vec3 viewRay=(rayMatrix*vec4(uv*2.-1.,1.,1.)).xyz;
+  float rayLength=length(viewRay);
+  vec3 d=viewRay/rayLength;
   // The active rectangle can shrink without reallocating either
   // history texture. Keep all nine filter taps inside the new rectangle.
   vec2 centerUV=clamp(uv*skyArea,vec2(0.),skyArea-1.6*skyTexel);
@@ -914,10 +906,10 @@ void main(){
   cl+=(texture2D(skyMap,centerUV+a)+texture2D(skyMap,centerUV-a)+texture2D(skyMap,centerUV+b)+texture2D(skyMap,centerUV-b))*(.08+.03*edgeSpeed);
   cl+=(texture2D(skyMap,centerUV+c)+texture2D(skyMap,centerUV-c)+texture2D(skyMap,centerUV+e)+texture2D(skyMap,centerUV-e))*(.025+.04*edgeSpeed);
   float terrainDepth=readDepth(uv);
-  bool isSky=terrainDepth>.9999999;
+  bool isSky=terrainDepth>=1.;
   vec4 terrain=texture2D(landscape,sceneUV(uv));
   float z=nearZ*farZ/(farZ-terrainDepth*(farZ-nearZ));
-  float range=z*length(rayDir());
+  float range=z*rayLength;
   float radius=dot(vUv-.5,vUv-.5);
   if(cinematic){
     if(!isSky&&shutter.w>0.&&z<1180.)
@@ -946,17 +938,18 @@ void main(){
     }
     terrain.rgb=mix(terrain.rgb,trail,mixIn);
   }
-  float horizonFade=smoothstep(41200.,62000.,range);
+  float horizonFade=isSky?1.:smoothstep(41200.,62000.,range);
   vec3 skyColor=vec3(0.);
-  if(isSky||horizonFade>0.)skyColor=clearSky(d);
+  if(horizonFade>0.)skyColor=clearSky(d);
   vec3 col=isSky?terrain.rgb+(1.-terrain.a)*skyColor:mix(terrain.rgb,skyColor,horizonFade);
   if(!isSky&&airEnabled>.5&&z<4800.){
     col*=contactLight(uv,z);
     if(airEnabled>1.5&&z<1700.&&storm<.93)col*=sunContact(uv,z);
-    // Reveal mids on the valley floor without lifting blacks, the
-    // whitewater or distant haze. Let shadowed facets keep their hues.
+    // Ease out the valley fill before the contact-light pass ends.
+    // Slant range keeps the same patch of sea lit as the camera pans.
+    float fill=1.-smoothstep(1600.,4800.,range);
     float luminance=dot(col,vec3(.2126,.7152,.0722));
-    col*=1.+.24*(1.-smoothstep(.08,.59,luminance))*(1.-storm);
+    col*=1.+.24*fill*(1.-smoothstep(.08,.59,luminance))*(1.-storm);
   }
   if(airEnabled>.5&&eye.y<5700.&&storm<.97){
     vec3 volumeLight=texture2D(lightVolume,uv).rgb;
@@ -976,7 +969,28 @@ void main(){
   cloudLight-=.24*max(vec3(0.),cloudLight-.45*cl.a)*daylight;
   float cloudWhite=smoothstep(.28,.90,cloudLight.g/max(.005,cl.a));
   vec3 sunlit=vec3(dot(cloudLight,vec3(.21,.72,.07)))*vec3(.993,1.,1.018);
-  col=col*(1.-cl.a)+mix(cloudLight,sunlit,.79*cloudWhite*daylight);
+  vec3 skyLight=mix(cloudLight,sunlit,.79*cloudWhite*daylight);
+  vec3 covered=col*(1.-cl.a)+skyLight;
+  if(hasParticles){
+    // Compare distances along the *same* refracted ray. Composite each
+    // stack only once, so overlapping smoke never burns through a cloud
+    // ahead of it. A soft transition lets a plume emerge from a bank.
+    vec4 fx=textureLod(particles,uv,0.);
+    if(any(greaterThan(fx,vec4(0.)))){
+      vec2 plume=textureLod(particleDepth,uv,0.).rg;
+      float root=plume.r/max(.001,plume.g);
+      float metres=50000.*root*root*rayLength;
+      vec2 bank=textureLod(skyRange,centerUV,0.).rg;
+      float skyRoot=bank.x/max(.001,bank.y);
+      float delta=metres-50000.*skyRoot*skyRoot;
+      float spread=58.+.048*metres;
+      float ahead=smoothstep(-spread,spread,delta)*smoothstep(.0,.04,bank.y);
+      vec3 front=fx.rgb+(1.-fx.a)*covered;
+      vec3 behind=(fx.rgb+(1.-fx.a)*col)*(1.-cl.a)+skyLight;
+      covered=mix(front,behind,ahead);
+    }
+  }
+  col=covered;
   float toward=max(dot(d,sun),0.);
   col+=sunlight*.029*pow(toward,14.)*(1.-storm);
   col+=vec3(.52,.68,1.)*flash*.125;
@@ -984,7 +998,7 @@ void main(){
     vec3 cloud=vec3(.51,.59,.68)+sunlight*(.21+.29*toward)+.23*silverRim;
     col=mix(col,cloud,collar);
   }
-  col=col*(1.-.43*rarefaction)+(pressure*(.095+.24*col)+.14*silverRim)*vec3(.93,.981,1.);
+  col=col*(1.-.52*rarefaction)+(pressure*(.095+.24*col)+.14*silverRim)*vec3(.93,.981,1.);
   if(liftVapor.x>.003){
     // Follow the leading-edge extensions in aircraft space. The eye can
     // pan through the wisps without pulling them across the gunsight.
@@ -1016,7 +1030,7 @@ void main(){
   }
   col*=1.-radius*(.22+.13*afterburner+stress);
   col=mix(col,vec3(dot(col,vec3(.21,.72,.07))),stress*.64);
-  float chroma=isSky?.01:.085*(1.-.6*storm);
+  float chroma=mix(.085*(1.-.6*storm),.01,horizonFade);
   col=mix(col,vec3(dot(col,vec3(.21,.72,.07))),-chroma*(1.-stress));
   col=pow(max(vec3(0.),col),vec3(1.055));
   // Ease cloud and sun highlights toward display white in the existing
@@ -1098,7 +1112,9 @@ export function createAtmosphere(renderer){
   const ready=buildWeatherTexture(noise);
   const film=windshield(renderer),projected=new T.Vector3(),inv=new T.Quaternion(),matrix=new T.Matrix4(),pitch=new T.Vector3(1,0,0);
   const land=new T.WebGLRenderTarget(2,2,{depthTexture:new T.DepthTexture(2,2,T.UnsignedIntType)});
-  let cloudsRT=new T.WebGLRenderTarget(2,2,{depthBuffer:false}),history=cloudsRT.clone();
+  let cloudsRT=new T.WebGLRenderTarget(2,2,{depthBuffer:false,count:2});
+  cloudsRT.textures[1].format=T.RGFormat;
+  let history=cloudsRT.clone();
   const trace=new T.WebGLRenderTarget(2,2,{depthBuffer:false,count:2});
   trace.textures[1].format=T.RedFormat;
   let phase=0;
@@ -1117,11 +1133,13 @@ export function createAtmosphere(renderer){
   uniforms.cinematic={value:false};
   uniforms.rush={value:0};
   uniforms.speedGain={value:1};
-  uniforms.compression={value:0};uniforms.noseView={value:new T.Vector3()};
+  uniforms.compression={value:new T.Vector3()};uniforms.noseView={value:new T.Vector3()};
   uniforms.liftVapor={value:new T.Vector4()};
   uniforms.airEnabled={value:0};uniforms.relief={value:null};uniforms.lightVolume={value:air.texture};
   uniforms.previousArea={value:new T.Vector2(1,1)};uniforms.skyArea={value:new T.Vector2(1,1)};
   uniforms.rays={value:trace.textures[0]};uniforms.distances={value:trace.textures[1]};
+  uniforms.hasParticles={value:false};uniforms.skyRange={value:null};
+  uniforms.particles={value:null};uniforms.particleDepth={value:null};
   uniforms.traceArea={value:new T.Vector2(1,1)};uniforms.sampleShift={value:new T.Vector2()};
   const ortho=new T.OrthographicCamera(-1,1,1,-1,0,2);
   function quad(frag,vertexShader=vert){
@@ -1173,8 +1191,18 @@ export function createAtmosphere(renderer){
       u.farZ.value=cam.far;
       u.clock.value=time;
       u.glass.value=glass?1:0;u.aspect.value=cam.aspect;
-      const buildup=glass&&!f.crashed&&!f.grounded&&f.mach<1&&f.boomArmed!==false&&f.boomAge>=16?smooth(.952,.999,f.mach):0;
-      u.compression.value=buildup;
+      const crossing=!f.crashed&&f.boomAge>=0&&f.boomAge<shockDuration;
+      const buildup=glass&&!f.crashed&&!f.grounded?(crossing?1:clamp(f.sonicBuild||0)):0;
+      const cone=u.compression.value;
+      if(buildup){
+        // The same approach envelope drives the exterior cone. Grow from
+        // peripheral wisps to a dense collar with an open sightline. At
+        // Mach 1 the release starts at that exact radius and opacity.
+        const t=crossing?f.boomAge:0;
+        const opening=.485-.249*buildup+t*(.71+1.96*t);
+        const vapor=.157*smooth(0,.255,buildup)+buildup*(.484+.066*buildup);
+        cone.set(opening,(vapor+.55*smooth(0,.098,t))*(1-smooth(.286,.71,t)),t);
+      }else cone.set(0,0,0);
       const lift=glass&&!f.crashed&&!f.grounded&&f.losses<7?
         smooth(.056,.86,f.vapor)*(.57+.43*smooth(90,281,f.speed)):0;
       u.liftVapor.value.set(lift,(f.distance||0)*.00195+time*.097,f.roll||0,f.losses||0);
@@ -1193,7 +1221,7 @@ export function createAtmosphere(renderer){
       const spray=cam.userData.spray;
       u.spray.value=spray?.film||0;
       const wet=Math.max(glass?w.wet||0:0,u.spray.value);
-      if(glass&&(wet>.004||buildup||f.boomAge<1.05||lift>.003)){
+      if(glass&&(wet>.004||buildup||crossing||lift>.003)){
         inv.setFromAxisAngle(pitch,f.aoa).premultiply(f.rot);
         u.localRay.value.setFromMatrix4(matrix.makeRotationFromQuaternion(inv)).transpose();
       }
@@ -1203,8 +1231,8 @@ export function createAtmosphere(renderer){
         u.nozzle.value.set(0,-.055,6.365).applyQuaternion(airframe.quaternion).add(f.pos).sub(cam.position);
         u.exhaustDir.value.set(0,0,1).applyQuaternion(airframe.quaternion);
       }
-      u.shockAge.value=f.crashed?10:Math.min(10,f.boomAge);
-      if(f.boomAge<1.05&&!f.crashed){
+      u.shockAge.value=crossing?f.boomAge:10;
+      if(crossing){
         if(glass){
           const nose=u.noseView.value.set(0,0,-1).applyQuaternion(inv).transformDirection(cam.matrixWorldInverse);
           nose.x*=.5*cam.projectionMatrix.elements[0]*cam.aspect;
@@ -1242,7 +1270,8 @@ export function createAtmosphere(renderer){
       u.sceneArea.value.set(sw/land.width,sh/land.height);
       renderer.setRenderTarget(land);
       renderer.setClearAlpha(0);renderer.clear();renderer.setClearAlpha(1);
-      renderer.render(scene,cam);
+      const batch=separateParticles(scene);
+      try{renderer.render(scene,cam)}finally{restoreParticles(batch)}
       if(u.airEnabled.value&&cam.position.y<5700&&w.storm<.97){renderer.setRenderTarget(air);renderer.render(fogPass,ortho)}
       const elapsed=time-last;
       // Cutting to another camera or changing illumination must not
@@ -1276,6 +1305,19 @@ export function createAtmosphere(renderer){
       const normalSteps=u.steps.value;
       if(still)u.steps.value=120;
       renderer.render(interleave?resolve:pass,ortho);
+      // Reprojection has finished reading the previous history. Reuse
+      // it for transparent FX, leaving the new history free of particles.
+      u.hasParticles.value=!!batch;
+      u.skyRange.value=cloudsRT.textures[1];
+      if(batch){
+        batch.solidDepth.value=land.depthTexture;
+        batch.depthScale.value.set(u.sceneArea.value.x/history.width,u.sceneArea.value.y/history.height);
+        history.viewport.set(0,0,history.width,history.height);
+        renderer.setRenderTarget(history);
+        renderer.setClearAlpha(0);renderer.clear();renderer.setClearAlpha(1);
+        renderer.render(batch.group,cam);
+        u.particles.value=history.texture;u.particleDepth.value=history.textures[1];
+      }
       u.historyClip.value.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse);
       owner=f;last=time;light=flash;origin.copy(cam.position);previousView.copy(cam.quaternion);lastFov=cam.fov;
       lastSun.copy(w.sunlight);lastAmbient.copy(w.ambient);lastBase=w.base;lastCloud=w.cloud;

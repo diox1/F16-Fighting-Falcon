@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.1.1 · Alpha
+
+- The campaign now has ten missions, with new briefings, strike objectives and cinematic sequences.
+- Free Flight lets you choose target types and review your loadout before takeoff.
+- Multiplayer teams can attack the opposing base or carrier. Hosts can queue [live updates](server/patching.md) that wait for matches to finish.
+- Low passes kick up water spray. Distant clouds no longer hide nearby explosions or smoke.
+
 ## 0.1.0 · Alpha
 
 The first source release of **F-16 Fighting Falcon** includes the browser game, multiplayer service, admin portal, flight and rendering tests, and tools for building terrain and filming the trailer.

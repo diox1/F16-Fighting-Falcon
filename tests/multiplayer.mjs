@@ -126,12 +126,13 @@ test('ten concurrent seats replicate all moving actors and share the same NPC fo
   await a.create('Alpha',{title:'Formation',scenario:'high',mode:'coop'});
   assert.equal(a.room.aiCount,0);
   assert.equal(a.room.aiRespawn,5);
+  assert.equal(a.room.difficulty,1);
   const joins=await Promise.allSettled(pilots.slice(1).map((p,i)=>p.join('Test '+i,a.room.code)));
   assert.equal(joins.filter(x=>x.status==='fulfilled').length,9);
   assert.equal(joins.find(x=>x.status==='rejected').reason.status,409);
   const active=pilots.filter(p=>p.room);
   assert.deepEqual(await a.list(),[{code:a.room.code,title:'Formation',private:false,phase:'lobby',
-    count:10,mode:'coop',scenario:'high',separation:8000}]);
+    count:10,mode:'coop',scenario:'high',separation:8000,difficulty:1}]);
   await a.start();
   await eventually(()=>active.every(p=>p.frame?.actors.length===20),'ten pilots and ten NPCs');
   for(const p of active){
@@ -149,8 +150,9 @@ test('ten concurrent seats replicate all moving actors and share the same NPC fo
   await eventually(()=>actor(a,bot.id).pos[2]!==old,'server NPC movement');
   await a.lobby();
   await eventually(()=>active.every(p=>p.room.phase==='lobby'&&!p.frame),'all pilots returned to lobby');
-  await a.configure({aiCount:25,aiRespawn:120,separation:24000});
-  await eventually(()=>active.every(p=>p.room.aiCount===25&&p.room.aiRespawn===120),'manual settings on all ten clients');
+  await a.configure({aiCount:25,aiRespawn:120,separation:24000,difficulty:3});
+  await eventually(()=>active.every(p=>p.room.aiCount===25&&p.room.aiRespawn===120&&p.room.difficulty===3),'manual settings on all ten clients');
+  assert.equal((await a.list())[0].difficulty,3);
   await a.start();
   await eventually(()=>active.every(p=>p.frame?.actors.length===35),'ten pilots and 25 interceptors');
   for(const p of active){
@@ -161,19 +163,21 @@ test('ten concurrent seats replicate all moving actors and share the same NPC fo
   }
 });
 
-test('co-op settings reject invalid counts and delays in both creation and configuration',async t=>{
+test('co-op settings reject invalid counts, delays and pilot difficulty on creation and configuration',async t=>{
   const {client}=await setup(t),lead=client(),wing=client();
   const invalid=[
     ...[-1,26,1.5,'4',true,null].map(aiCount=>({aiCount})),
-    ...[-1,4,3.5,121,'5',false,null].map(aiRespawn=>({aiRespawn}))
+    ...[-1,4,3.5,121,'5',false,null].map(aiRespawn=>({aiRespawn})),
+    ...[-1,4,1.5,'2',true,null].map(difficulty=>({difficulty}))
   ];
   for(const fields of invalid)
     await assert.rejects(lead.create('Lead',{title:'Invalid',mode:'coop',...fields}),status(400));
   assert.deepEqual(await lead.list(),[]);
-  const created=await lead.create('Lead',{title:'Patrol',aiCount:1,aiRespawn:0});
+  const created=await lead.create('Lead',{title:'Patrol',aiCount:1,aiRespawn:0,difficulty:0});
   await wing.join('Wing',created.code);
   await eventually(()=>lead.room.players.length===2,'joined pilot');
   const version=lead.room.version;
+  await assert.rejects(wing.configure({difficulty:3}),status(403));
   await assert.rejects(wing.configure({aiCount:25,aiRespawn:3}),status(403));
   for(const fields of invalid)
     await assert.rejects(lead.configure({scenario:'sea',...fields}),status(400));
@@ -183,6 +187,11 @@ test('co-op settings reject invalid counts and delays in both creation and confi
   assert.equal(wing.room.scenario,'low');
   assert.equal(wing.room.aiCount,1);
   assert.equal(wing.room.aiRespawn,0);
+  assert.equal(wing.room.difficulty,0);
+  await lead.configure({difficulty:2});
+  await lead.start();
+  await eventually(()=>wing.room.phase==='playing'&&wing.room.difficulty===2,'host-selected pilot difficulty at launch');
+  await assert.rejects(lead.configure({difficulty:1}),status(409));
 });
 
 test('automatic co-op strength follows pilot count at launch and remains fixed through departures',async t=>{

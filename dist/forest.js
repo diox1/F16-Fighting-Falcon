@@ -78,12 +78,12 @@ function clearCrossing(tile,s){
 function specimens(){
   const w=1024,h=640,data=new Uint8Array(w*h*4),depth=new Float32Array(w*h);
   depth.fill(-1000);
-  const r=random(374454);
   for(let k=0;k<8;k++){
-    const x0=128*k+64;
-    function stamp(x,y,d,rad,light,nx,bark){
+    const x0=128*k+64,r=random(374454+8191*k);
+    function stamp(x,y,d,rad,light,nx,bark,lo,hi){
       const rr=rad+.45;
-      const x1=max(floor(x-rr),x0-63),x2=min(floor(x+rr),x0+62),y1=floor(y-rr),y2=floor(y+rr);
+      const x1=max(floor(x-rr),x0-63),x2=min(floor(x+rr),x0+62);
+      const y1=max(floor(y-rr),lo),y2=min(floor(y+rr),hi);
       for(let j=y1;j<=y2;j++)for(let i=x1;i<=x2;i++){
         const a=i-x,b=j-y,dist=a*a+b*b;
         if(dist>rr*rr)continue;
@@ -101,9 +101,11 @@ function specimens(){
     function dab(x,y,z,rad,light,bark=0){
       const shade=light*(.48+.52*y/255);
       const radX=max(12,53-y*.172);
-      stamp(x0+x,y,z,rad,shade,x/radX,bark);
-      stamp(x0-z,256+y,x,rad,shade,-z/radX,bark);
-      stamp(x0+x,576+z,y,rad,shade,x/radX,bark);
+      // Keep long, windward shoots in their own atlas view. A stray
+      // branch crossing a row edge otherwise hovers above the next tree.
+      stamp(x0+x,y,z,rad,shade,x/radX,bark,1,254);
+      stamp(x0-z,256+y,x,rad,shade,-z/radX,bark,257,510);
+      stamp(x0+x,576+z,y,rad,shade,x/radX,bark,513,638);
     }
     function twig(a,b,rad,light,bark=0){
       const u=b[0]-a[0],v=b[1]-a[1],w=b[2]-a[2],n=max(1,round(sqrt(u*u+v*v+w*w)/max(1,rad*.77)));
@@ -115,42 +117,64 @@ function specimens(){
     // Wind-shaped firs, blue spruce, an open pine and two broadleaf
     // trees. Each species has its own leader, first live bough and taper.
     const birch=k>5,pine=k===5;
-    const sway=(r()-.5)*(k===2?32:15),lean=r()*16-8;
+    const sway=k===2?14:(r()-.5)*14,lean=r()*16-8;
     const axis=t=>[t*sway+2.33*sin(t*6+k),5+243*t,t*lean+1.56*sin(t*7)];
-    for(let j=0;j<(birch?220:244);j++)dab(...axis(j/244),2.19-j/138,.54+.31*r(),1);
-    const tiers=[29,22,24,32,28,22,44,52][k],base=[.17,.23,.15,.135,.19,.34,.18,.25][k];
+    const tiers=[32,25,24,36,31,21,32,37][k],base=[.17,.24,.15,.135,.19,.39,.26,.18][k];
+    const taper=[.88,.71,1.,1.24,.67,.42][k],hang=[.49,.33,.64,.69,.41,.13][k];
+    const wind=r()*tau;
+    for(let j=0;j<(birch?207:244);j++)dab(...axis(j/244),2.19-j/138,.54+.31*r(),1);
+    // Broken lower limbs trace the old crown even after self-pruning.
+    for(let j=0;j<base*38;j++){
+      const a=axis(.07+(base-.07)*r()),theta=j*2.39996,len=3+12*r();
+      twig(a,[a[0]+len*cos(theta),a[1]-len*r(),a[2]+len*sin(theta)],.74,.41,1);
+    }
     for(let j=0;j<tiers;j++){
-      const f=(j+.8*r())/tiers,t=base+((birch?.936:.986)-base)*f;
+      const f=(j+.8*r())/tiers,t=base+((birch?.862:.986)-base)*f;
       const trunk=axis(t),dir=j*2.39996;
-      const envelope=birch?.82*sqrt(max(0,1-(1.82*f-.83)**2)):
-        (1-f)**[.88,.71,.95,1.16,.67,.44][k]*(.86+.14*sin(f*Math.PI));
-      const size=envelope*(.63+.52*r());
+      const envelope=birch?.93*sqrt(max(.04,1-(1.95*f-.96)**2)):
+        (1-f)**taper*(.87+.13*sin(f*Math.PI));
+      const size=envelope*(.77+.35*r());
       const arms=birch?3:3+floor(r()*5);
       for(let i=0;i<arms;i++){
         const angle=dir+(i+r()*.49)*tau/arms;
-        const u=cos(angle),v=sin(angle),reach=(27+r()*33)*size;
-        const bend=(r()-.5)*12,dihedral=(r()-.5)*.36+(pine?.21:0);
+        // A sheltered side carries older growth. In the exposed fir the
+        // leader and the surviving branch tips lean in the same direction.
+        const shelter=k===2?.76+.29*cos(angle):.94+.09*cos(angle-wind);
+        const u=cos(angle),v=sin(angle),reach=(32+r()*26)*size*shelter;
+        const bend=(r()-.5)*12,dihedral=(r()-.5)*.40+(pine?.12:0);
         function point(step,side,dy){
           const l=reach*step,b=bend*step*step+side;
-          const rise=birch?l*(.29+.24*f):l*(.36*step-.54+.51*f+dihedral);
+          const rise=birch?l*(.40+.28*f):l*(.34*step-hang*(1.-.85*f)+dihedral);
           return [trunk[0]+l*u-b*v,min(249,trunk[1]+rise+dy),trunk[2]+l*v+b*u];
         }
-        twig(trunk,point(1,0,0),1.2,.36,1);
+        const elbow=point(.55,0,0);
+        twig(trunk,elbow,1.22,.34,1);
+        twig(elbow,point(1,0,0),.66,.45,1);
         if(birch){
-          for(let m=0;m<22;m++){
-            const [x,y,z]=point(r()*.5+.54,r()*16-8,r()*26-13);
-            dab(x,min(y,246),z,r()*2.26+.85,.34+.49*r());
+          // Split the leader into overlapping, independently lit sprays
+          // instead of distributing round leaf clumps down the trunk.
+          for(let m=0;m<4;m++){
+            const b=point(.45+.52*r(),(r()-.5)*21,5+r()*15);
+            twig(elbow,b,.81,.42,1);
+            const l=.42+.32*r(),spread=5+6*r();
+            for(let s=0;s<12;s++){
+              const a=s*2.39996,d=r()*spread,dy=(r()-.44)*19;
+              dab(b[0]+cos(a)*d,min(248,b[1]+dy),b[2]+sin(a)*d,
+                1.24+1.16*r(),l+dy*.016+.1*r());
+            }
           }
         }else{
-          if(f<.27&&r()<.14)continue;
-          const needles=3+floor(reach*.249),ray=.42+.36*r();
+          if(f<.27&&r()<.17)continue;
+          const needles=3+floor(reach*.27),ray=.39+.32*r();
+          const droop=hang*(.74+.70*r())*(1.-.79*f);
           for(let m=0;m<needles;m++){
             const s=(m+.5)/needles,side=(m%2?1:-1)*(1-s*.47)*(4+9*r())*min(1,3.6*size);
-            const drop=(5+12*r())*(f*.78-.69)*(1-s*.32);
-            const light=ray*(.75+.49*r())+.21*s;
+            const drop=1.8*f-droop*(7+17*r())*(1-s*.32);
+            const light=ray*(.78+.41*r())+.23*s;
             const a=point(s,0,0),b=point(min(1.07,s+.21),side,drop);
-            twig(a,b,1.55+.96*r(),light);
-            twig(b,point(min(1.11,s+.31),side*.85,drop+4*r()+1),.96,light+.16);
+            twig(a,b,1.61+.76*r(),light);
+            twig(b,point(min(1.11,s+.31),side*.85,drop+6*r()+1),.93,light+.18);
+            if(m%3===0)twig(a,point(s+.12,.51*side,3+5*r()),1.3,light+.11);
           }
         }
       }
@@ -179,8 +203,12 @@ function groves(source){
       do center=9+r()*(size-18);while(leaders.some(x=>abs(center-x)<7));
       leaders.push(center);
     }else center=leaders[floor(count*r())]+(r()-.5)*31;
-    const top=Math.floor((j<count?58:44)*(.63+.43*r())),width=Math.floor(top*(.46+.26*r()));
-    const species=Math.floor(6*r()),left=floor(center-width/2);
+    // Two mixed profiles carry rounded alder crowns between pointed
+    // leaders. Retain the wind-cut outline on the narrow alpine shelves.
+    const mixed=strip===6||strip===7;
+    const species=mixed&&r()<.46?6+floor(2*r()):floor(6*r());
+    const top=floor((j<count?58:44)*(.63+.43*r())*(species>=6?.76:1));
+    const width=floor(top*((species>=6?.68:.41)+.24*r())),left=floor(center-width/2);
     const tone=.71+r()*.44;
     for(let y=0;y<top;y++)for(let x=0;x<width;x++){
       if(x+left<2||x+left>=size-2)continue;
@@ -362,27 +390,42 @@ function plantTile(u,i,j,gardens,ground,distant=false,stonesOnly=false){
     if(rand()>=density)continue;
     const grain=noise(x+.32*y+62*(region-.5),z-.43*y+62*(patch-.5),367);
     const tone=.43*stand+.34*grove+.23*grain;
-    const growth=(.72+.28*smooth(.08,.82,density))*(.78+.22*line);
+    // Wind-cut shoulders carry shorter, narrow firs. In sheltered bowls
+    // the same moisture field favours taller stands and mixed broadleaf
+    // crowns. Neighbours share an age bias without sharing a height.
+    const exposed=clamp(.81*(1-line)+.69*smooth(.17,1.72,grade)+.52*(.53-stand));
+    const moisture=.51*grain+.29*patch+.20*grove;
+    const age=.855+.28*moisture-.09*exposed;
+    const growth=(.72+.28*smooth(.08,.82,density))*(.78+.22*line)*age;
+    const deciduous=(1-smooth(168,498,y))*(1.-exposed)*smooth(.36,.72,moisture);
     // Negative pigments encode the sheltered larch and willow stands.
     // The matching macro field continues on the painted mountain slopes.
     const season=gorge?smooth(.45,.70,.5*patch+.32*stand+.18*grove+.043*bank)*(1-smooth(305,583,y)):0;
     if(distant){
-      const h=(18+9*rand())*(.69+.31*line)*(.57+.43*outcrop)*growth;
+      const h=min(27,(18+9*rand())*(.69+.31*line)*(.57+.43*outcrop)*growth);
       // A long row on an escarpment cuts through multiple ledges. Limit
       // the elevation change across each group to two crown heights.
       const spread=rand(),aspect=min(2.16+.84*spread,(1.68+.32*spread)/sqrt(max(.01,grade)));
       const w=h*aspect,r=w*.5+.4;
       if(fieldEdge<r||town&&blocked(streets,mx,mz,r/5,2))continue;
       if(gorge&&blocked(river,(x-10187.5)/25,(z+18412.5)/25,r/25,4))continue;
-      instances.push(x,y,z,h,w,(aspect<1.89?8:0)+floor(8*rand()),rand(),season?-season:tone,sx,sz);
+      const strip=aspect<1.89?8+floor(8*rand()):floor((6+2*deciduous)*rand());
+      instances.push(x,y,z,h,w,strip,rand(),season?-season:tone,sx,sz);
       low=min(low,y-15);high=max(high,y+h+15);
       continue;
     }
     const scrub=bank>.15&&rand()<bank*.86;
-    const birch=scrub||rand()<(1-smooth(175,460,y))*smooth(.29,.74,noise(x,z,381,1))*(gorge?.33*season:.24);
-    const species=birch?6+floor(rand()*2):floor(rand()*6);
-    const h=scrub?1.95+5.35*rand():(6+rand()*18.5)*(.67+.34*line)*(.69+.56*stand)*(birch?.67:1)*(.67+.33*outcrop)*growth;
-    const w=h*(scrub?1.05+.56*rand():birch?.71+.29*rand():.42+.27*rand()),r=w*.5+.4;
+    const birch=scrub||rand()<deciduous*(gorge?.14+.19*season:.31);
+    const roll=rand();
+    let species;
+    if(birch)species=6+floor(roll*2);
+    else if(roll<.5)species=floor(roll*12);
+    else if(exposed>.22+.38*(roll-.5))species=grain>.47?2:3;
+    else if(moisture<.43)species=stand>.53?1:5;
+    else species=grove>.49?0:4;
+    const h=scrub?1.95+5.35*rand():min(31,(6+rand()*18.5)*(.67+.34*line)*(.69+.56*stand)*(birch?.67:1)*(.67+.33*outcrop)*growth);
+    const breadth=species===2||species===3?.37:species===5?.50:.42;
+    const w=h*(scrub?1.05+.56*rand():birch?.71+.29*rand():breadth+.26*rand()),r=w*.5+.4;
     if(fieldEdge<r||town&&blocked(streets,mx,mz,r/5,2))continue;
     const tint=rand(),pigment=season?-season:clamp(tone+.23*(rand()-.5));
     const base=grade>.39?ground(x,z):y;
@@ -451,7 +494,7 @@ uniform float halfSize;
 varying vec2 firUV,topUV;
 varying vec3 shade,light,shape;
 varying float sunlightLevel;
-#ifdef GROVES
+#ifndef SHADOW
 varying vec3 mist;
 #endif
 void main(){
@@ -461,15 +504,16 @@ void main(){
   float d=length(delta);
   float fade=1.-smoothstep(.65*rangeM,rangeM,d);
   vec3 eye=delta/max(d,.001);
-#ifdef GROVES
+#ifndef SHADOW
   mist=vec3(0.);
+#endif
+#ifdef GROVES
   float closeRange=quality<.5?${crowns[0]}.:(quality<1.5?${crowns[1]}.:${crowns[2]}.);
   // Interleave stands and individual crowns over a broad, irregular band.
   // Preserve the skyline while the base recedes into the painted canopy.
   fade=1.-smoothstep(rangeM*(.49+.18*seed),rangeM*(.85+.15*seed),d);
   fade*=smoothstep(closeRange*(.40+.16*seed),closeRange*(.72+.12*seed),d);
   fade*=1.-smoothstep(.49,.91,eye.y);
-  h*=.17+.83*sqrt(fade);
 #elif defined(CANOPY)
   fade=1.-smoothstep(rangeM*(.50+.18*seed),rangeM*(.84+.16*seed),d);
 #elif defined(CROSS)
@@ -477,7 +521,7 @@ void main(){
 #endif
   // The tile intersects the visible range, but this particular instance
   // can already be entirely faded. All its vertices use the same root.
-  if(fade==0.){
+  if(fade<=.012){
     firUV=topUV=vec2(0.);shade=light=shape=vec3(0.);sunlightLevel=0.;
     gl_Position=vec4(2.,2.,2.,1.);
     return;
@@ -511,11 +555,11 @@ void main(){
   }
   sunlightLevel=exposure*(1.-.73*storm);
   vec3 p=center;
-#ifdef CANOPY
-  h*=.13+.87*sqrt(fade);w*=.41+.59*fade;
-#endif
+  // Distance affects branch coverage, never the tree's dimensions.
+  // Keep the individual and the whole stand at their surveyed height
+  // while they overlap. The leading edge no longer grows out of the hill.
   float upView=smoothstep(.47,.95,eye.y);
-  float slot=0.;
+  float slot=step(.5,fract(seed*17.));
 #ifdef SHADOW
   float reach=min(34.,h/max(.22,sun.y-dot(sun.xz,grade)));
   vec2 lateral=normalize(vec2(sun.z,-sun.x)+vec2(.001,0.));
@@ -549,7 +593,10 @@ void main(){
   float sway=sin(clock*1.71+.021*center.x+.013*center.z+seed*3.);
   p.xz+=vec2(.63,.31)*(.094+.34*storm)*sway*position.y*position.y;
 #endif
-  vec2 uv=vec2(position.x+.5,position.y);
+  // Vary the projected specimen without a second atlas or texture fetch.
+  // Mirror the lateral normal with the branches so the sun stays fixed.
+  float flip=1.-2.*step(.5,fract(seed*5.));
+  vec2 uv=vec2(flip*position.x+.5,position.y);
 #ifdef GROVES
   float cell=form.y<8.?form.y+uv.x:8.+.5*(form.y-8.+uv.x);
   firUV=vec2(cell/12.,uv.y);
@@ -557,7 +604,7 @@ void main(){
   firUV=vec2((form.y+uv.x)/8.,(slot+uv.y)*.4);
 #endif
   topUV=vec2(firUV.x,.8+.2*uv.y);
-  shape=vec3(upView,fade,dot(right,sun.xz));
+  shape=vec3(upView,fade,flip*dot(right,sun.xz));
 #ifdef SHADOW
   // Independent soft occlusion under the crown survives when the sun
   // falls behind a neighbouring ridge. Project it onto the local slope.
@@ -576,17 +623,14 @@ void main(){
   // Cool, waxy needles catch the skylight. Conifer groups retain their
   // own tint even where individual needles are smaller than a pixel.
   wood*=mix(vec3(.88,1.,1.23),vec3(1.11,1.,.84),fract(form.y*.38));
-  float canopyLight=.53+.58*smoothstep(.03,.95,position.y);
+  float canopyLight=mix(.53+.58*smoothstep(.03,.95,position.y),1.,upView);
   float transmission=exp(-fog*max(0.,d-180.));
-  shade=wood*(ambient*.82+sunlight*.039)*canopyLight;
-  #ifdef GROVES
-    // Light scattered between the pilot and the stand passes in front
-    // of the branches. Its brightness survives shadowed needles and bark.
-    mist=atmosphere(vec3(0.),center);
-    shade*=transmission;
-  #else
-    shade=atmosphere(shade,center);
-  #endif
+  // Skylight between the pilot and the tree must survive local shading
+  // on both sides of the grove transition. Only the thin upper shoots
+  // catch the warm light transmitted through a backlit crown.
+  mist=atmosphere(vec3(0.),center);
+  float rim=smoothstep(.56,.99,-dot(eye,sun))*exposure*position.y;
+  shade=wood*(ambient*.82+sunlight*(.039+vec3(.31,.23,.11)*rim))*canopyLight*transmission;
   light=sunlight*wood*exposure*(.46+.41*max(0.,sunSlope))*transmission;
 #endif
   gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
@@ -600,7 +644,7 @@ uniform float clock;
 varying vec2 firUV,topUV;
 varying vec3 shade,light,shape;
 varying float sunlightLevel;
-#ifdef GROVES
+#ifndef SHADOW
 varying vec3 mist;
 #endif
 void main(){
@@ -655,10 +699,7 @@ void main(){
   float ao=.046+1.79*surface.r;
   vec3 c=ao*(shade+light*side);
   c=mix(c,c*vec3(1.15,.64,.65),surface.b);
-  #ifdef GROVES
-    c+=mist;
-  #endif
-  gl_FragColor=vec4(c,1.);
+  gl_FragColor=vec4(c+mist,1.);
 #endif
   #include <colorspace_fragment>
 }`;

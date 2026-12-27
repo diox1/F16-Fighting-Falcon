@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {recorder} from '../dist/recorder.js';
+import {flightReview} from '../dist/review.js';
+import {beginRescue,stepRescue} from '../dist/rescue.js';
 import {Flight} from '../dist/flight.js';
 import {sortie,missions} from '../dist/missions.js';
 import {weather} from '../dist/atmosphere.js';
@@ -51,6 +53,14 @@ test('Recorder retains at most the latest 45 seconds and clears fully on restart
   assert.equal(tape.sample(-1).jet.time,tape.start);
   tape.clear();assert.equal(tape.sample(0),null);assert.deepEqual(tape.events(),[]);
 });
+test('pre-shock condensation follows the pressure build instead of popping on at Mach 1',()=>{
+  const {tape,f,m,w}=setup();
+  f.sonicBuild=.7;f.time=.1;tape.record(f,m,w,0);
+  f.sonicBuild=0;f.time=.2;f.boomAge=0;tape.record(f,m,w,0);
+  assert.ok(Math.abs(tape.sample(.05).jet.sonicBuild-.35)<1e-6);
+  assert.ok(Math.abs(tape.sample(.15).jet.sonicBuild-.85)<1e-6);
+  assert.equal(tape.sample(.2).jet.sonicBuild,0);
+});
 test('A boom is not interpolated into existence before Mach 1, crash time continues after impact',()=>{
   const {tape,f,m,w}=setup();
   f.time=.1;f.boomAge=0;tape.record(f,m,w,0);
@@ -82,4 +92,86 @@ test('Replay can scrub backwards through guided flight, impact and a change of t
   assert.ok(state.bomb.pos.equals(f.pos));assert.equal(state.ships[0].disabled,false);
   assert.equal(state.blast,null);assert.ok(state.target.equals(m.path[0]));
   assert.equal(tape.sample(0).op.bomb,null);
+});
+
+test('the pilot and moving risers interpolate independently from a stationary wreck',()=>{
+  const {tape,f,m,w}=setup();
+  f.time=1;f.losses=6;
+  const r=beginRescue(f,m,()=>100);
+  r.heading=Math.PI-.1;
+  tape.record(f,m,w,0);
+  const start=r.pos.clone(),velocity=r.vel.clone();
+  f.crashTime=r.time=.1;
+  r.pos.x+=8;r.pos.y-=3;r.agl-=3;r.vel.y-=1;
+  r.bank=.46;r.flare=.8;r.steer=-.6;r.deploy=.4;r.heading=-Math.PI+.1;
+  tape.record(f,m,w,0);
+  const {jet,op}=tape.sample(1.05);
+  assert.ok(jet.pos.equals(f.pos));
+  assert.ok(Math.abs(op.rescue.pos.x-start.x-4)<1e-6);
+  assert.ok(Math.abs(op.rescue.pos.y-start.y+1.5)<1e-6);
+  assert.ok(Math.abs(op.rescue.heading-Math.PI)<1e-6,'interpolate across the wrap');
+  for(const name of ['bank','flare','steer','deploy','time'])assert.ok(Math.abs(op.rescue[name]-.5*r[name])<1e-6);
+  op.rescue.pos.set(0,0,0);op.rescue.vel.set(0,0,0);
+  assert.ok(r.pos.x>0&&r.vel.length()>0);
+  assert.ok(tape.sample(1).op.rescue.pos.equals(start));
+  assert.ok(tape.sample(1).op.rescue.vel.equals(velocity));
+  assert.equal(tape.sample(.999).op.rescue,null);
+
+  // The canopy opens and the pilot is lost between two normal samples.
+  f.crashTime=r.time=.105;r.deploy=.46;tape.record(f,m,w,0);
+  f.crashTime=r.time=.11;r.status='lost';r.reason='Water landing';tape.record(f,m,w,0);
+  assert.deepEqual(tape.events().map(e=>e.name),['Ejection','Canopy','Pilot lost']);
+  assert.equal(tape.sample(1.109).op.rescue.status,'descending');
+  assert.equal(tape.sample(1.11).op.rescue.reason,'Water landing');
+  assert.equal(tape.sample(1.109).op.rescue.reason,'');
+});
+
+test('a replay opens before ejection and follows the actual pilot through landing and beacon',t=>{
+  const {tape,f,m,w}=setup();
+  const floor=()=>123;
+  f.time=2;tape.record(f,m,w,0);
+  f.time=3;f.losses=6;
+  const r=beginRescue(f,m,floor);
+  for(let i=0;i<40*120&&r.elapsed<3.2;i++){
+    stepRescue(f,m,{slewX:i<1100?.3:0},1/120,floor);
+    f.crashTime+=1/120;
+    tape.record(f,m,w,0);
+  }
+  assert.equal(r.status,'safe');
+  const events=tape.events();
+  assert.deepEqual(events.map(e=>e.name),['Ejection','Canopy','Safe landing']);
+  assert.ok(events[2].t>events[0].t+12);
+  assert.equal(tape.sample(events[2].t-.001).op.rescue.beacon,false);
+  assert.equal(tape.sample(events[2].t).op.rescue.beacon,true);
+  assert.ok(tape.sample(tape.end).op.rescue.elapsed>3);
+
+  const elements={},sounds=[],drawn=[];
+  const make=()=>({classList:{remove(){}},setAttribute(){},focus(){},replaceChildren(){},appendChild(){}});
+  let callback;
+  const globals={
+    window:new EventTarget(),document:{createElement:make,getElementById:id=>elements[id]??=make()},
+    requestAnimationFrame:fn=>{callback=fn;return 1},cancelAnimationFrame:()=>{callback=null}
+  };
+  for(const [name,value] of Object.entries(globals)){
+    const old=Object.getOwnPropertyDescriptor(globalThis,name);
+    t.after(()=>{if(old)Object.defineProperty(globalThis,name,old);else delete globalThis[name]});
+    globalThis[name]=value;
+  }
+  const graphics={camera:{userData:{}},draw(f,m){drawn.push(m.rescue?.pos.y)}};
+  const sound={start(){},play(name){sounds.push(name)},update(){}};
+  flightReview(tape,graphics,sound)(()=>{});
+  assert.equal(drawn[0],undefined);
+  let frame=performance.now();
+  for(let i=0;i<600&&callback;i++)callback(frame+=100);
+  assert.ok(drawn.some(y=>y>800)&&drawn.some(y=>y<500));
+  assert.equal(drawn.at(-1),123);
+  assert.equal(elements.angleName.textContent,'Recovery');
+  assert.match(elements.readout.textContent,/Beacon/);
+  for(const cue of ['seatRelease','canopyOpen','pilotLanding'])assert.equal(sounds.filter(e=>e===cue).length,1);
+  assert.ok(sounds.includes('rescueBeacon'));
+  elements.playhead.value=1;elements.playhead.oninput();
+  assert.equal(elements.angleName.textContent,'Orbit');
+  assert.equal(drawn.at(-1),undefined);
+  assert.equal(elements.tapeCamera.disabled,false);
+  elements.closeTape.onclick();
 });

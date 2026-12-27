@@ -104,6 +104,13 @@ export function fieldSurface(x,z){
 // Broad-phase runway fixtures. Test nose, main body and wing tips only
 // when the aircraft is low enough to encounter airport structures.
 export const parked=[-694,-670,-590,-509,-485,-220,-128,195,219,299,471,495,575,667,931,955,1035];
+// Aircraft face west. Leave the lead-in turns at x=224 clear, with the
+// fuel bowser's rear hose reel just outside the port wingtip.
+export const rampService=parked.flatMap(stand=>{
+  if([-590,219,931].includes(stand))return [{stand,role:'fuel',bounds:[285.2,stand+10.6,2.94,8.1,3.85]}];
+  if([-509,195,575].includes(stand))return [{stand,role:'tow',bounds:[273.15,stand,3.8,2.16,2.12]}];
+  return [];
+});
 export const disabledFixtures=new WeakSet();
 export const fixtures=[
   [...terminal.slice(0,4),terminalRoof(0)+.46,terminalRoof],
@@ -113,6 +120,7 @@ export const fixtures=[
   ...cargoStacks.map(([x,z])=>[x,z,7.5,26,5.3]),
   ...baggageTrains.map(([x,z])=>[x,z,2.2,12,2.5]),
   ...parked.map(z=>[2284-2000,z,14.8,9.6,5.1]),
+  ...rampService.map(stop=>stop.bounds),
   [193,937,27,29,8],[193,937,13,14,59],[362,17,58,68,14],[371,-56,51,38,10],
   [245,1249,47,42,8],[394,1190,74,52,11],[422,1273,78,36,8],[413,-1029,43,38,8],
   [-238,364,26,36,44],[-192,407,2,2,61],[-173,-1260,26,45,7],[-235,-1260,26,45,7],

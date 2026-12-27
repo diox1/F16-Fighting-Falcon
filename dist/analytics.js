@@ -71,7 +71,7 @@ values('result','sent failed');
 allow('flight_result','mission_id won');
 allow('personal_best','mission_id seconds');
 values('menu','free_flight missions loadout settings graphics flight controls audio aircraft pause weather location mixer install');
-values('setting','theme menu_sound motion_blur enemies targets stats native_resolution flight_limit adaptive_scenery adaptive_clouds touch '+
+values('setting','theme menu_sound motion_blur enemies difficulty targets target_type stats native_resolution flight_limit adaptive_scenery adaptive_clouds touch '+
   'location weather volume music_volume lobby_music flight_music mute assist invert radio shake quality view hints fullscreen');
 values('preset','ultralight dogfight bombing_run long_range');
 values('rail','tip outer inner');
@@ -110,7 +110,7 @@ values('room_source','direct queue list invite takeover');
 values('room_action','open open_invite close create join refresh invite_copy invite_manual configure move start list wait claim stream state');
 values('queue_stage','entered ready claimed cancelled expired disconnected page_exit');
 values('queue_reason','capacity rooms line');
-values('room_result','victory lobby leave removed disconnected page_exit restarted');
+values('room_result','victory defeat lobby leave removed disconnected page_exit restarted');
 values('room_error_type','invalid denied unavailable conflict expired rate_limit server network');
 
 export function track(name,params={}){

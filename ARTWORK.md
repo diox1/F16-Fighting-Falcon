@@ -4,6 +4,16 @@ The transparent title lettering was made with ImageGen. The original is [falcon-
 
 [Original concept art](tools/art/original-cover.png) is retained for reference outside the release.
 
+## Updating the opening frame
+
+Run `npm run build` before deploying the game. If the title camera, renderer, imported scene modules, relief grid, granite texture or capture page changed, the build launches local Chrome or Chromium with an isolated profile. The browser uses the live title camera, default loadout and highest detail setting at time zero. It writes three WebPs directly from WebGL at 3840 × 2160, 1920 × 1440 and 1080 × 2160. The logo and loading meter remain separate interface elements. The capture page also works in a browser that can serve both `tests/` and `dist/` locally.
+
+The build checks the complete set before replacing the loader art. Commit the three `dist/title-*.webp` files and `tools/title-frames.json` together. The manifest records only content hashes. A current build skips browser startup. `npm pack` runs the same check and refresh automatically.
+
+- `npm run title:check` checks for stale art without changing files. The normal test suite also fails when the images are stale.
+- `npm run title:refresh` forces a fresh capture, for example after a browser rendering update.
+- For a nonstandard browser installation, point `CHROME_BIN` at its executable. The capture requires WebGL 2 and a local loopback socket. Players do not need the capture tools.
+
 ## Prompt
 
 Use case: photorealistic-natural. Asset type: full-bleed background plate for the main menu of an original flight game, a premium, exhilarating aviation photograph. Create a wide 16:9 landscape image, 2560x1440. No typography, no interface, no titles or graphic overlays.

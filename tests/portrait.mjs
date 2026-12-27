@@ -18,6 +18,16 @@ test('the title uses the original 3D pose, with a stationary aircraft center and
   assert.equal(base.f.time,0);
 });
 
+test('the daylight title preserves the lake, crosswind and clear tail opening',()=>{
+  const {f,w}=titleShot();
+  assert.deepEqual(f.pos.toArray(),[-5400,3540,18800]);
+  assert.equal(w.gold,0);
+  assert.ok(w.sun.y>.8&&w.sunlight.b>1.2);
+  assert.equal(w.startTime,650);
+  assert.equal(w.cloud,.176);
+  assert.equal(w.base,1720);
+});
+
 test('drag orbit reaches the back of the aircraft and recenters without jumping after release',()=>{
   for(const aspect of [390/844,16/9,844/390]){
     const shot=titleShot(),step=1/60,orbit={held:true,x:Math.PI,y:.34,reduced:true};

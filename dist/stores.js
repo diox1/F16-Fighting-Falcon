@@ -481,6 +481,13 @@ export function stores(landscape,planeScene,jet){
   function innerPair(id){
     if(!innerSets[id]){
       if(id==='tankXL')innerSets[id]=regular.map(meshes=>[extendedTank(meshes)]);
+      else if(id==='bomb'){
+        // Share the released store's geometry but seat the smaller body
+        // higher against the inner pylon than the normal drop tank.
+        const model=outerPair(id)[0].clone();
+        model.position.set(0,.088,0);
+        innerSets[id]=[[model],[model.clone()]];
+      }
       else{
         const model=id==='recon'?surveyPod():compactTank();
         innerSets[id]=[[model],[model.clone()]];
@@ -531,7 +538,8 @@ export function stores(landscape,planeScene,jet){
         else model.position.set(x,-.533,1.241);
         model.position.sub(wing.position);wing.add(model);
       }
-      if(!f?.crashed)tanks[i].visible=!drop&&inner!=='empty'&&losses<=i;
+      if(!f?.crashed)tanks[i].visible=!drop&&inner!=='empty'&&losses<=i&&
+        (inner!=='bomb'||config.bombs+i>=2);
     }
     mounted=pair;
     return drop?when:-1;

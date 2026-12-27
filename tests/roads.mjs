@@ -1,19 +1,21 @@
 import test,{before} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {Scene,Vector3} from '../dist/three.module.js';
+import {Scene,Vector3,PerspectiveCamera} from '../dist/three.module.js';
 import {createTerrain,ground} from '../dist/terrain.js';
+import {fronts} from '../dist/atmosphere.js';
 import {lanes,roads,tracks,roadCurve,streetPlan} from '../dist/roads.js';
 import {span,highways} from '../dist/landmarks.js';
 import {expressway,deckHeight,bypassHit,junctions} from '../dist/gateway.js';
 import {onField} from '../dist/field.js';
 
 const scene=new Scene(),plan=streetPlan();
+let terrain;
 const streets=[...roads,...lanes].filter(r=>r!==span);
 before(async()=>{
   const original=globalThis.fetch;
   globalThis.fetch=async url=>new Response(await readFile(url));
-  try{await createTerrain(scene).ready}finally{globalThis.fetch=original}
+  try{terrain=createTerrain(scene);await terrain.ready}finally{globalThis.fetch=original}
   for(const road of streets)plan.survey(road,roadCurve(road));
 });
 
@@ -93,4 +95,64 @@ test('Skala Bridge approaches match both deck edges and airport slip roads meet 
   assert.equal(bypassHit(aircraft),false);
   aircraft.pos.y=deckHeight(2930,120,ground);
   assert.equal(bypassHit(aircraft),true);
+});
+
+test('driveway mouths cut the verge once, leave the opposite kerb intact and reserve room for the gate',()=>{
+  const road=roads[9],street=streetPlan();
+  street.survey(road,roadCurve(road));
+  const tile=street.tiles.find(t=>t.z0>10&&t.z1<70);
+  const [a,b,c,d]=tile.quad;
+  const x=(b[0]+c[0])/2,z=(b[1]+c[1])/2;
+  street.markDriveway([x,0,z],2.6,{dx:0,dz:1,sign:1,road:9.65});
+  assert.ok(!street.clearVerge(x,z+3,.5));
+  assert.ok(street.clearVerge(x,z+5,.5));
+  assert.ok(streetPlan().clearVerge(x,z),'the next map must have fresh reservations');
+  const patches=[];
+  street.emit((poly,type,t)=>{if(t===tile)patches.push({poly,type})});
+  function at(x,z){
+    return patches.filter(({poly})=>poly.every(([u,v],i)=>{
+      const [q,r]=poly[(i+1)%poly.length];
+      return (r-v)*(x-u)>(q-u)*(z-v);
+    })).map(p=>p.type);
+  }
+  assert.deepEqual(at(x+1,z),[5.4]);
+  assert.deepEqual(at(x+1,z+4.13),[6]);
+  assert.deepEqual(at((a[0]+d[0])/2-1,z),[6]);
+});
+
+test('a dirt track does not paint zebra crossings on the farm road',()=>{
+  const street=streetPlan();
+  for(const line of [roads[15],tracks[0]])street.survey(line,roadCurve(line));
+  const kinds=new Set();
+  street.emit((poly,type)=>kinds.add(type));
+  assert.ok(kinds.has(5.4)&&kinds.has(4.75)&&kinds.has(6));
+  assert.ok(!kinds.has(6.18));
+});
+
+test('moving vehicles stay on the surfaced network and split into distinct lanes on the shared airport route',()=>{
+  const fleet=['Road traffic','Delivery vans'].map(name=>scene.getObjectByName(name));
+  const portals=plan.portals.map(({pair:[a,b],side})=>({
+    x:(a[0]+b[0])*.5,z:(a[1]+b[1])*.5,
+    dx:side*(b[0]-a[0])/19.26,dz:side*(b[1]-a[1])/19.26
+  }));
+  const poses=new Set();
+  let approaches=0;
+  const camera=new PerspectiveCamera(60,1,1.5,50000);
+  camera.position.set(2600,140,0);
+  camera.lookAt(2600,0,0);camera.updateMatrixWorld();
+  for(let t=0;t<96;t+=3){
+    terrain.update(camera,t,fronts[0],1);
+    for(const mesh of fleet)for(let i=0;i<mesh.count;i++){
+      const m=mesh.instanceMatrix.array,x=m[16*i+12],z=m[16*i+14];
+      if(Math.abs(x-2600)<7&&z>0&&z<260)poses.add(Math.round(x-2600));
+      for(const q of portals){
+        const a=x-q.x,b=z-q.z,d=a*q.dz-b*q.dx;
+        if(Math.abs(a*q.dx+b*q.dz)>7||Math.abs(d)>20)continue;
+        assert.ok(d<.01&&plan.obstructed(x,z),'vehicle drove through a tunnel mouth at '+[x,z]);
+        approaches++;
+      }
+    }
+  }
+  assert.ok(approaches>0);
+  assert.deepEqual([...poses].sort((a,b)=>a-b),[-4,-1,1,4]);
 });

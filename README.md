@@ -1,6 +1,6 @@
 # F-16 Fighting Falcon
 
-[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.0](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
+[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.1](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
 
 F-16 Fighting Falcon is a browser-based 3D flight game built with Three.js and WebGL 2. Chase drones through glacier canyons, fly low over the sea on strike missions, or dogfight with up to 10 players. Dynamic weather, customizable loadouts, and a detailed cockpit bring the jet to life on desktop and mobile.
 
@@ -12,6 +12,8 @@ F-16 Fighting Falcon is a browser-based 3D flight game built with Three.js and W
 - **Missions** range from breaking the sound barrier to tracking a drone through Glacier Pass, photographing a target below radar, and striking ships offshore.
 - **Multiplayer** supports cooperative flights against AI and red-versus-blue matches. Host a public room or invite friends to a private one.
 - **Loadout** lets you trade agility for fuel and firepower. Choose a preset or fit individual stations with missiles, bombs, and external tanks.
+
+Choose **Easy**, **Medium**, **Hard** or **Certain Death** in **Settings → Flight**, Free Flight, or the Visual Contact and Glacier Pursuit briefings. The choice carries over to your next solo flight. Co-op hosts set their own difficulty before launch. Medium is the default. Higher levels make opposing pilots react, turn, aim and evade more quickly while your controls and weapon physics stay the same.
 
 Fly with a keyboard, mouse, gamepad, or touch controls. On supported phones, switch from the virtual stick to tilt steering.
 
@@ -28,6 +30,8 @@ Open [localhost on port 8787](http://127.0.0.1:8787/) in a WebGL 2 browser. The 
 ## Development
 
 The browser loads ES modules directly from `dist/`. The folder contains the editable game source and its assets. No bundler or dependency installation is needed. Run `npm test` with Node.js 24 or newer to check the flight model, missions, multiplayer, feedback, and web assets.
+
+Run `npm run build` before deployment. It automatically refreshes the three loading images from the live scene when the [title artwork](ARTWORK.md#updating-the-opening-frame) is stale. Recapturing the scene requires local Chrome or Chromium with WebGL 2.
 
 - [Server guide](server/README.md) covers the multiplayer process, backups, accounts, and the admin portal.
 - [Analytics guide](ANALYTICS.md) explains the optional GA4 events and how to report on flights and combat.

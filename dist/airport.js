@@ -1,9 +1,9 @@
 // North Coast. Local (0, 0) is the runway midpoint. All distances are metres.
 import * as T from './three.module.js';
 import {airfieldDamage,bindParts} from './airfield-damage.js';
-import {turns,stands,aprons,hangars,crosswind as cw,crossPoint,crossAt,acrossCrosswind,alongCrosswind,
+import {turns,stands,aprons,hangars,parked,crosswind as cw,crossPoint,crossAt,acrossCrosswind,alongCrosswind,
   crossTaxi,crossExits,westTaxi,westAprons,westTurns,terminal,terminalRoof,ticketHall,gates,fireStation,warehouses,freight,
-  parkingRows,cars,emergencyVehicles,cargoStacks,baggageTrains} from './field.js';
+  parkingRows,cars,emergencyVehicles,cargoStacks,baggageTrains,rampService} from './field.js';
 
 function sequence() {
   let s = 71432;
@@ -41,8 +41,11 @@ function strip(cross=false) {
   const {ctx,map,rect,stripe} = sheet(512,4096,width,2*half);
   const rand=sequence();
   const white='#e5e4da';
-  rect(0,0,width,2*half,'#777777');
+  rect(0,0,width,2*half,'#76746d');
   rect(0,0,edge*2,2*half,cross?'#595b5c':'#53565a');
+  // Restrict weathering to each strip's own survey. Equal seeds otherwise
+  // mirror every pothole and touchdown smear between the two runways.
+  if(cross)for(let i=0;i<137;i++)rand();
   // Paver passes and repairs, including hairline tar seals.
   for (let x=-edge;x<edge;x+=5) {
     rect(x+2.5,0,5,2*half,'rgba(255,243,217,'+(.048*rand())+')');
@@ -58,8 +61,18 @@ function strip(cross=false) {
     stripe(.14,'#2828298c',[x,z],[x+1,z+2],[x+2,z+9],[x+3,z+11],[x+3,z+13]);
   }
   for (const sign of [-1,1]) {
+    // Shoulder seams, patch tones, pale saw cuts and discoloured edging.
+    rect((edge+1.7)*sign,0,3.4,2*half,'#665f534d');
+    for(let z=12-half;z<half;z+=12){
+      const x=(edge+4.5)*sign;
+      rect(x,z,9,.42,'#33333173');
+      if(rand()<.15)rect(x,z+6,8.9,11.7,'#4b43362b');
+    }
     rect((edge-.4)*sign,0,.95,2*half,white);
-    for(let z=20-half;z<half;z+=60)rect((edge+4.5)*sign,z,8,1.8,'#dbdaae9c');
+    for(let z=20-half;z<half;z+=60){
+      const skew=(z<0?1:-1)*5;
+      stripe(1.55,'#dbc375bc',[(edge+1.2)*sign,z],[(width/2-.4)*sign,z+skew]);
+    }
     if(!cross){
       // Runway 36 retains the centreline through the intersection.
       // Carry the asphalt across its shoulder on the exact oblique cut.
@@ -70,7 +83,23 @@ function strip(cross=false) {
       ctx.fillStyle='#54575a';ctx.fill();
     }
   }
-  for(let z=130-half;z<=half-130;z+=60)rect(0,z,.96,32,white);
+  // Between the touchdown zones the paired wheel tracks persist as a
+  // softer polish. Keep the oblique return through 36 in the same frame.
+  function rollout(){
+    for(const s of [-1,1]){
+      for(const [w,c] of [[6,'#1b1c2010'],[2.9,'#22212314'],[1.45,'#1e202410']])
+        rect(s*2.22,0,w,2*half-318,c);
+    }
+  }
+  rollout();
+  if(!cross){
+    ctx.save();ctx.translate(0,cw.z);ctx.rotate(-Math.atan2(cw.cos,cw.sin));
+    rollout();ctx.restore();
+  }
+  for(let z=130-half;z<=half-130;z+=60){
+    rect(0,z,1.43,33,'#292b2d89');
+    rect(0,z,.96,32,white);
+  }
   const exit=(side,z,radius=18.5)=>{
     rect((edge+4.5)*side,z,10,radius*2,'#5a5b59');
     if(Math.abs(z)-half< -100||z>0)stripe(.58,'#dcb441',[side*width/2,z],[0,z,0,z-44]);
@@ -110,6 +139,7 @@ function strip(cross=false) {
     ctx.fill('evenodd');
   }
   for (let end=0; end<2; end++) {
+    rect(0,half-5,2*edge,1.85,white);
     for(const side of [-1,1]) {
       for(let i=0;i<(cross?6:8);i++)rect((3.1+i*3.32)*side,half-26,1.94,31,white);
       rect(11.5*side,half-280,7.6,46,white);
@@ -121,46 +151,109 @@ function strip(cross=false) {
     const digits=cross?(end?'11':'29'):(end?'18':'36');
     number(digits[0],-15.5);
     number(digits[1],3.5);
-    // Unequal twin tyre tracks, most concentrated in the touchdown zone.
+    // Staggered pairs of wheels spin up on contact. Short, dark bites
+    // thin into longer, feathered streaks with the occasional yaw offset.
     for(let i=0;i<275;i++) {
-      const x=(rand()+rand()+rand()-1.5)*6,z=half-95-495*rand(),length=26+rand()*474;
-      const drift=(rand()-.5)*3;
+      const x=(rand()+rand()+rand()-1.5)*5.4,z=half-96-(rand()+rand())*218,length=22+rand()*462;
+      const drift=(rand()-.5)*3,span=1.26+rand()*1.85;
       for(const side of [-1,1]) {
-        const u=x+side*2.1;
-        stripe(.18+.49*rand(),'rgba(18,20,20,'+(.02+.09*rand())+')',[u,z],[u+drift*.15,z-length*.5,u+drift,z-length]);
+        const u=x+side*span,v=z-rand()*5;
+        stripe(.19+.48*rand(),'rgba(18,20,20,'+(.018+.074*rand())+')',[u,v],[u+drift*.15,v-length*.5,u+drift,v-length]);
+        if(i%3===0)stripe(.22+rand()*.46,'#15181b45',[u,v],[u+drift*.048,v-7-rand()*23]);
+      }
+    }
+    if(!cross){
+      // Recessed arresting gear markings on the military strip only.
+      // Draw in the pavement layer so there is no step under the tyres.
+      const z=half-378;
+      rect(0,z,60,1.7,'#363a3e');
+      rect(0,z+.74,60,.4,'#958d7f');
+      for(let i=-3;i<=3;i++){
+        ctx.beginPath();ctx.arc(i*8.9,z,1.55,0,2*Math.PI);
+        ctx.fillStyle='#d7af4e';ctx.fill();
+      }
+      rect(0,z,60,.42,'#23262c');
+      for(const side of [-1,1]){
+        const x=side*34;
+        rect(x,z,7.3,9.2,'#46494a');rect(x,z,5.6,6.8,'#373a3c');
+        for(const k of [-1,1])rect(x,z+k*3.93,7,.75,'#d0a446');
+        for(let i=-2;i<=2;i++)rect(x+i,z,.4,4.9,'#78766b');
       }
     }
     ctx.rotate(Math.PI);
   }
   return map;
 }
-function taxiPaint({ctx,stripe,rect},paths,width){
+function taxiPaint({ctx,stripe},paths){
   ctx.save();ctx.lineJoin='round';ctx.lineCap='round';
-  for(const [w,c] of [[width,'#89867d'],[width-5,'#68676a'],[1.75,'#414144'],[.86,'#ebc152']]){
+  // Paint each course across the entire network at once. The next coat
+  // opens up the junctions in the twin yellow shoulder lines.
+  for(const [inset,c] of [[0,'#85837e'],[4,'#bc9f57'],[5.3,'#555457'],[6.5,'#c2a767'],[7.7,'#666668']]){
+    for(const path of paths)stripe(31-inset,c,...path);
+    for(const path of crossTaxi)stripe(26-inset,c,...path);
+  }
+  for(const [w,c] of [[6.6,'#26293026'],[3,'#636366'],[1.72,'#414144'],[.88,'#ebc152']]){
     for(const path of paths)stripe(w,c,...path);
+    for(const path of crossTaxi)stripe(w,c,...path);
   }
   ctx.restore();
 }
-function crossLane(deck){
-  const {ctx,rect}=deck;
-  taxiPaint(deck,crossTaxi,26);
+// Looking up the local -Z axis toward the runway, the two solid lines
+// face the waiting pilot. Farther away the bars break into short dashes.
+function holdingPoint({ctx,rect},x,z,angle,left,right,width=23){
+  ctx.save();ctx.translate(x,z);ctx.rotate(angle);
+  const yellow='#efc65c';
+  rect(0,0,2,6.8,'#57575a');
+  for(const y of [-2.7,-.9,.9,2.7]){
+    if(y>0)rect(0,y,width,.94,yellow);
+    else for(let i=-3;i<=3;i++)rect(i*width/7,y,width/11,.94,yellow);
+  }
+  ctx.font='bold 6.8px Arial, sans-serif';
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  for(const side of [-1,1]){
+    const offset=side*width*.288;
+    rect(offset,8.3,8.6,7.4,'#4f3936');
+    rect(offset,8.3,8,6.8,'#ad412f');
+    ctx.fillStyle='#f3eddc';ctx.fillText(side<0?left:right,offset,8.5,7.1);
+    for(let j=0;j<3;j++)rect(side*1.5,6+j*5.1,.65,3.1,yellow);
+  }
+  ctx.restore();
+}
+function crossLane(deck,paths=[]){
+  taxiPaint(deck,paths);
+  const angle=Math.atan2(cw.sin,cw.cos);
   for(const side of [-1,1])for(const s of crossExits){
-    const [x,z]=crossPoint(side*64,side*(s===1060?1052:s));
-    ctx.save();ctx.translate(x,z);ctx.rotate(Math.PI*20/180+(side>0?Math.PI:0));
-    for(const i of [-2,0])rect(0,i,21,.85,'#ebbf4d');
-    for(let i=-9;i<=9;i+=3)rect(i,2.5,1.63,1.82,'#ebbf4d');
-    ctx.restore();
+    // The outer return is a 68 m quarter-circle. Stamp perpendicular
+    // to its tangent rather than parallel to the entire runway.
+    const bend=s===1060?Math.asin((65-32)/68):0;
+    const [x,z]=crossPoint(side*65,side*(bend?992+68*Math.cos(bend):s));
+    holdingPoint(deck,x,z,angle+(side>0?Math.PI:0)-bend,side>0?'29':'11',side>0?'11':'29',19);
   }
   for(const [x,side] of [[116,1],[116,-1],[-116,-1]]){
     const z=crossAt(x)-side*65/cw.cos;
-    for(const d of [0,2])rect(x,z+d*side,25,.9,'#ebbf4d');
-    for(let i=-11;i<=11;i+=3)rect(x+i,z-2.5*side,1.68,1.9,'#ebbf4d');
+    holdingPoint(deck,x,z,side>0?Math.PI:0,side>0?'29':'11',side>0?'11':'29');
   }
   return deck.map;
 }
+// Feather the asphalt into the apron. The taxiway boundary ends at
+// concrete and the lead-ins turn onto the aircraft parking aisle.
+function apronEntry({rect,stripe},aisle,z,bends,through=false){
+  const side=Math.sign(aisle),join=174*side;
+  rect((join+aisle)/2+side*18,z,Math.abs(aisle-join)+36,32,'#92908a');
+  for(const edge of [-1,1])for(let j=0;j<3;j++)
+    rect(join+side*1.65,z+edge*(3+j*4.4),1.1,2.4,'#d7d2b8');
+  const elbow=aisle-side*21;
+  const yellow='#e4b843';
+  stripe(.92,yellow,[join,z],[through?aisle+20*side:elbow,z]);
+  for(const s of bends){
+    stripe(3.7,'#302f321f',[elbow,z],[aisle,z,aisle,z+21*s]);
+    stripe(.92,yellow,[elbow,z],[aisle,z,aisle,z+21*s]);
+  }
+}
 function ramp() {
-  const {ctx,map,rect,stripe}=sheet(1024,4096,490,3200,284);
-  const road='#666668', line='#e4b843';
+  const deck=sheet(1024,4096,490,3200,284);
+  const {ctx,map,rect,stripe}=deck;
+  const line='#e4b843';
   const standZ=[-682,-590,-497,-405,-314,-220,-128,115,207,299,391,483,575,667,759,851,943,1035];
   // Access roads, parking and taxi network.
   rect(467,0,11,2800,'#676762');
@@ -180,22 +273,14 @@ function ramp() {
     paths.push([[116,z],[z===-1120?354:244,z]]);
     for(const side of [-1,1]) paths.push([[156,z],[116,z,116,z+40*side]]);
   }
-  for (const [width,c] of [[31,'#85837e'],[25,road],[.92,line]]) {
-    for (const path of paths) stripe(width,c,...path);
-  }
+  crossLane(deck,paths);
   for (const z of turns) {
-    for(let x=69;x<=72;x+=3) rect(x,z,1,23,line);
-    for(let d=-10;d<=10;d+=4) rect(76,z+d,3,1.7,line);
+    // Solve the end return's quadratic at the hold lights.
+    const t=Math.abs(z)===1500?1-Math.sqrt((116-71)/78):0;
+    const turn=Math.sign(z)*Math.atan2(t,1-t);
+    holdingPoint(deck,71,z-Math.sign(z)*78*t*t,-Math.PI/2-turn,'36','18');
   }
-  crossLane({ctx,rect,stripe,map});
-  rect(224,212,1,1770,line);
-  for (const z of standZ) {
-    stripe(.94,line,[224,z-32],[224,z,252,z],[310,z]);
-    rect(310,z,.92,13,line);
-    rect(289,z+25,121,.9,'#dbd4c6');
-    rect(348,z,1.2,51,'#da7564');
-    for (let j=0;j<6;j++) rect(260+j*5,z+9,2,.85,'#e6e3d8');
-  }
+  for(const z of stands)if(z>=-700&&z<1100)apronEntry(deck,224,z,[-1,1],standZ.includes(z));
   // Individually weathered concrete slabs, patched spalls and dark grout
   // near the bays. The shader adds finer grain and hairline joints.
   const random=sequence();
@@ -229,16 +314,41 @@ function ramp() {
       for(let j=0;j<6;j++)rect(445,z+k*(d*.27+j*3.83-9),6.9,.46,'#e1dac4');
     }
   }
+  rect(224,212,1,1770,line);
   for(const [i,z] of standZ.entries()){
-    rect(239,z+12.5,8.8,5.9,'#444543');
-    ctx.save();ctx.translate(239,z+12.5);ctx.rotate(-Math.PI/2);
-    ctx.fillStyle='#e3bb5b';ctx.font='bold 5px Arial';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(i+1).padStart(2,'0'),0,0);
-    ctx.restore();
-    for(let k=0;k<8;k++){
-      const x=277+random()*15;
-      stripe(.35+random()*.91,'#2725263e',[x,z+random()*6-3],[x-27,z],[225,z-12]);
+    // The flight line faces west. Twin bays use the actual jet positions
+    // from parking.js, with a common lead-out and a stop at each nose tyre.
+    const slots=parked.filter(p=>Math.abs(p-z)<20);
+    if(!slots.length)slots.push(z);
+    const direction=i===0?1:-1;
+    stripe(.88,line,[224,z+direction*31],[224,z,244,z]);
+    rect(289,z+25,121,.86,'#dbd4c6');
+    rect(348,z,1.2,51,'#cf6957');
+    for(const p of slots){
+      const branch=[[244,z],[251,z,255,(p+z)/2],[259,p,266,p],[287,p]];
+      stripe(3.5,'#302f3236',...branch);
+      stripe(.83,line,...branch);
+      rect(281,p,.88,5.8,line);
+      // Interrupted wing-clearance corners and a hatched blast zone.
+      for(const side of [-1,1]){
+        const v=p+side*7.7;
+        stripe(.62,'#eee7d3',[274,v-side*2.8],[274,v],[281,v]);
+        stripe(.62,'#eee7d3',[286,v],[293,v],[293,v-side*2.8]);
+        rect(284.5,p+side*1.1,3.2,.82,'#37353b71');
+        rect(278,p+side*4,.92,1.15,'#35353291');
+      }
+      for(let k=0;k<6;k++)stripe(.56,'#d7b259',[294,p+2.1*k-5.7],[298,p+2.1*k-7.7]);
+      for(let k=0;k<7;k++){
+        const v=p+random()*5-2.5;
+        stripe(.34+random()*.71,'#2725263a',[281+random()*5,v],[265,v],[253,z],[242,z]);
+      }
+      for(let k=0;k<20;k++)rect(280+random()*11,p-2.4+random()*4.8,.7+random()*2,.33+random()*1.65,'#352c2a2c');
     }
-    for(let k=0;k<30;k++)rect(270+random()*30,z-4+random()*8,1+random()*3,.32+random()*2.3,'#352c2a26');
+    const labelZ=z-direction*12.5;
+    rect(239,labelZ,8.8,8,'#444543');
+    ctx.save();ctx.translate(239,labelZ);ctx.rotate(Math.PI/2);
+    ctx.fillStyle='#e3bb5b';ctx.font='bold 6px Arial';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText(String(i+1).padStart(2,'0'),0,0);ctx.restore();
   }
   for(const [x,z,w,d] of [[193,937,27,29],[362,17,58,68],[371,-56,51,38],[245,1249,47,42],[394,1190,74,52],[422,1273,78,36],[413,-1029,43,38]]){
     for(let k=1;k<5;k++)rect(x,z,w+k*1.4,d+k*1.4,'#14223329');
@@ -288,11 +398,13 @@ function westRamp(){
     for(let j=0;j<11;j++)rect(-452+j*10.5,z,5,.51,white);
   }
   for(const z of [-447,-228,-108])rect(-413,z,148,7.8,road);
-  taxiPaint(deck,westTaxi,31);
-  crossLane(deck);
+  crossLane(deck,westTaxi);
   for(const z of westTurns){
-    for(const x of [-69,-72])rect(x,z,.96,23,line);
-    for(let d=-10;d<=10;d+=4)rect(-76,z+d,3,1.7,line);
+    holdingPoint(deck,-71,z,Math.PI/2,'18','36');
+  }
+  for(const path of westTaxi){
+    const [x,z]=path[path.length-1];
+    if(x===-220&&z!==112)apronEntry(deck,x,z,z===659?[1]:z===960?[-1]:[-1,1]);
   }
   const row=(stands,x,z0,z1,prefix)=>{
     rect(-220,(z0+z1)/2,1,z1-z0,line);
@@ -302,17 +414,17 @@ function westRamp(){
       rect(x-17,z,1.31,42,'#b4543c');
       for(const k of [-1,1])rect(x+19,z+k*21,72,.61,white);
       for(let j=0;j<13;j++)stripe(.57,'#e4cf94',[x-26,z-16+j*2.8],[x-20,z-19+j*2.8]);
-      rect(-241,z+8,9.5,6.3,'#484846');
-      ctx.save();ctx.translate(-241,z+8);ctx.rotate(Math.PI/2);
-      ctx.fillStyle=line;ctx.font='bold 5px Arial';ctx.textAlign='center';ctx.textBaseline='middle';
+      rect(-241,z+8,9.5,9,'#484846');
+      ctx.save();ctx.translate(-241,z+8);ctx.rotate(-Math.PI/2);
+      ctx.fillStyle=line;ctx.font='bold 6px Arial';ctx.textAlign='center';ctx.textBaseline='middle';
       ctx.fillText(prefix+(i+1),0,0);ctx.restore();
       for(let k=0;k<16;k++){
         const d=(random()-.5)*8;
-        stripe(.58,'#2625272d',[x+random()*6,z+d],[-229,z+d,-220+d,z-26]);
+        stripe(.58,'#2625272d',[x+random()*6,z+d],[-245,z+d],[-220+d,z+d,-220+d,z-26]);
       }
     }
   };
-  row(gates,-289,659,960,'T');
+  row(gates,-289,659+21,960-21,'T');
   row(freight,-303,-460,-140,'C');
   for(const [x,z,w,d] of [terminal,ticketHall,fireStation,...warehouses]){
     for(let k=1;k<5;k++)rect(x,z,w+k*1.5,d+k*1.5,'#14223327');
@@ -333,21 +445,27 @@ function aggregate() {
     const grid=Float32Array.from({length:k*k},rand);
     const get=(x,y)=>grid[(x%k)+(y%k)*k];
     for(let i=0;i<n*n;i++) {
-      const u=(i%n)*k/n, v=(i>>8)*k/n, x=Math.floor(u), y=Math.floor(v), fx=u-x,fy=v-y;
+      const u=(i%n)*k/n, v=(i>>8)*k/n, x=Math.floor(u), y=Math.floor(v);
+      const a=u-x,b=v-y,fx=a*a*(3-2*a),fy=b*b*(3-2*b);
       noise[i]+=((1-fy)*((1-fx)*get(x,y)+fx*get(x+1,y))+fy*((1-fx)*get(x,y+1)+fx*get(x+1,y+1))-.5)*Math.pow(4/k,.32);
     }
   }
   for(let i=0;i<n*n;i++) {
     data[4*i]=128+noise[i]*155;
-    data[4*i+1]=rand()*255;
-    data[4*i+2]=128+470*(noise[i]-noise[(i+1)%(n*n)]);
-    data[4*i+3]=128+470*(noise[i]-noise[(i+n)%(n*n)]);
+    // A little binder around the exposed chips keeps the bright grit
+    // sparse. Wrap each row independently when sampling the normal.
+    const chip=rand();
+    data[4*i+1]=109+118*(chip-.5)+82*chip*chip*chip+23*noise[i];
+    const row=i-i%n,l=row+(i+n-1)%n,r=row+(i+1)%n;
+    data[4*i+2]=128+340*(noise[l]-noise[r]);
+    data[4*i+3]=128+340*(noise[(i+n*n-n)%(n*n)]-noise[(i+n)%(n*n)]);
   }
   const tex=new T.DataTexture(new Uint8Array(data.buffer),n,n);
   tex.wrapS=tex.wrapT=T.RepeatWrapping;
   tex.generateMipmaps=true;
   tex.minFilter=T.LinearMipMapLinearFilter;
   tex.magFilter=T.LinearFilter;
+  tex.anisotropy=2;
   tex.needsUpdate=true;
   return tex;
 }
@@ -659,7 +777,13 @@ function station(group, points, uniforms, damage) {
   function hangar(x,z,w,d,h,shade,open,index){
     mark(x,z,'hangar');
     const face=x-w/2,rear=x+w/2,span=d*.84,bay=span/6;
-    const crown=h+d*.042,angle=.0838;
+    const crown=h+d*.042,angle=Math.atan(.084);
+    // Different construction runs on the two aprons. Keep the structure
+    // deterministic without advancing the vehicle and lighting RNG.
+    const roof=[0x929b9c,0xa9aca3,0x7e8683,0x9a9a91][(index*3+Math.floor(index/3))%4];
+    const band=index<3?0x495e69:index<5?0x716553:index<9?0x475d56:0x535e68;
+    const bays=4+(index+Math.floor(index/4))%3;
+    const pitch=w/bays;
     // Set the back of an open bay in shadow. Three sides and a separate
     // floor preserve real parallax across the open doorway.
     const recess=open?15:1.1;
@@ -667,27 +791,42 @@ function station(group, points, uniforms, damage) {
     trim(face+recess-.08,h*.403,z,.21,h*.8,span+.3,0x1e2529,9);
     if(open){
       trim(face+7.8,.14,z,16,.12,bay*2.24,0x5f625f,9);
+      trim(face+7.5,h*.788,z,15,.16,bay*2,0x464849,9);
       for(const s of [-1,1]){
         trim(face+7.6,h*.4,z+s*bay,15.2,h*.8,.33,0x434949,9);
+        tiny(face+7.46,.212,z+s*bay*.57,14.9,.02,.17,0xb89a53);
+        tiny(face+7.5,h*.694,z+s*(bay-.59),15,.54,.28,iron);
         for(let i=0;i<4;i++){
           tiny(face+2.7+3.26*i,h*.39,z+s*(bay-.32),.27,h*.78,.32,grey);
-          tiny(face+2.7+3.26*i,h*.74,z+s*bay*.6,1.4,.13,2.6,0xbebca0,10);
+          tiny(face+2.7+3.26*i,h*.788-.14,z+s*bay*.6,.49,.16,2.6,0xbebca0,10);
         }
       }
       // Rear shelving, stocked bins, gantry and the safety cordon across
       // the open maintenance bay.
       trim(face+14.4,h*.477,z,.27,h*.62,bay*1.96,0x585e60,12);
-      trim(face+6.1,h*.705,z,.59,.61,bay*2,0x916d32);
-      trim(face+6.1,h*.655,z,.92,.16,bay*2,iron);
+      const trolley=z+bay*(index%2?.37:-.51),beam=h*.677;
+      trim(face+6.1,beam,z,.59,.6,bay*2,0xc38d38);
+      trim(face+6.1,beam-.32,z,.92,.16,bay*2,iron);
+      tiny(face+6.1,beam-.65,trolley,1.18,.56,1.79,0x856632);
+      for(const s of [-1,1]){
+        tiny(face+6.1,beam-1.95,trolley+s*.29,.06,2.12,.06,iron);
+        tiny(face+6.1,beam-.36,z+s*(bay-.59),1.78,.29,.57,dark);
+      }
+      tiny(face+6.1,beam-3.03,trolley,.41,.65,.93,yellow,45);
+      bar([face+6.1,beam-3.3,trolley],[face+6.1,beam-3.93,trolley+.11],.16,iron);
+      bar([face+6.1,beam-3.93,trolley],[face+6.1,beam-3.74,trolley-.28],.15,iron);
       for(const s of [-1,1])for(let j=0;j<4;j++){
         const v=z+s*(bay*.18+bay*j*.233);
         for(let i=0;i<3;i++){
-          const y=.34+i*1.52;
+          const y=.34+i*1.52,bin=(index*11+j*7+i*3+s+1)%13;
           tiny(face+13.2,y,v,2.69,.21,bay*.225,0x6e6754);
-          tiny(face+13.2,y+.68,v,2.36,1.15,bay*.167,i===1?0x665a47:0x585b52,9);
-          tiny(face+11.94,y+.97,v,.2,.13,.96,0xa89153);
+          if(bin<2)continue;
+          const height=bin>8?1.18:bin>5?.78:.56;
+          tiny(face+13.2,y+.1+height*.5,v,2.36,height,bay*(bin>5?.167:.194),bin>8?0x665a47:0x585b52,9);
+          tiny(face+11.99,y+height*.7,v,.12,.13,.75,0xa89153);
         }
-        tiny(face+11.86,2.1,v-bay*.111,.21,4.12,.17,0x696f69);
+        tiny(face+11.86,2.25,v-s*bay*.116,.21,4.15,.17,0x696f69);
+        if(j===3)tiny(face+11.86,2.25,v+s*bay*.116,.21,4.15,.17,0x696f69);
       }
       for(let j=0;j<=6;j++){
         const v=z-bay+j*bay/3;
@@ -696,23 +835,26 @@ function station(group, points, uniforms, damage) {
         if(j<6)tiny(face+.07,1.49,v+bay/6,.093,.23,bay*.331,yellow,45);
       }
     }
-    // Roof skin, gutters, ventilation strips and raised translucent lights.
+    // Carry the pitched silhouette in the distant shell. Roof lights run
+    // between the frames, with the curbs and flashings on the same slope.
     for(const s of [-1,1]){
       const depth=.5*d+1.2,cap=z+s*(d*.5+.34);
-      trim(x,h+.12+.021*d,z+s*d*.25,w+1.9,.52,depth,zinc,2,angle*s);
+      slab(x,h+.12+.021*d,z+s*d*.25,w+1.9,.52,depth,roof,2,angle*s);
       trim(x,h-.02,cap,w+2,.43,.62,0x576063,8);
       trim(x,1.37,cap-s*.21,w+.3,2.7,.31,0x6e716d,3);
       trim(x,h*.735,cap-s*.2,w-.95,1.68,.31,blue,13);
       tiny(x,h*.735-.92,cap-s*.12,w,.22,.41,0x808784);
-      for(let i=0;i<6;i++){
-        const q=x+w*(i-2.5)*.154;
-        trim(q,h+.48+.021*d,z+s*d*.253,2.12,.18,depth*.53,0x697c81,4,angle*s);
-        for(let k=-1;k<=1;k++)tiny(q,h+.62+.021*d-k*depth*.015,z+s*(d*.253+k*depth*.178),2.2,.14,.15,zinc);
+      for(let i=0;i<bays;i++){
+        const q=face+pitch*(i+.5),len=depth*(index%2?.51:.37),width=bays===4?3.26:2.05;
+        const y=h+.021*d;
+        trim(q,y+.46,z+s*d*.25,width+.33,.25,len+.34,iron,8,angle*s);
+        trim(q,y+.61,z+s*d*.25,width,.11,len,0x697c81,13,angle*s);
+        for(const k of [-1,1])tiny(q,y+.68-.021*k*len,z+s*(d*.25+k*len*.25),width+.22,.15,.18,zinc);
         tiny(q,h*.51,cap,.34,h-.26,.25,grey,8);
       }
       for(const q of [face+1,x,rear-1]){
-        pipe(q,h*.51,cap+s*.28,.135,h,0x757c7a);
-        pipe(q,1.12,cap+s*.28,.22,2.2,iron);
+        tiny(q,h*.50,cap+s*.28,.29,h,.27,0x757c7a,8);
+        tiny(q,1.12,cap+s*.28,.43,2.2,.46,iron);
       }
       // Corner buttress, inset service door, high-visibility sacrificial poles.
       trim(face+recess*.5,h*.5,z+s*(d*.46),recess+.06,h,d*.08,shade,1);
@@ -728,18 +870,22 @@ function station(group, points, uniforms, damage) {
       const lightZ=z+s*d*.265;
       bar([face,h*.896,lightZ],[face-1.55,h*.932,lightZ],.15,grey);
       trim(face-1.69,h*.945,lightZ,.84,.43,2.06,0x4b5050);
-      tiny(face-1.73,h*.763,lightZ,.88,.15,2.19,dark);
+      tiny(face-1.73,h*.945+.24,lightZ,.88,.09,2.19,dark);
       trim(face-1.79,h*.921,lightZ,.82,.14,1.91,0xf3e9c7,10);
       lights(face-2.25,h*.911,lightZ,0xffeba4,1.2);
     }
     trim(x,crown+.29,z,w+2,.47,1.1,0x707778);
     trim(face+recess*.5,h*.888,z,recess+.3,h*.224,span+.5,shade,1);
-    trim(face-.53,h*.801,z,.99,.77,d*.91,teal);
+    trim(face-.53,h*.801,z,.99,.77,d*.91,band);
     tiny(face-.79,h*.775,z,.66,.1,d*.907,dark);
-    for(const k of [face,rear]){
-      // Overlapping courses fill the shallow roof gables.
-      for(let j=0;j<7;j++)trim(k,h+.31+.006*d*j,z,.62,.006*d+.26,d*(1-j/7),0x808986,1);
-      for(const s of [-1,1])trim(k-.52,h+.16+.021*d,z+s*d*.25,.61,.55,d*.509,iron,8,angle*s);
+    for(const end of [-1,1]){
+      const k=x+end*w*.5;
+      // Two raked wall sections meet below the ridge cap. The lower
+      // corners tuck inside the shell so the gable has no stair steps.
+      for(const s of [-1,1]){
+        trim(k-end*.34,h-.05,z+s*(d*.25-.10),.62,d*.042+.26,d*.502,shade,1,angle*s);
+        trim(k+end*.52,h+.16+.021*d,z+s*d*.25,.61,.55,d*.509,iron,8,angle*s);
+      }
     }
     for(let i=0;i<6;i++){
       const v=z+(i-2.5)*bay;
@@ -748,7 +894,7 @@ function station(group, points, uniforms, damage) {
       trim(q,h*.395,v,.25,h*.78,bay-.114,shade===sand?0x919995:0xabaeaa,1);
       trim(q-.15,h*.60,v,.1,h*.141,bay-.58,0x363e42);
       trim(q-.217,h*.60,v,.071,h*.116,bay-.94,blue,13);
-      trim(q-.15,h*.138,v,.12,h*.227,bay-.21,teal,1);
+      trim(q-.15,h*.138,v,.12,h*.227,bay-.21,band,1);
       trim(q-.17,.39,v,.11,.48,bay-.13,0x4b5356);
       for(const k of [.262,.516,.68]){
         tiny(q-.19,h*k,v,.14,.135,bay-.32,zinc,8);
@@ -763,8 +909,38 @@ function station(group, points, uniforms, damage) {
     trim(face-.973,h*.911,z,.102,2.52,4.96,white,index+16);
     trim(face-.96,h*.815,z,.76,.18,5.65,iron);
     for(const v of [-.17,.17])trim(face-.22,h*.901,z+d*v,.12,1.35,5.15,iron,12);
-    ac(x-4,crown+.28,z,9,5.4);
-    ac(rear-11,h+d*.026,z-d*.18,5,4.6);
+    // Service road elevation. Recess the utility station opposite the
+    // loading shutter to leave both rear parking approaches unobstructed.
+    const side=index%2?-1:1,dock=z+side*d*.23,utility=z-side*d*.28;
+    trim(rear+.09,1.36,z,.24,2.69,d,0x6e716d,3);
+    trim(rear+.17,h*.734,z,.41,1.98,span,blue,13);
+    trim(rear+.41,h*.734+1.12,z,.94,.28,span+1,band,8);
+    for(let i=-3;i<=3;i++)
+      tiny(rear+.24,h*.5,z+i*bay,.47,h,.37,grey,8);
+    trim(rear+.28,h+.89,z,.66,1.68,6.75,iron,12);
+    trim(rear+.46,1.21,utility,1.23,2.37,7.78,0x91958d,3);
+    trim(rear+.59,3.18,utility,1.14,1.86,6.64,teal,12);
+    trim(rear+.91,4.27,utility,2.15,.33,8.31,grey,8);
+    for(const s of [-1,1])
+      tiny(rear+1.13,2.3,utility+s*3.41,.28,3.96,.23,zinc,8);
+    trim(rear+.08,2.72,dock,.24,5.47,7.12,dark);
+    trim(rear+.24,2.61,dock,.13,5.14,6.64,grey,12);
+    trim(rear+1.14,5.63,dock,2.74,.26,8.15,band,8);
+    for(const s of [-1,1]){
+      tiny(rear+.68,.77,dock+s*3.69,.39,1.48,.42,yellow,45);
+      bar([rear+.31,4.53,dock+s*3.61],[rear+2.08,5.51,dock+s*3.61],.13,iron);
+    }
+    if(open||index%4===0){
+      // Raised ridge ventilator. A projecting cap shades both louvre banks.
+      const run=w*(open?.54:.31);
+      trim(x,crown+.89,z,run,1.5,4.17,iron,12);
+      trim(x,crown+1.74,z,run+.86,.32,5.1,roof,2);
+      for(const s of [-1,1])for(const u of [-.48,0,.48])
+        tiny(x+u*run,crown+1,z+s*2.11,.24,1.35,.23,zinc,8);
+    }else ac(x-4,crown+.38,z,9,5.4);
+    const plant=rear-pitch,plantZ=z+(index%2?1:-1)*d*.18;
+    trim(plant,h+d*.026+.41,plantZ,5.4,.54,5,iron);
+    ac(plant,h+d*.026+.65,plantZ,5,4.6);
   }
   const blackColor=0x242727;
   for(const [i,z] of hangars.entries()){
@@ -772,38 +948,86 @@ function station(group, points, uniforms, damage) {
   }
   function office(x,z,w,d,h,floors,main=false){
     mark(x,z,'office');
-    const face=x-w*.5;
-    slab(x,h*.5,z,w,h,d,sand,3);
-    slab(x,h+.21,z,w+1.21,.54,d+1.21,0x686e6f,3);
+    const face=x-w*.5,stores=floors===1,step=h/floors;
+    const cladding=main?0xb8b4a6:stores?0x9b9f92:sand;
+    const fascia=main?blue:stores?0x4b5d54:teal;
+    slab(x,h*.5,z,w,h,d,cladding,stores?1:3);
+    slab(x,h+.21,z,w+1.21,.54,d+1.21,stores?0x797d76:0x686e6f,3);
     trim(x,.84,z,w+.34,1.62,d+.34,grey,3);
     for(let i=0;i<floors;i++){
-      const y=h*(i+.591)/floors;
-      trim(x,y,z,w+.46,1.82,d+.46,blue,13);
-      trim(x,y-.99,z,w+.64,.21,d+.64,zinc);
-      trim(x,y+1.09,z,w+1.06,.26,d+1.06,iron);
+      const y=step*(i+(stores?.746:.591)),pane=stores?1.13:1.82;
+      // High clerestories leave the store rooms clear for loading.
+      trim(x,y,z,w+.46,pane,d+.46,blue,13);
+      trim(x,y-pane*.5-.08,z,w+.64,.21,d+.64,zinc);
+      trim(x,y+pane*.5+.18,z,w+1.06,.26,d+1.06,fascia);
     }
     for(const s of [-1,1]){
       const edge=z+s*(d*.5-.16);
       trim(x,h+.67,edge,w+1.11,.55,.46,zinc);
       trim(x+s*(w*.5+.18),h+.67,z,.5,.55,d+1.1,zinc);
-      pipe(face-.39,h*.54,edge-s*.29,.16,h,iron);
-      for(let i=-3;i<=3;i++){
-        trim(x+s*w*.5,h*.488,z+i*d*.163,.84,h,.98,0xaaa79b,3);
-        trim(x+i*w*.163,h*.488,edge,.93,h,1.16,0xaaa79b,3);
+      tiny(face-.58,h*.5,edge-s*.29,.28,h,.26,iron,8);
+      const ribs=stores?2:3;
+      for(let i=-ribs;i<=ribs;i++){
+        trim(x+s*w*.5,h*.488,z+i*(d-1.5)/(2*ribs),.84,h,.98,cladding,3);
+        trim(x+i*(w-1.5)/(2*ribs),h*.488,edge,.93,h,1.16,cladding,3);
       }
     }
-    trim(face-.52,1.94,z,1.36,3.94,9.65,teal);
-    trim(face-1.31,1.64,z,.26,3.23,7.7,blue,13);
-    trim(face-2.53,3.84,z,6,.46,11.87,zinc,8);
-    trim(face-2.6,.24,z,6,.34,11.98,grey,3);
-    for(const k of [-1,1]){
-      trim(face-4.59,1.96,z+k*5.5,.35,3.5,.35,grey);
-      trim(face-1.51,1.6,z+k*.76,.23,2.98,.14,white);
+    if(stores){
+      const side=z<0?-1:1;
+      personnel(face,z-side*d*.32);
+      // Paired ribbed roll-up doors sit behind the canopy fascia.
+      trim(face-.49,2.25,z,.64,4.42,15.43,dark);
+      trim(face-1.29,4.52,z,3.61,.28,16.71,fascia,8);
+      for(const s of [-1,1]){
+        const v=z+s*3.8;
+        trim(face-.84,2.17,v,.14,4.18,7.02,0x8a918d,12);
+        tiny(face-.94,2.89,v,.09,.72,6.22,blue,13);
+        tiny(face-1.24,.79,z+s*7.57,.37,1.52,.41,yellow,45);
+        tiny(face-1.49,4.33,v,.3,.12,2.27,0xe4d6ae,10);
+      }
+      trim(face-.42,2.6,z+side*d*.338,.22,1.91,3.83,white,44);
+    }else{
+      trim(face-.52,1.94,z,1.36,3.94,9.65,fascia);
+      trim(face-1.31,1.64,z,.26,3.23,7.7,blue,13);
+      trim(face-2.53,3.84,z,6,.46,11.87,zinc,8);
+      trim(face-2.6,.24,z,6,.34,11.98,grey,3);
+      tiny(face-5.86,.17,z,.77,.19,11.98,0xa39d8a,3);
+      tiny(face-5.54,3.87,z,.17,.65,12.06,fascia);
+      for(const k of [-1,1]){
+        trim(face-4.59,1.96,z+k*5.5,.35,3.5,.35,grey);
+        trim(face-1.51,1.6,z+k*1.46,.23,2.98,.14,white);
+        tiny(face-1.62,1.59,z+k*.18,.15,.74,.07,zinc,8);
+        tiny(face-3.83,3.59,z+k*2.7,.45,.1,2.52,0xffefd2,10);
+      }
+      tiny(face-1.48,1.85,z,.14,2.86,.1,iron,8);
+      lights(face-3.83,3.46,z,0xffdfae,.8);
     }
-    if(main)trim(face-1.35,h*.73,z,.46,3.4,7.23,white,35);
+    if(main){
+      // Operations watch floor overlooking the flight line. Glazing leans
+      // out over a recessed sill, shaded by a full-width projecting visor.
+      const run=d*.67;
+      trim(face-.73,h-2.13,z,1.15,2.98,run,blue,13,0,0,.12);
+      trim(face-1.09,h-.4,z,3.46,.42,run+1.65,fascia,8);
+      trim(face-.91,h-3.78,z,2.01,.49,run+1.25,iron,8);
+      for(let k=-5;k<=5;k++)
+        tiny(face-1.32,h-2.13,z+k*run*.1,.37,3.28,.23,zinc,8,0,0,.12);
+      for(const s of [-1,1]){
+        trim(face-.69,h-2.16,z+s*run*.5,1.99,3.66,.67,cladding,3);
+        tiny(face-2.86,h-.42,z+s*(run*.5-.53),.18,.33,.46,red,10);
+      }
+      trim(face-.62,h*.524,z,.69,3.81,7.82,dark);
+      trim(face-1.03,h*.524,z,.19,3.4,7.23,white,35);
+    }
     ac(x-w*.2,h+.5,z+d*.19,6,5);
-    ac(x+w*.28,h+.5,z-d*.25,5,4.7);
-    trim(x,h+.72,z,w*.68,.47,1.07,zinc);
+    if(!stores)ac(x+w*.28,h+.5,z-d*.25,5,4.7);
+    else for(const k of [-1,1])
+      trim(x+w*.19,h+.66,z+d*.21*k,w*.43,.43,2.83,blue,13);
+    // Duct runs terminate in the HVAC curb rather than crossing bare roof.
+    trim(x-w*.2,h+.83,z+d*.095,1.21,.74,d*.19,zinc);
+    if(!stores){
+      trim(x+w*.04,h+.83,z,w*.48,.71,1.18,zinc);
+      trim(x+w*.28,h+.83,z-d*.125,1.19,.73,d*.25,zinc);
+    }else trim(x-w*.2,h+.85,z,2.08,.78,2.17,iron,12);
   }
   office(362,17,58,68,13.5,3,true);office(371,-56,51,38,9,2);
   office(245,1249,47,42,7,1);office(394,1190,74,52,10,2);
@@ -827,7 +1051,7 @@ function station(group, points, uniforms, damage) {
       const u=7.7*(i+.5),top=terminalRoof(u),a=Math.atan(-.006*u);
       // Infill to the eaves beneath each curved section.
       const infill=terminalRoof(Math.abs(u)+3.85)-.2;
-      slab(x+u,(h+infill)/2,z,7.7,infill-h,d+.12,grey,1);
+      if(infill>h)slab(x+u,(h+infill)/2,z,7.7,infill-h,d+.12,grey,1);
       trim(x+u,top,z,7.93,.68,d+3.35,i===0||i===-1?0x607b81:0xb8bdbb,2,0,0,a);
       for(const k of [-1,1])trim(x+u,top-.24,z+k*(d/2+1.71),7.96,1.11,.44,white,8,0,0,a);
     }
@@ -925,34 +1149,68 @@ function station(group, points, uniforms, damage) {
     ac(x,h+.62,z-20,7,5);
   }
 
-  // Approach control. The outward-sloped glass cab sits on a walk-around
-  // service balcony. The azimuth antenna is animated by the vertex shader.
+  // Approach control. The concrete core and the cab support the roof even
+  // past the range where individual windows and railings are culled.
   const x=193,z=937;
   mark(x,z,'tower');
   slab(x,3.5,z,27,7,29,sand,3);
   trim(x,4.6,z,27.5,2.1,29.41,blue,13);
   trim(x,7,z,28,.53,30,iron);
   personnel(x-13.5,z+2);
-  slab(x,20,z,11,34,12,0xc3c3b7,3);
+  trim(x-13.84,4.65,z-6.57,.53,2.71,6.18,white,35);
+  // Protected access, card reader and an angled camera under the eave.
+  tiny(x-15.34,1.02,z+.5,.23,1.87,.26,iron);
+  tiny(x-15.37,1.93,z+.5,.39,.47,.47,dark,8,0,0,.3);
+  tiny(x-15.55,1.94,z+.5,.07,.23,.24,0x609a6c,10,0,0,.3);
+  tiny(x-13.79,3.49,z+4.9,.69,.11,.12,zinc);
+  tiny(x-14.16,3.42,z+4.76,.68,.23,.25,white,8,0,-.57,.34);
+  tiny(x-14.43,3.3,z+4.58,.14,.19,.19,dark,4,0,-.57,.34);
+  tiny(x-14.45,2.75,z+2,.18,.12,1.33,white,10);
+  for(const s of [-1,1]){
+    tiny(x-15.42,.62,z+2+1.73*s,.29,1.11,.29,yellow);
+    tiny(x-15.42,.94,z+2+1.73*s,.31,.24,.31,rubber);
+    trim(x,7.42,z+14.53*s,27.73,.47,.25,zinc);
+    trim(x+13.49*s,7.42,z,.25,.47,28.88,zinc);
+  }
+  slab(x,22.3,z,11,30.6,12,0xc3c3b7,3);
   trim(x-5.56,20,z,.16,31,4,teal,1);
   trim(x,21,z+6.1,3.6,30,.24,iron,1);
   for(let i=0;i<7;i++){
     trim(x-5.68,9.22+i*3.61,z,.19,1.27,2.45,blue,4);
     trim(x,9.22+i*3.61,z+6.23,1.99,1.39,.13,blue,4);
   }
+  // Landward lift shaft, recessed vents and service risers. Vertical
+  // ribs carry through to the thicker transfer floor above the stairs.
+  trim(x+5.82,22.4,z-2.37,1.26,30.31,4.87,0x646e70,1);
+  for(const s of [-1,1]){
+    trim(x-5.51,22.42,z+4.9*s,1.08,30.42,.93,0xadb0aa,3);
+    trim(x+4.79*s,22.42,z-5.97,.87,30.42,.96,0xc0bcae,3);
+    tiny(x+6.51,22.39,z-2.37+1.84*s,.17,30.4,.18,zinc,8);
+  }
+  for(const y of [10,19,28,35])tiny(x+6.47,y,z-2.37,.19,1.43,2.56,dark,12);
   for(const y of [31,34,37])trim(x,y,z,12.3,.72,13.1,grey);
   slab(x,39,z,17,3.1,18,zinc,1);
+  trim(x,39.12,z,17.24,1.8,18.27,0x414e56,12);
+  trim(x,37.7,z,17.43,.46,18.43,teal,8);
   slab(x,41,z,23,1.15,24,iron,8);
   trim(x,41.81,z,19,.56,20,dark);
-  trim(x,44.3,z,17.47,5.7,18.42,dark,9);
+  slab(x,44.24,z,17.47,5.38,18.42,0x394f57,9);
   slab(x,47.4,z,22,1.06,23,white);
   trim(x,47.84,z,20.18,.34,21.1,teal);
   for(const s of [-1,1]){
-    trim(x,44.34,z+s*9.74,19.28,5.43,.23,blue,4,.22*s);
-    trim(x+s*9.24,44.34,z,.23,5.43,19.43,blue,4,0,0,-.22*s);
+    // Short daymark panels alternate across the equipment floor.
+    for(let i=-4;i<=4;i++){
+      const tint=i%2?0xad482f:0xd2d4cb;
+      trim(x+i*2.5,41,z+s*12.01,2.5,.84,.11,tint);
+      trim(x+s*11.51,41,z+i*2.61,.11,.84,2.61,tint);
+    }
+    trim(x,46.84,z+s*10.82,21.68,.28,.93,dark);
+    trim(x+s*10.36,46.84,z,.93,.28,20.83,dark);
+    trim(x,44.34,z+s*9.74,18.27,5.43,.23,blue,4,.22*s);
+    trim(x+s*9.24,44.34,z,.23,5.43,19.27,blue,4,0,0,-.22*s);
     for(let i=-3;i<=3;i++){
-      tiny(x+i*3.12,44.31,z+s*9.8,.24,5.53,.36,zinc,8,.22*s);
-      tiny(x+s*9.29,44.31,z+i*3.24,.4,5.56,.24,zinc,8,0,0,-.22*s);
+      tiny(x+i*2.86,44.31,z+s*9.8,.24,5.53,.36,zinc,8,.22*s);
+      tiny(x+s*9.29,44.31,z+i*3.03,.4,5.56,.24,zinc,8,0,0,-.22*s);
       tiny(x+s*11.21,42.21,z+i*3.87,.094,1.6,.094,zinc);
       tiny(x+i*3.74,42.21,z+s*11.69,.094,1.6,.094,zinc);
     }
@@ -960,19 +1218,49 @@ function station(group, points, uniforms, damage) {
       tiny(x+s*11.22,y,z,.1,.105,23.4,zinc);
       tiny(x,y,z+s*11.69,22.47,.105,.1,zinc);
     }
-    pipe(x+s*7,50.5,z+3,.16,6,dark);
-    pipe(x+s*6,50.1,z-5,.12,5.4,white);
-    lights(x+10*s,48.3,z+10,0xff3716,2.1,4);
+    tiny(x+s*7,50.64,z+3,.18,5.37,.18,dark,8);
+    tiny(x+s*7,48.33,z+3,.52,.67,.52,zinc);
+    tiny(x+s*6,50.38,z-5,.16,4.96,.16,white,8);
+    tiny(x+s*6,48.33,z-5,.46,.65,.46,iron);
     for(const k of [-1,1]){
+      trim(x+s*9.88,48.12,z+k*10.31,.48,.45,.48,iron);
+      tiny(x+s*9.88,48.42,z+k*10.31,.32,.24,.32,red);
+      lights(x+9.88*s,48.57,z+k*10.31,0xff3716,1.68,4);
       bar([x+s*5.4,36,z+k*5.6],[x+s*10.8,40.7,z+k*11.13],.68,iron);
-      bar([x+s*8.73,41.67,z+k*9.21],[x+s*9.91,46.95,z+k*10.41],.42,teal);
+      // Seal the expanding corners between the four raked glass faces.
+      bar([x+s*8.94,41.67,z+k*9.44],[x+s*9.58,46.95,z+k*10.08],.94,teal);
+      bar([x+s*5.26,48,z+k*5.9],[x+s*1.88,50.08,z+k*2],.22,zinc);
     }
   }
+  trim(x,48.53,z-7.95,4.08,1.17,2.41,zinc,1);
+  trim(x,49.16,z-7.95,4.29,.19,2.56,white,8);
+  tiny(x,48.58,z-6.71,3.54,.84,.12,iron,12);
+  trim(x+5.96,48.36,z+7.4,2.4,.77,2.02,iron,8);
+  tiny(x+5.96,48.8,z+7.4,2.56,.18,2.16,zinc,8);
   drum(x,49,z,4.6,2.7,grey);
+  for(const s of [-1,1]){
+    tiny(x,50.71,z+s*1.33,3.7,.67,.25,dark);
+    bar([x+s*1.7,50.52,z+1.33],[x,54.93,z],.18,zinc);
+    bar([x+s*1.7,50.52,z-1.33],[x,54.93,z],.18,zinc);
+    bar([x+s*1.7,50.52,z+1.33],[x+s*1.7,50.52,z-1.33],.25,iron);
+  }
   drum(x,53,z,.39,7.4,white);
   pipe(x,55.07,z,1.21,1.64,grey);
-  for(let i=-2;i<=2;i++)trim(x+i*1.46,57,z,1.44,1.42,.48,0xa2a19b,15,0,-i*.13);
-  trim(x,56.18,z,7.53,.18,.92,iron,15);
+  // Reflector, feed and back braces all turn about the same axis in the
+  // station vertex shader. Facets meet along a common arc in plan view.
+  for(let i=-3;i<=3;i++){
+    const a=i*.146,u=x+8.6*Math.sin(a),v=z+8.6*(1-Math.cos(a));
+    trim(u,57,v,1.266,1.7,.19,0xabb3af,15,0,-a);
+    tiny(u,57,v-.133,.099,1.92,.17,iron,15,0,-a);
+    for(const k of [-1,1])tiny(u,57+k*.85,v,1.31,.11,.34,teal,15,0,-a);
+  }
+  trim(x,56.04,z,8.12,.24,.64,iron,15);
+  trim(x,57,z+2.32,3.78,.39,.31,white,15);
+  for(const s of [-1,1]){
+    bar([x+s*3.65,56.18,z+.82],[x+s*1.66,57,z+2.32],.13,iron,15);
+    bar([x+s*3.65,56.12,z+.82],[x+s*.34,55.49,z],.24,grey,15);
+    bar([x+s*3.72,57.67,z+.61],[x+s*.79,56.04,z-.22],.15,iron,15);
+  }
   lights(x,58,z,0xff6a34,2.5,4);
   ac(x+9,7.34,z+8.3,4.3,4.1);
 
@@ -988,32 +1276,44 @@ function station(group, points, uniforms, damage) {
     drum(q,16.45,r,2,.74,sand);
     trim(q-19.08,9.76,r,.33,3.12,5.87,white,28+tank++);
     trim(q-18.87,6.1,r+3.17,.16,1.38,2.7,white,34,0,.17);
-    trim(q,16.21,r,35.8,.2,1.57,zinc);
+    // The roof walk runs through the manway to the ladder landing.
+    const access=Math.atan2(3.68,18.1);
+    trim(q,16.24,r,37.22,.2,1.57,zinc,8,0,-access);
+    tiny(q-19.31,16.21,r-3.68,2.41,.29,1.9,iron,8);
+    trim(q-21.18,1.05,r+9.87,3.07,.58,7.31,iron,3);
+    trim(q-21.18,1.9,r+12.65,2.83,1.13,1.51,0x939388,1);
+    tiny(q-21.18,2.06,r+11.86,2.15,.56,.15,white,45);
     for(const s of [-1,1]){
       trim(q+24.3*s,.91,r,.54,1.24,49,0x858781,3);
       trim(q,.91,r+24.3*s,49,1.24,.54,0x858781,3);
-      pipe(q-19.48,9.08,r-3.68+s*.57,.094,16.6,zinc);
+      tiny(q-19.48,9.02,r-3.68+s*.57,.15,16.54,.16,zinc,8);
+      tiny(q-18.8,17.25,r-3.68+s*.57,1.48,.12,.12,yellow,8);
+      for(const y of [2.12,8.42,14.76])tiny(q-18.82,y,r-3.68+s*.57,1.43,.12,.16,grey);
       pipe(q,16.87,r+s*3.4,.31,1.28,grey);
       pipe(q,17.54,r+s*3.4,.48,.19,dark);
-      pipe(q-20.09,2.57,r+7.34+s*.59,.24,33.96,grey,8,Math.PI*.5);
-      pipe(q-20.09,2.57,r+7.34+s*.59,.42,.56,red,8,Math.PI*.5);
-      pipe(q-20.09,3.02,r+7.34+s*.59,.13,.72,dark);
-      pipe(q-20.09,3.44,r+7.34+s*.59,.38,.09,red);
+      // Separate feed and return headers with a short elbow into the tank.
+      const px=q-21.14+s*.63,start=r-6+s*1.2;
+      pipe(px,2.23,(start+r+12.6)/2,.23,r+12.6-start,grey,8,Math.PI*.5);
+      pipe((px+q-17)/2,2.23,start,.23,q-17-px+.38,grey,8,0,0,Math.PI*.5);
+      pipe(px,2.23,r+7.34,.39,.56,red,8,Math.PI*.5);
+      tiny(px,2.79,r+7.34,.19,.7,.19,dark,8);
+      pipe(px,3.13,r+7.34,.38,.09,red);
+      for(const dz of [-1.7,5.86])tiny(px,1.43,r+dz,.57,1.48,.25,iron);
     }
     for(let k=0;k<34;k++)tiny(q-19.5,1.63+k*.448,r-3.68,.115,.09,1.32,grey);
-    const r0=Math.PI*2/24;
-    for(let i=0;i<24;i++){
-      const a=i*r0,u=q+18.46*Math.sin(a),v=r+18.46*Math.cos(a);
+    // Leave a gate centred on the ladder rather than fencing the exit.
+    const r0=(Math.PI*2-.064)/20;
+    for(let i=0;i<=20;i++){
+      const a=1.5*Math.PI-access+.032+i*r0,u=q+18.46*Math.sin(a),v=r+18.46*Math.cos(a);
       tiny(u,16.72,v,.082,1.21,.082,iron);
-      for(const y of [16.68,17.27])bar([u,y,v],[q+18.46*Math.sin(a+r0),y,r+18.46*Math.cos(a+r0)],.094,iron);
+      if(i<20)for(const y of [16.68,17.27])bar([u,y,v],[q+18.46*Math.sin(a+r0),y,r+18.46*Math.cos(a+r0)],.094,iron);
     }
     for(let j=0;j<7;j++){
       const y=5.42+j*1.66;
       tiny(q-20.55,y,r-3.68,.09,.12,1.38,iron);
       for(const s of [-1,1])tiny(q-20,y,r-3.68+s*.67,1.21,.11,.09,iron);
     }
-    pipe(q-20.55,10.4,r-3.68,.062,10.1,grey);
-    for(const y of [5.1,11.9])pipe(q-19.44,y,r-5.03,.24,6.47,zinc,8,Math.PI/2);
+    tiny(q-20.55,10.4,r-3.68,.12,10.1,.12,grey);
   }
   for(let i=0;i<5;i++){
     mark(334+i*12,-1058,'cargo',[10,19,4.2]);
@@ -1029,16 +1329,47 @@ function station(group, points, uniforms, damage) {
   drum(-238,16,364,6.4,19,0x737a7a);
   drum(-238,25,364,12.4,1.47,grey);
   ball(-238,33,364,12,white);
-  mark(-192,407,'mast');
-  for(let j=0;j<12;j++){
-    const y=2.5+j*5,h=1.26-j*.072,c=j%2?red:white;
-    trim(-192,y,407,.42,5,.42,c);
-    for(const s of [-1,1])for(const v of [-1,1]){
-      tiny(-192+s*h,y,407+v*h,.16,5.05,.16,c);
-      tiny(-192+s*h,y+2.45,407,.145,.14,2*h,c);
-      bar([-192+s*h,y-2.4,407+v*h],[-192-s*h,y+2.4,407+v*h],.113,c);
+  // Radome wind skirt, perimeter walk and supports under the cantilever.
+  trim(-251.18,3.56,364,.43,4.64,8.51,iron,12);
+  personnel(-251,375);
+  for(let i=0;i<18;i++){
+    const turn=i*Math.PI/9,dx=Math.sin(turn),dz=Math.cos(turn);
+    const p=(radius,y)=>[-238+radius*dx,y,364+radius*dz];
+    tiny(...p(11.94,26.32),.11,1.26,.11,iron);
+    tiny(...p(11.76,26.86),4.24,.1,.1,zinc,8,0,turn);
+    if(i%2===0){
+      trim(...p(6.29,16.42),2.05,12.85,.48,teal,1,0,turn);
+      bar(p(6.2,19.11),p(11.21,24.49),.49,zinc);
+      trim(...p(9.28,26.34),6.82,1.29,.32,iron,12,0,turn);
     }
   }
+  mark(-192,407,'mast');
+  // Three continuous tapered chords support alternating diagonal webs.
+  // The three faces stay open from the runway and the crosswind approach.
+  const chord=(tier,i)=>{
+    const a=i*2*Math.PI/3,r=1.48-tier*.078;
+    return [-192+r*Math.sin(a),tier*5,407+r*Math.cos(a)];
+  };
+  trim(-192,.35,407,3.48,.6,3.41,0x878783,3);
+  for(let j=0;j<12;j++){
+    const c=j%2?red:white;
+    trim(-192,2.5+j*5,407,.24,5,.24,c);
+    for(let k=0;k<3;k++){
+      const lo=chord(j,k),top=chord(j+1,k),end=chord(j+1,k+1);
+      bar(lo,top,.17,c);
+      bar(top,end,.145,c);
+      bar(lo,end,.108,c);
+      bar(chord(j,k+1),top,.108,c);
+    }
+  }
+  for(const s of [-1,1]){
+    const y=s>0?53.52:44.34;
+    trim(-192+s*.9,y,407,1.89,.26,.25,grey);
+    trim(-192+s*1.52,y,407,.42,3.82,.69,zinc);
+    tiny(-192+s*1.74,y,407,.1,3.64,.51,white);
+  }
+  trim(-192,60.11,407,.97,.36,.96,iron);
+  tiny(-192,60.33,407,.4,.25,.4,red);
   lights(-192,60.5,407,0xff3d18,2.5,4);
   for(const q of [-173,-235]){
     mark(q,-1260,'workshop');
@@ -1136,6 +1467,113 @@ function station(group, points, uniforms, damage) {
   }
   for(const r of [-305,-116,172,632,737,962,1068,1210])truck(r>1100?270:336,r,r===-305||r===172||r===737,r>900);
   truck(296,-1089,true);truck(327,-1082,true);truck(208,1225,false,true);
+  // Active stands use the existing near batches and light atlas. A raised
+  // pair of wands marks the tow, while the fuel operator holds a deadman.
+  function lineCrew(x,z,facing,marshal){
+    const coverall=0x454d3f,vest=marshal?0xc3c448:0xd96a2b;
+    const P=(u,y,v)=>[x+facing*u,y,z+v];
+    const limb=(a,b,r,c)=>bar(P(...a),P(...b),r,c,0,true);
+    for(const side of [-1,1]){
+      const toe=.092*side,ankle=side*.162;
+      tiny(...P(.044+toe,.158,ankle),.284,.158,.145,rubber);
+      limb([toe,.19,ankle],[toe+.037,.584,.131*side],.083,coverall);
+      limb([toe+.037,.584,.131*side],[0,.956,.102*side],.098,coverall);
+      const elbow=marshal?[.04,1.594,side*.393]:[.118,1.147,side*.244];
+      const wrist=marshal?[.079,1.84,side*.535]:[.327,1.232,side*.077];
+      limb([0,1.438,side*.182],elbow,.071,coverall);
+      limb(elbow,wrist,.056,coverall);
+      pipe(...P(...wrist),.066,.117,dark,0);
+      if(marshal)limb(wrist,[.116,2.194,side*.72],.036,0xff651e);
+      tiny(...P(0,1.702,.119*side),.094,.129,.06,dark);
+    }
+    if(!marshal)tiny(...P(.337,1.235,0),.122,.19,.126,iron,8);
+    pipe(x,1.196,z,.191,.557,vest,0);
+    for(const y of [1.123,1.347])pipe(x,y,z,.196,.051,white,0);
+    pipe(x,.956,z,.185,.123,coverall,0);
+    pipe(x,1.535,z,.088,.174,coverall,0);
+    pipe(x,1.698,z,.119,.235,0x976e54,0);
+    pipe(x,1.735,z,.123,.072,dark,4);
+    pipe(x,1.832,z,.142,.107,marshal?yellow:white,6);
+  }
+  function safetyCone(x,z){
+    tiny(x,.122,z,.43,.093,.43,rubber);
+    part(tapered,x,.467,z,.178,.64,.178,0xec5b21,6);
+    pipe(x,.498,z,.105,.104,white,0);
+  }
+  function towTractor(x,z){
+    mark(x,z,'tractor');
+    slab(x,.695,z,3.68,.883,2.02,0xd9bb5e,6);
+    trim(x,1.112,z,3.72,.143,2.052,iron,8);
+    trim(x-.711,1.54,z,1.52,.744,1.88,blue,4);
+    trim(x-.711,1.97,z,1.663,.127,1.99,white,6);
+    trim(x+1.064,1.252,z,1.34,.165,1.93,yellow,6);
+    tiny(x+1.892,.766,z,.12,.476,1.96,white,45);
+    tiny(x-1.891,.817,z,.119,.364,1.274,iron,47);
+    pipe(x-.145,2.103,z,.098,.16,0xfa9126,10);
+    lights(x-.145,2.19,z,0xffa32d,.58,-1-Math.abs(z)%19/19);
+    for(const s of [-1,1]){
+      for(const j of [-1,1]){
+        const axle=x+j*1.163;
+        pipe(axle,.503,z+s*.968,.43,.271,rubber,7,Math.PI/2);
+        pipe(axle,.503,z+s*1.101,.246,.061,grey,8,Math.PI/2);
+        tiny(x-.711+.729*j,1.537,z+s*.935,.081,.806,.079,yellow,6);
+      }
+      tiny(x+.861,1.017,z+s*1.03,1.036,.251,.037,iron,47);
+      tiny(x-.724,1.023,z+s*1.037,.481,.266,.075,white,44);
+      tiny(x-1.874,.933,z+s*.838,.091,.184,.225,white,10);
+      tiny(x+1.93,.974,z+s*.852,.065,.181,.204,red,10);
+      // The fork closes on the actual nose-wheel axle (284 - 3.006).
+      bar([279.99,.343,z],[280.671,.318,z+s*.133],.074,yellow,6);
+      bar([280.671,.318,z+s*.133],[280.994,.312,z+s*.133],.074,yellow,6);
+      pipe(280.994,.312,z+s*.137,.066,.123,iron,8,Math.PI/2);
+    }
+    bar([x+1.78,.552,z],[280.07,.339,z],.107,yellow,6);
+    pipe(x+1.937,.563,z,.098,.276,iron,8);
+    for(const d of [-1,1])pipe(277.66,.245,z+d*.204,.176,.102,rubber,7,Math.PI/2);
+    tiny(277.66,.407,z,.185,.096,.53,iron);
+    lineCrew(x-.8,z-3.79,1,true);
+    lineCrew(279.83,z+1.51,1,false);
+  }
+  function fuelStop(x,z,stand){
+    truck(x,z,true);
+    lights(x-.53,3.413,z+2.53,0xffa32d,.58,-1-Math.abs(z)%7/7);
+    // Hose reel, valve block, flange and a slack loop clear of the cart
+    // wheels. The line runs below the tank to the lower fuselage adapter.
+    const a=z-2.96;
+    pipe(x-1.43,1.561,a,.298,.361,rubber,7,0,0,Math.PI/2);
+    for(const k of [-1,1])pipe(x-1.43+.184*k,1.561,a,.354,.035,zinc,8,0,0,Math.PI/2);
+    pipe(x-1.637,1.561,a,.111,.071,red,6,0,0,Math.PI/2);
+    const hose=new T.CatmullRomCurve3([
+      [x-1.49,1.567,a-.282],[283.421,1.021,stand+6.914],[282.84,.301,stand+6.52],
+      [282.19,.129,stand+6.07],[281.45,.122,stand+5.054],[281.772,.122,stand+3.951],
+      [282.518,.122,stand+2.19],[282.502,.247,stand+1.264],[282.334,1.105,stand+.945],
+      [282.334,1.284,stand+.725]
+    ].map(p=>new T.Vector3(...p)));
+    const points=hose.getPoints(24);
+    for(let i=1;i<points.length;i++){
+      const u=points[i-1],v=points[i];u.y=Math.max(.126,u.y);v.y=Math.max(.126,v.y);
+      bar(u.toArray(),v.toArray(),.054,i===23?zinc:rubber,7,true);
+    }
+    pipe(282.334,1.284,stand+.742,.118,.238,zinc,8,Math.PI*.5);
+    pipe(282.334,1.284,stand+.857,.098,.081,red,6,Math.PI*.5);
+    lineCrew(x-2.239,a+.361,1,false);
+    safetyCone(x+1.949,z+4.218);
+    safetyCone(x-1.907,z+4.421);
+    safetyCone(280.651,stand+4.582);
+    // A wheeled extinguisher sits clear of the hose route.
+    const u=x-3.13,v=z+.217;
+    pipe(u,.685,v,.223,1.022,red,6);
+    pipe(u,1.205,v,.182,.163,iron,8);
+    for(const side of [-1,1]){
+      pipe(u,.274,v+.235*side,.201,.128,rubber,7,Math.PI/2);
+      bar([u,.315,v+.18*side],[u-.239,1.35,v+.18*side],.039,iron);
+    }
+    tiny(u-.239,1.35,v,.056,.056,.42,dark);
+  }
+  for(const {stand,role,bounds:[x,z]} of rampService){
+    if(role==='tow')towTractor(x,z);
+    else fuelStop(x,z,stand);
+  }
   // Three-axle crash tenders facing the apron. Keep small fittings in
   // the close batch and use a single wheel cylinder through each axle.
   for(const [x,z] of emergencyVehicles){
@@ -1161,12 +1599,22 @@ function station(group, points, uniforms, damage) {
     trim(x,.85,z+4.69,2.05,1.31,2.75,yellow,6);
     trim(x,1.84,z+4.48,1.95,1.04,1.66,blue,4);
     trim(x,2.41,z+4.48,2.03,.16,1.81,white);
+    for(const s of [-1,1]){
+      for(const axle of [3.86,5.48])pipe(x+s*.992,.439,z+axle,.361,.293,rubber,7,0,0,Math.PI/2);
+      tiny(x+s*.936,1.852,z+5.247,.091,1.031,.112,yellow,6);
+      tiny(x+s*.747,1.01,z+6.081,.225,.198,.1,white,10);
+    }
     tiny(x,.56,z-.88,.16,.16,9.22,iron);
     for(let i=0;i<3;i++){
       const q=z+1.58-3.1*i;
       trim(x,.68,q,2.04,.41,2.67,iron);
-      trim(x,1.43,q,1.86,1.18,2.48,i===0?sand:zinc,1);
-      tiny(x,.4,q,2.18,.47,1.21,dark);
+      const height=[1.18,.81,1.007][i];
+      trim(x,.88+height*.5,q,1.86,height,2.48,i===0?sand:zinc,1);
+      for(const side of [-1,1]){
+        pipe(x,.38,q+.812*side,.31,2.153,rubber,7,0,0,Math.PI/2);
+        tiny(x,.92+height,q+.673*side,1.94,.048,.088,yellow);
+        for(const strap of [-1,1])tiny(x+side*.944,.875+height*.5,q+.673*strap,.046,height+.133,.088,yellow);
+      }
     }
   }
   const carTints=[0x832b22,0x4a5f6e,0x948e80,0xd0d5d7,0x434541,0xcac5bc,0x202931];
@@ -1237,8 +1685,10 @@ function station(group, points, uniforms, damage) {
   target=null;
   for(let i=0;i<4;i++){
     const q=-83+i*8.5;
-    trim(q,.6,1320,1.7,.93,1.7,white);
-    trim(q,.86,1321,1.52,.48,.43,dark);
+    for(const end of [-1,1]){
+      trim(q*end,.6,1320*end,1.7,.93,1.7,white);
+      trim(q*end,.86,1321*end,1.52,.48,.43,dark);
+    }
     for(const end of [-1,1]){
       const [x,z]=crossPoint(end*q,end*(cw.half-280));
       trim(x,.54,z,1.7,.84,1.7,white,0,0,Math.PI*70/180);
@@ -1305,7 +1755,13 @@ function station(group, points, uniforms, damage) {
 }
 
 function airfieldLights(group,uniforms,points) {
+  // One static point batch. Types 1–4 mark the edge, threshold, centre
+  // and obstructions. 5–8 are the glide bank, 9 the touchdown zone,
+  // 10 the threshold pair and 11+ the sequencer. Negative types carry
+  // vehicle phase (-1…-2), guard pairs (-3/-4) or steady bars (-5).
   const gold=0xffbe4a, white=0xfff3d8;
+  const blue=0x248aff,green=0x36ffa8;
+  const westSpurs=westTaxi.filter(([,b])=>b[0]< -116).map(([a])=>a[1]);
   const add=(x,y,z,c,size,type=0)=>points.push([x,y,z,c,size,type]);
   const crossLamp=(u,y,s,c,size,type=0)=>{
     const [x,z]=crossPoint(u,s);
@@ -1314,52 +1770,94 @@ function airfieldLights(group,uniforms,points) {
   const taxiLamp=(x,y,z,c,size)=>{
     if(Math.abs(acrossCrosswind(x+cw.x,z))>cw.width/2)add(x,y,z,c,size);
   };
+  // Follow the same quadratic centreline as the paint and wheel contact.
+  // Offset the edge lights along its normal, leaving the turn mouths clear.
+  for(const end of [-1,1])for(let i=0;i<=7;i++){
+    const t=i/7,a=1-t,offset=13/Math.hypot(t,a);
+    const x=116-78*a*a,z=1500-78*t*t;
+    if(i>0)add(x,.14,z*end,green,.65);
+    for(const side of [-1,1])add(x+t*offset*side,.33,end*(z+a*offset*side),blue,.75);
+  }
+  // Paired hold-position wig-wags. Stagger the two heads in the shader.
+  // The west taxiway has no end loops.
+  for(const side of [-1,1])for(const z of side===1?turns:westTurns){
+    const atEnd=Math.abs(z)===1500;
+    const turn=atEnd?1-Math.sqrt(45/78):0,normal=14.5/Math.hypot(turn,1-turn);
+    const center=atEnd?Math.sign(z)*(1500-78*turn*turn):z;
+    for(const hand of [-1,1]){
+      add(71*side+hand*Math.sign(z)*turn*normal,.64,center+hand*(1-turn)*normal,gold,.99,hand<0?-3:-4);
+      if(!atEnd)for(let j=0;j<4;j++)add((47+j*16)*side,.31,z+hand*12,blue,.74);
+    }
+    if(!atEnd)for(let j=0;j<4;j++)add((47+j*18)*side,.14,z,green,.63);
+  }
   for(const side of [-1,1]) {
     // The last 600 m of each runway show amber in the outbound direction.
     for(let i=-26;i<=26;i++){
       const x=side*30.4,z=i*60;
-      if(Math.abs(acrossCrosswind(x+cw.x,z))>cw.width/2)add(x,.45,z,white,1.13,1);
+      const opening=(side===1?turns:westTurns).some(turn=>Math.abs(z-turn)<16);
+      if(!opening&&Math.abs(acrossCrosswind(x+cw.x,z))>cw.width/2)add(x,.45,z,white,1.13,1);
     }
-    for(let i=-28;i<=28;i++)taxiLamp(116+side*13,.33,i*50,0x248aff,.79);
-    for(let i=-19;i<=19;i++)taxiLamp(-116+side*13,.33,i*50,0x248aff,.79);
-    for(let i=1;i<=4;i++) add(116+side*13,.33,1400+i*16,0x248aff,.79);
+    // Break the edge rows wherever an intersecting taxi lane opens.
+    for(let i=-28;i<=28;i++){
+      const z=i*50;
+      if(!(side<0?turns:stands).some(t=>Math.abs(z-t)<16))taxiLamp(116+side*13,.33,z,blue,.79);
+      if(Math.abs(i)<=19&&!(side>0?westTurns:westSpurs).some(t=>Math.abs(z-t)<16))taxiLamp(-116+side*13,.33,z,blue,.79);
+    }
     for(let i=-12;i<=12;i++) add(i*2.5,.47,1596*side,0x25ff86,1.2,2);
+    for(let i=0;i<4;i++)add(side*(-83+i*8.5),.9,1321.4*side,0xffffff,2.13,5+i);
+    // Recessed touchdown barrettes face the arriving aircraft. Keep the
+    // crossing free of a competing set of lights on the oblique strip.
+    for(const hand of [-1,1]){
+      add(hand*37,.76,1602*side,0xfffbef,2.27,10);
+      crossLamp(hand*29,.76,side*(cw.half+2),0xfffbef,2.12,10);
+      for(let i=1;i<=12;i++)for(let k=0;k<3;k++){
+        const x=hand*(12.1+1.55*k),z=side*(1600-60*i);
+        if(Math.abs(acrossCrosswind(x+cw.x,z))>cw.width/2)add(x,.12,z,white,.84,9);
+        if(i<=7)crossLamp(x,.12,side*(cw.half-60*i),white,.82,9);
+      }
+    }
     const pad=side*1600;
     for(let j=1;j<=10;j++) {
       const z=pad+j*30*side;
-      for(let lamp=-1;lamp<=1;lamp++) add(lamp*2.18,.42,z,white,1.14);
-      if(j===6||j===10)for(let lamp=2;lamp<=8;lamp++)add(lamp*2.18,.42,z,white,1.18);
-      if(j===6||j===10)for(let lamp=-8;lamp<=-2;lamp++)add(lamp*2.18,.42,z,white,1.18);
+      const count=j===6||j===10?8:2;
+      for(let lamp=-count;lamp<=count;lamp++)add(lamp*2.18,.42,z,white,1.14,-5);
       add(0,.55,z,0xffffff,3,10+j);
     }
-    for(const z of turns) for(let j=0;j<4;j++) add(47+j*16,.31,z+side*12,0x248aff,.74);
-    for(const z of westTurns)for(let j=0;j<4;j++)add(-47-j*16,.31,z+side*12,0x248aff,.74);
     for(let i=-9;i<=9;i++)crossLamp(i*2.5,.43,side*(cw.half-4),0x25ff86,1.2,2);
     for(let j=1;j<=8;j++){
       const s=side*(cw.half+30*j),count=j===5?7:1;
-      for(let k=-count;k<=count;k++)crossLamp(k*2.2,.45,s,white,1.12);
+      for(let k=-count;k<=count;k++)crossLamp(k*2.2,.45,s,white,1.12,-5);
       crossLamp(0,.57,s,0xffffff,2.8,13+j);
     }
     for(let i=0;i<4;i++)crossLamp(side*(-83+i*8.5),.9,side*(cw.half-278.6),0xffffff,2.13,5+i);
-    for(let i=-18;i<=18;i++)crossLamp(23*side,.38,i*60,white,1.13,1);
+    for(let i=-18;i<=18;i++){
+      const x=i*60*cw.cos+23*side*cw.sin;
+      if(Math.abs(x-116)<16||(side<0&&Math.abs(x+116)<16)||crossExits.some(s=>Math.abs(side*i*60-s)<15))continue;
+      crossLamp(23*side,.38,i*60,white,1.13,1);
+    }
     for(let s=130;s<990;s+=45){
       for(const k of [-1,1])crossLamp(side*(100+k*11.5),.33,side*s,0x248aff,.76);
       crossLamp(side*100,.14,side*s,0x36ffa8,.62);
     }
-    for(const s of crossExits)for(let i=1;i<=3;i++){
-      const a=.39*i;
-      const u=s===1060?32+68*Math.sin(a):32+i*17,v=s===1060?992+68*Math.cos(a):s;
-      crossLamp(u*side,.14,v*side,0x36ffa8,.68);
-      for(const k of [-1,1])crossLamp(u*side,.33,(v+11*k)*side,0x248aff,.74);
+    for(const s of crossExits){
+      for(const k of [-1,1])crossLamp(64*side,.64,side*((s===1060?1052:s)+14*k),gold,.99,k<0?-3:-4);
+      for(let i=1;i<=3;i++){
+        const a=.39*i;
+        const u=s===1060?32+68*Math.sin(a):32+i*17,v=s===1060?992+68*Math.cos(a):s;
+        crossLamp(u*side,.14,v*side,green,.68);
+        for(const k of [-1,1]){
+          const r=s===1060?a:0;
+          crossLamp((u+11*k*Math.sin(r))*side,.33,(v+11*k*Math.cos(r))*side,blue,.74);
+        }
+      }
     }
   }
   for(let i=-37;i<=37;i++)crossLamp(0,.14,i*30,white,.75,3);
   for(let i=-52;i<=52;i++) {
     add(0,.14,i*30,white,.75,3);
-    if(Math.abs(i)<49)taxiLamp(116,.17,i*30,0x36ffa8,.64);
+    if(Math.abs(i)<48)taxiLamp(116,.17,i*30,0x36ffa8,.64);
     if(Math.abs(i)<=32)taxiLamp(-116,.17,i*30,0x36ffa8,.64);
   }
-  for(let i=0;i<4;i++)add(-83+i*8.5,.9,1321.4,0xffffff,2.13,5+i);
   for(let k=0;k<4;k++)add(-180+k*12,.51,-1392,gold,.92);
   const positions=[],colors=[],metadata=[];
   for(const [x,y,z,hex,power,kind=0,s] of points) {
@@ -1379,45 +1877,79 @@ function airfieldLights(group,uniforms,points) {
       attribute vec3 tint;
       attribute vec4 params;
       varying vec3 glow;
-      varying float brightness;
+      varying float veil;
       uniform float clock,fog,storm,gold,glide,direction,crossDirection,crossGlide,station;
+      uniform vec3 ambient;
       void main(){
         vec4 mv=modelViewMatrix*vec4(position,1.);
         float d=length(mv.xyz);
         bool secondary=params.w<1600.;
         float toward=(secondary?crossDirection:direction)*params.z;
         float remaining=params.w+toward;
+        vec2 axis=secondary?vec2(${cw.cos},${cw.sin}):vec2(0.,1.);
+        vec2 eye=cameraPosition.xz-(modelMatrix*vec4(position,1.)).xz;
+        float axial=dot(eye,axis)/max(1.,d);
+        float front=axial*sign(params.z);
         float kind=params.y;
         float gain=params.x;
+        float power=1.;
         vec3 shade=tint;
         if(kind==1. && remaining<600.)shade=vec3(1.,.56,.05);
         if(kind==2. && toward<0.)shade=vec3(1.,.035,.01);
         if(kind==3. && (remaining<300. || (remaining<900. && mod(abs(params.z/30.),2.)==0.)))shade=vec3(1.,.05,.015);
-        if(kind==4.)gain*=smoothstep(.78,.96,sin(clock*4.5));
+        if(kind>=1. && kind<=3.)power=.25+.75*smoothstep(.4,.95,abs(axial));
+        if(kind==4.)power=smoothstep(.58,.93,sin(clock*4.5));
+        if(kind<=-1. && kind>=-2.){
+          float phase=fract(clock*1.14-kind);
+          power=1.-smoothstep(.024,.081,min(abs(phase-.09),abs(phase-.27)));
+        }
+        if(kind==-3. || kind==-4.){
+          float blink=smoothstep(-.23,.23,sin(clock*5.27));
+          power=kind==-3.?blink:1.-blink;
+        }
         if(kind>=5. && kind<=8.){
           float target=2.5+(kind-5.)/3.;
           float slope=secondary?crossGlide:glide;
           shade=mix(vec3(1.,.012,.002),vec3(1.,1.,.88),smoothstep(target-.03,target+.03,slope));
-          gain*=secondary?smoothstep(params.w-380.,params.w-210.,sign(params.z)*station):smoothstep(1220.,1390.,cameraPosition.z);
+          float approach=sign(params.z)*(secondary?station:cameraPosition.z);
+          power=1.25*smoothstep(.60,.90,front)*smoothstep(params.w-280.,params.w-200.,approach);
         }
+        // Steady approach bars, touchdown rows and sequenced flashers
+        // have directional lenses. A departing flight sees no white chase.
+        if(kind==-5. || kind>=9.)power=smoothstep(.72,.97,front);
+        if(kind==10.)power*=1.-smoothstep(.028,.135,abs(fract(clock*1.5)-.16));
         if(kind>10.){
           float flash=abs(fract(clock*1.92)+(kind-21.)*.086);
-          gain*=(1.-smoothstep(.012,.098,flash))*step(0.,toward);
+          power*=1.-smoothstep(.012,.098,flash);
         }
-        glow=shade;
-        brightness=(1.+storm*.54+gold*.25)*exp(-fog*d)*(1.-smoothstep(6700.,11350.,d));
-        brightness*=min(1.,gain)*min(1.,1900./max(d,1.));
+        float dark=1.-smoothstep(.09,.42,ambient.g);
+        // Keep approach cues legible farther out than the service lights.
+        float field=(kind>0. || kind==-5.) ? 1. : 0.;
+        float range=mix(4350.,11350.,field);
+        power*=1.-smoothstep(range*.58,range,d);
+        power*=min(1.,gain)*min(1.,mix(950.,2050.,field)/max(d,1.));
+        power*=mix(.61,.92,field)+.54*storm+.25*gold+.44*dark;
+        power*=exp(-fog*d);
+        if(power<.001){
+          gl_Position=vec4(2.,2.,2.,1.);
+          gl_PointSize=1.;
+          return;
+        }
+        glow=shade*power;
+        veil=.17+.16*storm+.08*dark;
         gl_Position=projectionMatrix*mv;
         gl_Position.z-=.00000028*gl_Position.w;
-        gl_PointSize=clamp((4.5+920./max(25.,d))*gain,1.,29.);
+        gl_PointSize=clamp((4.6+830./max(25.,d))*gain,1.,29.);
       }`,
     fragmentShader:`
       varying vec3 glow;
-      varying float brightness;
+      varying float veil;
       void main(){
         vec2 p=gl_PointCoord*2.-1.;
         float r=dot(p,p);
-        float amount=(1.84*exp(-r*24.)+.28*exp(-r*5.))*brightness;
+        // Small incandescent core inside a soft lens halo. The outer
+        // falloff reaches zero before the square point-sprite boundary.
+        float amount=(1.95*exp2(-r*32.)+veil*exp2(-r*6.))*(1.-smoothstep(.65,1.,r));
         gl_FragColor=vec4(glow*amount,1.);
         #include <colorspace_fragment>
       }`
@@ -1508,7 +2040,7 @@ export function createAirport(scene) {
       uniforms.clock.value=time;
       const eye=f?.pos||camera.position;
       uniforms.direction.value=eye.z>1600?1:eye.z< -1600?-1:f?.forward?.z>0?-1:1;
-      uniforms.glide.value=Math.atan2(eye.y-36.92,Math.max(.01,eye.z-1320))*180/Math.PI;
+      uniforms.glide.value=Math.atan2(eye.y-36.92,Math.max(.01,Math.abs(eye.z)-1320))*180/Math.PI;
       const s=alongCrosswind(eye.x,eye.z),axis=f?.forward;
       uniforms.station.value=s;
       uniforms.crossDirection.value=Math.abs(s)>cw.half?Math.sign(s):axis&&axis.x*cw.cos+axis.z*cw.sin>0?-1:1;

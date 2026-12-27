@@ -65,6 +65,10 @@ export function configure(plan={},id=0){
     if(catalog[fit.outer].type!=='missile')fit.outer='missile';
   }
   if(id===7&&catalog[fit.outer].type!=='bomb')fit.outer='bomb';
+  if(id>=9&&id<=11){
+    fit.outer=['bombLite','bomb','bombXL'][id-9];
+    fit.inner='recon';
+  }
   const missiles=(fit.tip==='empty'?0:2)+(catalog[fit.outer].type==='missile'?pairSize(fit.outer):0);
   const bombs=catalog[fit.outer].type==='bomb'?2:0;
   return {...fit,missiles,bombs,extra:2*catalog[fit.inner].fuel,droppedAt:-1};
@@ -73,13 +77,16 @@ export function configure(plan={},id=0){
 // tips are empty. Derive this from the same totals used by the recorder.
 export function remaining(kit,rail,losses=0){
   if(kit[rail]==='empty')return 0;
+  // The team battle puts its two bombs on the inner pylons. Fuel tanks
+  // are absent in this fit, and either released bomb removes its drag.
+  if(rail==='inner'&&kit.inner==='bomb')return Math.max(0,Math.min(kit.bombs,2-losses));
   if(rail==='inner')return kit.droppedAt<0?Math.max(0,2-losses):0;
   const reserve=catalog[kit.outer].type==='missile'?pairSize(kit.outer):0;
   if(rail==='tip')return Math.max(0,kit.missiles-reserve);
   return reserve?Math.min(reserve,kit.missiles):kit.bombs;
 }
 export function weaponRail(kit,air){
-  if(!air)return 'outer';
+  if(!air)return kit.inner==='bomb'?'inner':'outer';
   return remaining(kit,'tip')||catalog[kit.outer].type!=='missile'?'tip':'outer';
 }
 export function weaponCode(kit,air){

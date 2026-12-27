@@ -473,6 +473,32 @@ export function createSound() {
     const air=filter('lowpass',cockpit?4900:12200,-3,effects);
     source(boom,1,gain(.88,air),false,0,t);
   }
+  function flyby(t, strength=1) {
+    if (!motor || !(strength > 0)) return;
+    // The camera passes abeam at 330 ms. Sweep one copy of the warmed
+    // reheat loop, leaving the pilot's continuous engine rates untouched.
+    const stereo = pan(.84, flight), bus = gain(0, stereo);
+    const air = filter('lowpass', 1450, -2, bus);
+    const head = source(motor, 1.42, air, false, .41, t);
+    const peak = .86*clip(strength);
+    bus.gain.setValueAtTime(0, t);
+    bus.gain.linearRampToValueAtTime(peak*.21, t+.19);
+    bus.gain.linearRampToValueAtTime(peak, t+.33);
+    bus.gain.setTargetAtTime(0, t+.354, .118);
+    air.frequency.setValueAtTime(1450, t);
+    air.frequency.exponentialRampToValueAtTime(12600, t+.33);
+    air.frequency.exponentialRampToValueAtTime(610, t+1.06);
+    if (stereo.pan) {
+      stereo.pan.setValueAtTime(.84, t+.19);
+      stereo.pan.linearRampToValueAtTime(0, t+.33);
+      stereo.pan.linearRampToValueAtTime(-.88, t+.49);
+    }
+    head.playbackRate.setValueAtTime(1.42, t+.24);
+    head.playbackRate.linearRampToValueAtTime(1, t+.33);
+    head.playbackRate.linearRampToValueAtTime(.67, t+.442);
+    head.playbackRate.setTargetAtTime(.52, t+.46, .24);
+    head.stop(t+1.16);
+  }
   function release(t) {
     // Alternate rails. The motor rush starts outboard, then recedes forward.
     const side = pan(rail * .64, effects);
@@ -512,7 +538,7 @@ export function createSound() {
             pan(Math.random() * 1.2 - .6, bus));
     }
   }
-  function blastWave(t,meters=0,scale=1) {
+  function blastWave(t,meters=0,scale=1,atCamera=false) {
     // Simulation has already applied propagation delay. The front lands
     // on this sample, followed by the lower tail and scattered returns.
     const range=Math.max(0,meters), near=1/(1+range/940);
@@ -526,7 +552,8 @@ export function createSound() {
       bed.setTargetAtTime(1-.82*Math.sqrt(strength),t,.009);
       bed.setTargetAtTime(1,t+.21,.26);
     }
-    const hz=538+(cockpit?2870:8270)*near*near;
+    const underGlass=cockpit&&!atCamera;
+    const hz=538+(underGlass?2870:atCamera?11800:8270)*near*near;
     const air=gain(strength,filter('lowpass',hz,-2,effects));
     source(blastFront(ctx),.74,gain(.93,air),false,0,t);
     spray(t,1440,216,.91,.001,.011,.31,.68,air);
@@ -535,13 +562,62 @@ export function createSound() {
     spray(t+.031,129,54,3.76,.041,.095,1.97,.67,air);
     // Low returns arrive from both sides, with a shorter canopy response.
     for(const side of [-1,1]){
-      const bus=pan(side*(cockpit?.34:.65),air);
+      const bus=pan(side*(underGlass?.34:.65),air);
       const delay=side<0?.152:.313;
       spray(t+delay,483,96,.94,.019,.037,.78,.83,bus);
       spray(t+delay+.039,92,42,2.98,.131,.19,2.59,.73,bus);
-      if(cockpit&&range<860){
+      if(underGlass&&range<860){
         spray(t+delay*.26,622,197,.87,.002,.016,.42,3.39,bus);
         tone(t+delay*.29,191,144,.082,.013,.32,bus);
+      }
+    }
+  }
+  function cameraImpact(t,scale=1) {
+    // The lens starts a few metres behind the round. The dry pressure
+    // crack precedes the low rolling body as the camera pulls away.
+    const mix=.5+.62*Math.sqrt(clip(scale));
+    blastWave(t,8,mix,true);
+    const falling=filter('lowpass',9100,-2,effects);
+    falling.frequency.setTargetAtTime(930,t+.11,.39);
+    spray(t+.005,3340,680,.46*mix,.001,.012,.25,.59,falling);
+    spray(t+.027,165,52,1.68*mix,.022,.096,2.21,.72,falling);
+    for(const side of [-1,1]){
+      const wall=pan(side*.78,falling),delay=side<0?.084:.138;
+      spray(t+delay,1680,240,.74*mix,.01,.019,.47,1.18,wall);
+      spray(t+delay+.12,139,49,1.65*mix,.21,.13,3.16,.66,wall);
+    }
+  }
+  function seatRelease(t) {
+    // Over the departing jet's blast, two rail latches and a rising
+    // rush of air move past the pilot's helmet.
+    for(const side of [-1,1]){
+      const rail=pan(side*.73,effects),start=t+(side<0?.012:.043);
+      spray(start,3550,1610,.52,.002,.006,.19,1.4,rail);
+      tone(start,842,481,.054,.008,.12,rail);
+    }
+    spray(t+.051,760,4220,.63,.086,.14,.72,.85);
+    spray(t+.09,187,57,1.7,.057,.21,1.1,.57);
+  }
+  function canopyOpen(t) {
+    // Let the cells fill in sequence and tension both risers at once.
+    spray(t,352,110,1.95,.021,.063,.59,.67);
+    tone(t+.028,128,47,.118,.018,.23);
+    for(let i=0;i<5;i++){
+      const crease=pan(i%2?.59:-.59,effects);
+      spray(t+i*.044,2140-i*206,404,.61-i*.07,.005,.01,.16,.97,crease);
+    }
+    spray(t+.152,440,1630,.36,.047,.112,.76,1.29);
+  }
+  function canopyAir(t,opened=0,bank=0) {
+    const cells=clip(opened),turn=Math.abs(bank);
+    const wind=pan(bank*.61,effects);
+    // Overlap the gusts. Each starts at a different place in the wind
+    // buffer, so the canopy doesn't turn into a short, audible loop.
+    spray(t,412+turn*177,205,.97-.44*cells+.23*turn,.19,.27,1.22,.65,wind);
+    if(cells>.55){
+      const flap=t+.057+Math.random()*.12;
+      for(let i=0;i<3;i++){
+        spray(flap+i*.033,641+Math.random()*703,323,(.21+.17*turn)/(i+1),.006,.011,.167,1.14,wind);
       }
     }
   }
@@ -719,8 +795,31 @@ export function createSound() {
       case 'boom':
         sonicBoom(ctx.currentTime);
         break;
+      case 'flyby':
+        flyby(t,index);
+        break;
       case 'blastWave':
         blastWave(t,index,wing);
+        break;
+      case 'cameraImpact':
+        cameraImpact(t,index);
+        break;
+      case 'seatRelease':
+        seatRelease(t);
+        break;
+      case 'canopyOpen':
+        canopyOpen(t);
+        break;
+      case 'canopyAir':
+        canopyAir(t,index,wing);
+        break;
+      case 'pilotLanding':
+        spray(t,223,73,index?.81:1.52,.008,.036,.5,.68);
+        spray(t+.024,1060,350,index?.27:.49,.022,.04,.57,.88);
+        break;
+      case 'rescueBeacon':
+        tone(t,1330,1330,.048,.055,.046);
+        tone(t+.114,1810,1810,.044,.087,.059);
         break;
       case 'locked':
         if (t - lastLock < .6) break;

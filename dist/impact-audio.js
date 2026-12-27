@@ -1,0 +1,69 @@
+// Listen at the trailing camera during a shot, then at the aircraft.
+// Physical pressure fronts still reach and buffet the aircraft while the
+// camera is away. Never replay an arrival that the pilot already missed.
+export function createImpactAudio(watch,play){
+  let aircraft,heard=false,earlyCue=false,rescue,open=false,landed=false,flutter=0,ping=0;
+  const airbursts=[];
+  function capture(name){
+    if(name!=='blastWave'&&name!=='airBurst'&&name!=='splashDrone')return false;
+    // A point-blank shot can detonate before the hold is recognized.
+    // Keep that instant cue even if the player only tapped Fire.
+    if(watch.phase==='arming')earlyCue=true;
+    return watch.active;
+  }
+  function impact(f,m){
+    const p=watch.impactPoint;
+    if(!p)return;
+    const time=f.time-(watch.impactAge||0);
+    // Manual stores and guided bombs already have physical fronts. Online
+    // kills enter m.impacts one tick before pressure() consumes them.
+    const same=(pos,t)=>Math.abs(t-time)<.4&&pos.distanceToSquared(p)<1;
+    const front=m.fronts?.findLast(w=>same(w.p,w.time));
+    const hit=m.impacts?.findLast(h=>same(h.pos,h.time));
+    const scale=front?.scale??hit?.scale??watch.impactScale??1;
+    if(!earlyCue)play('cameraImpact',scale);
+    // A guided missile bursting in the air normally has only an
+    // immediate sound. Track that front without applying any new damage.
+    if(!front&&!hit&&p.distanceTo(f.pos)>(f.time-time)*340){
+      airbursts.push({pos:p.clone(),time,scale});
+    }
+  }
+  function update(f,m){
+    if(aircraft!==f){aircraft=f;airbursts.length=0;heard=false}
+    const watching=watch.phase==='impact';
+    if(watching&&!heard)impact(f,m);
+    heard=watching;
+    if(watch.phase!=='arming')earlyCue=false;
+    for(let i=airbursts.length-1;i>=0;i--){
+      const wave=airbursts[i],age=f.time-wave.time;
+      const meters=f.pos.distanceTo(wave.pos);
+      if(age<=22&&age*340<meters)continue;
+      airbursts.splice(i,1);
+      if(age<=22&&!watch.active&&!f.crashed)play('blastWave',meters,wave.scale);
+    }
+    const r=m.rescue;
+    if(!r)return;
+    if(rescue!==r){
+      rescue=r;open=landed=false;flutter=.24;ping=.3;
+      play('seatRelease');
+    }
+    if(r.status==='descending'){
+      if(!open&&r.deploy>=.45){play('canopyOpen');open=true}
+      if(r.time>=flutter){
+        const bank=Math.max(-1,Math.min(1,r.bank||0));
+        play('canopyAir',r.deploy,bank);
+        flutter=r.time+.49-.1*Math.abs(bank)+.06*Math.sin(r.time*3.25);
+      }
+    }else{
+      if(!landed){play('pilotLanding',r.status==='safe');landed=true}
+      if(r.status==='safe'&&r.elapsed>=ping){
+        play('rescueBeacon');
+        ping=r.elapsed+1.2;
+      }
+    }
+  }
+  // Pausing cancels the camera but freezes the clock and any approaching
+  // pressure fronts. A new aircraft identity clears them on the next tick.
+  function reset(){heard=earlyCue=false}
+  return {capture,update,reset};
+}

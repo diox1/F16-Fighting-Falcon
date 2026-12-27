@@ -94,7 +94,7 @@ export function flightAnalytics(send=track){
       emit('player_crash',{surface:surface(f.surface),speed_mph:round(f.speed*mph),altitude_ft:Math.round(f.alt*feet)});
     }else{
       const ground=onWheels(f);
-      if(ground!==s.ground){
+      if(ground!==s.ground&&!f.deckDeparture){
         if(ground){
           s.landings++;
           emit('landing',{surface:surface(f.landingSurface??f.surface),speed_mph:round((f.landSpeed??f.speed)*mph),

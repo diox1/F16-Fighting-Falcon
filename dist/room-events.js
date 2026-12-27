@@ -77,14 +77,19 @@ export function roomEvents(track){
       finish('restarted');
       // A restored stream can carry the same round several times. Match
       // numbers are local comparison keys only, never event parameters.
-      round={match:snapshot.match,fields:current,ended:false,time:0};
+      const team=snapshot.players?.find(p=>p.id===id)?.team;
+      round={match:snapshot.match,fields:current,team,ended:false,time:0};
       track('room_start',{...current});
     }
   }
   function frame(snapshot){
     if(!round||round.ended||snapshot.match!==round.match)return;
     if(Number.isFinite(snapshot.time))round.time=snapshot.time;
-    if(snapshot.won===true)finish('victory');
+    if(snapshot.won===true){
+      // A team round sends the same final frame to both sides.
+      const winner=snapshot.battle?.winner;
+      finish(winner&&round.team!==winner?'defeat':'victory');
+    }
   }
   function exit(reason,status){
     if(queue)stage(reason==='page_exit'?'page_exit':'cancelled');

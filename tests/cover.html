@@ -5,6 +5,20 @@
 <canvas></canvas>
 <output>Preparing scenery</output>
 <aside id="telemetry" hidden><pre id="perfData"></pre></aside>
+<script>
+// The local export server only accepts frames from its own capture session.
+const exportKey=location.hash.slice(1);
+function saveFrame(name,body){
+  return fetch('/capture/'+name,{method:'POST',body,headers:{'X-Capture':exportKey}});
+}
+if(exportKey){
+  const fail=reason=>saveFrame('error',String(reason).slice(0,800)).catch(()=>{});
+  addEventListener('error',e=>fail(e.message));
+  addEventListener('unhandledrejection',e=>fail(e.reason));
+  const log=console.error;
+  console.error=(...args)=>{log(...args);fail(args.join(' '))};
+}
+</script>
 <script type="module">
 import {outputSize} from '../dist/instrumentation.js';
 import {makeGraphics} from '../dist/visuals.js';
@@ -13,10 +27,10 @@ import {sortie} from '../dist/missions.js';
 import {configure} from '../dist/payload.js';
 const canvas=document.querySelector('canvas'),result=document.querySelector('output');
 const params=new URLSearchParams(location.search),quality=Number(params.get('quality')??2);
-const g=await makeGraphics(canvas,{quality,nativeResolution:true,weather:0,shake:true,adaptiveClouds:true});
+const g=await makeGraphics(canvas,{quality,nativeResolution:true,weather:0,shake:true,adaptiveClouds:true,adaptiveScenery:true});
 const m=sortie(0);
 // Render full native dimensions directly into the drawing buffer. No UI,
- // upscaling or special camera settings are involved in the cover shot.
+// upscaling or special camera settings are involved in the cover shot.
 async function capture(name,width,height){
   const shot=titleShot(),plan=configure();
   g.resize(width/outputSize(width,height,devicePixelRatio||1,quality,true)[0],width,height);
@@ -25,7 +39,7 @@ async function capture(name,width,height){
   const image=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',.92));
   if(!image||image.size<width*height*.025||canvas.getContext('webgl2').isContextLost())throw Error('Incomplete cover render');
   if(params.has('export')){
-    const req=await fetch('/capture/'+name+'.webp',{method:'POST',body:image});
+    const req=await saveFrame(name+'.webp',image);
     if(!req.ok)throw Error('Could not save '+name);
   }
   result.textContent+=' • '+name+' '+width+'×'+height+' '+image.size;

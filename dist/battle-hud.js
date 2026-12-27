@@ -1,0 +1,127 @@
+import {pointLimit,maxHp,bombDamage,missileDamage,basePoints} from './base-profile.js';
+
+// The battle score, health and winner all come from the same room frame.
+// A pilot can rejoin a round in progress without replaying any hit events.
+const teams=['red','blue'];
+const names={red:'Red',blue:'Blue'};
+const bases={red:'Carrier',blue:'Airfield'};
+const health=(hp,max)=>Math.round(Math.max(0,Math.min(1,hp/max))*100);
+
+export function baseTarget(m){
+  return m.battle&&(m.baseMode==='bomb'||m.baseMode==='missile')?
+    m.team==='red'?'AIRFIELD':'CARRIER':'';
+}
+
+export function battleWeapon(m,separator=' × '){
+  if(!m.online)return '';
+  if(m.battle&&m.baseMode==='bomb')return 'BOMB'+separator+(m.loadout?.bombs??0);
+  return (m.battle&&m.baseMode==='missile'?'ASM':'AAM')+separator+(m.loadout?.missiles??4);
+}
+
+export function battleCue(m,compact=false){
+  const bomb=m.baseMode==='bomb';
+  if(!m.ready){
+    if(m.loadout?.[bomb?'bombs':'missiles']===0)return 'EMPTY';
+    if(m.cooldown>0)return 'WAIT '+m.cooldown.toFixed(1)+' S';
+    // A projected maximum-range point above the deck is only an aim mark.
+    if(m.baseCue?.y>m.target?.y+.1)return 'AIM';
+  }
+  const label=m.ready?(bomb?(compact?'DROP':'RELEASE'):'FIRE'):compact?'':'IMPACT';
+  return (label?label+(compact?' ':'  '):'')+m.prediction.time.toFixed(1)+' S';
+}
+
+export function battleBrief(show=true){
+  return '<section id="battleRules" class="battleRules"'+(show?'':' hidden')+' aria-label="Base defense rules">'+
+    '<h3>Base defense</h3><p>Destroy the other base or reach <strong>'+pointLimit+' points</strong> first.</p>'+
+    '<div class="battleScoring"><span><b>+1</b> Enemy jet</span><span><b>+'+basePoints+'</b> Direct bomb hit</span>'+
+    '<span><b>'+maxHp/bombDamage+'</b> Bombs destroy a base</span></div>'+
+    '<p><strong>Red</strong> defends the carrier. <strong>Blue</strong> defends North Coast. '+
+    'Use X or the weapon button to switch between dogfighting, bombing and base missiles. '+
+    bombDamage/missileDamage+' missile hits do as much damage as one bomb. Stop at your own base for 5 seconds to rearm.</p></section>';
+}
+
+export function battleResult(battle,scores,team){
+  const {winner,reason}=battle;
+  if(!teams.includes(winner))return null;
+  const defeated=winner==='red'?'blue':'red';
+  return {
+    winner,
+    title:teams.includes(team)?winner===team?'Victory':'Defeat':names[winner]+' wins',
+    detail:reason==='base'?names[defeated]+' '+bases[defeated].toLowerCase()+' destroyed':
+      names[winner]+' reached '+(battle.limit||pointLimit)+' points',
+    score:'Red '+scores.red+'  /  Blue '+scores.blue
+  };
+}
+
+function mount(flight){
+  const duel=flight.querySelector('#duel'),task=duel.parentElement;
+  const row=document.createElement('div'),outcome=document.createElement('div');
+  row.className='baseHealth';
+  const gauges={};
+  for(const team of teams){
+    const side=document.createElement('div'),count=document.createElement('b');
+    const bar=document.createElement('div'),fill=document.createElement('div');
+    side.className=team;
+    side.append(bases[team],count,bar);bar.append(fill);row.append(side);
+    gauges[team]={side,count,fill};
+  }
+  duel.after(row);
+  const title=document.createElement('strong'),reason=document.createElement('div'),score=document.createElement('div');
+  outcome.className='battleOutcome';outcome.setAttribute('role','status');
+  outcome.hidden=true;
+  outcome.append(title,reason,score);
+  flight.append(outcome);
+  flight.classList.add('baseBattle');
+  // Let the chat follow a wrapped mission cue without measuring layout
+  // on a frame tick or letting messages cover the health of either base.
+  const observer=typeof ResizeObserver==='function'?new ResizeObserver(([entry])=>{
+    if(entry.contentRect.height>0)flight.style.setProperty('--battle-height',Math.ceil(entry.contentRect.height)+'px');
+  }):null;
+  observer?.observe(task);
+  return {duel,gauges,title,reason,score,outcome,remove(){
+    observer?.disconnect();
+    flight.style.removeProperty('--battle-height');
+    flight.classList.remove('baseBattle');
+    duel.setAttribute('aria-label','Team kills');
+    duel.querySelector('i').textContent='VS';
+    row.remove();outcome.remove();
+  }};
+}
+
+const panels=new WeakMap();
+export function updateBattleHud(flight,m){
+  const battle=m.online&&m.battle;
+  let panel=panels.get(flight);
+  if(!battle||!m.scores){
+    if(panel){panel.remove();panels.delete(flight)}
+    return;
+  }
+  if(!panel){
+    panel=mount(flight);
+    panels.set(flight,panel);
+  }
+  const limit=battle.limit||pointLimit;
+  if(panel.limit!==limit){
+    panel.limit=limit;
+    panel.duel.setAttribute('aria-label','Team points, first to '+limit+' or destroy the opposing base');
+    panel.duel.querySelector('i').textContent='TO\n'+limit;
+  }
+  for(const team of teams){
+    const gauge=panel.gauges[team],value=health(battle.hp[team],battle.maxHp||maxHp);
+    if(value===gauge.value)continue;
+    gauge.value=value;
+    gauge.count.textContent=value+'%';
+    gauge.fill.style.transform='scaleX('+value/100+')';
+    gauge.side.classList.toggle('critical',value<=25);
+    gauge.side.setAttribute('aria-label',names[team]+' '+bases[team]+' health '+value+'%');
+  }
+  if(!battle.winner){panel.outcome.hidden=true;return}
+  if(!panel.outcome.hidden)return;
+  const result=battleResult(battle,m.scores,m.team);
+  if(!result)return;
+  panel.outcome.dataset.winner=result.winner;
+  panel.title.textContent=result.title;
+  panel.reason.textContent=result.detail;
+  panel.score.textContent=result.score;
+  panel.outcome.hidden=false;
+}

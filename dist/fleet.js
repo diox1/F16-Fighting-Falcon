@@ -1,20 +1,65 @@
 import * as T from './three.module.js';
 import {breakable} from './shipwreck.js';
+import {airborne} from './airborne.js';
 
 // North Coast's two unmanned signals ships. All dimensions are metres.
 // A common hull, a close-detail pass, a rotating antenna and two effects
 // batches keep draw calls independent of the number of fittings.
-const tau = 2 * Math.PI, { sin, cos, max, exp } = Math;
+const tau = 2 * Math.PI, { sin, cos, max, min, exp } = Math;
 const sides = [-1, 1], V = (...xyz) => new T.Vector3(...xyz), up = V(0, 1, 0);
 const dark = 0x1e282d, boot = 0x14191c, hull = 0x485863, steel = 0x6c7e88;
 const deck = 0x414c51, plate = 0x95a3a8, silver = 0xb3bfc0, white = 0xece8dd;
 const orange = 0xfd631a, yellow = 0xffbf37, glass = 0x122d3b;
 const unit = new T.BoxGeometry(), cylinders = new Map();
+
+// One mipmapped coating for every steel surface, generated only on a sortie
+// that needs a target. Staggered seams, burnished edges and oxide bleed
+// break up the flat plate colour without another material or decal pass.
+function coating() {
+  const size=256, pixels=new Uint8Array(size*size*4);
+  let seed=447;
+  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)>>>8)/16777216;
+  for(let x=0;x<size;x++){
+    const iron=rand()**4,begin=rand()*size,length=17+rand()*80;
+    for(let y=0;y<size;y++){
+      const dx=(x+(y>>6)*32)%128,dy=y%64;
+      const rust=iron*max(0,1-((y+size-begin)%size)/length)*(9+38*rand());
+      const seam=dx===0||dy===0,lip=dx===1||dy===1;
+      const stain=6*sin((x*2+y)*tau/size)+3*cos((x*7-y*3)*tau/size);
+      const v=min(255,217+stain+rand()*31+(seam?-42:lip?18:0));
+      const i=4*(x+size*y);
+      pixels[i]=v-rust*.42;pixels[i+1]=v-rust;pixels[i+2]=v-rust*1.43;pixels[i+3]=255;
+    }
+  }
+  const map=new T.DataTexture(pixels,size,size);
+  map.wrapS=map.wrapT=T.RepeatWrapping;
+  map.generateMipmaps=true;map.minFilter=T.LinearMipmapLinearFilter;
+  map.magFilter=T.LinearFilter;map.needsUpdate=true;
+  return map;
+}
+
+// Project each flat triangle once. The same deck coordinates survive
+// fracture, so its seams stay put when the two sections roll apart.
+function projectPaint(g){
+  if(g.attributes.uv)return g;
+  const {position:p,normal:n}=g.attributes,uv=new Float32Array(p.count*2);
+  for(let i=0;i<p.count;i+=3){
+    const x=Math.abs(n.getX(i)),y=Math.abs(n.getY(i)),z=Math.abs(n.getZ(i));
+    const deck=y>max(x,z),broadside=!deck&&x>z;
+    for(let k=i;k<i+3;k++){
+      uv[2*k]=(broadside?p.getZ(k):p.getX(k))/16+.321;
+      uv[2*k+1]=(deck?p.getZ(k):p.getY(k))/10+.12;
+    }
+  }
+  g.setAttribute('uv',new T.BufferAttribute(uv,2));
+  return g;
+}
+
 function batch() {
   const pos = [], rgb = [], p = V(), col = new T.Color();
-  function vertex(point) {
+  function vertex(point,shade=1) {
     pos.push(...point);
-    rgb.push(col.r, col.g, col.b);
+    rgb.push(col.r*shade, col.g*shade, col.b*shade);
   }
   function quad(a,b,c,d,color) {
     col.setHex(color);
@@ -58,7 +103,13 @@ function batch() {
     for (const [y,w,d,k,c] of layers) {
       const ring = [[-w+k,-d],[w-k,-d],[w,-d+k],[w,d-k],[w-k,d],[-w+k,d],[-w,d-k],[-w,-d+k]]
         .map(([a,b]) => [a+x,y,b+z]);
-      if (prev) for (let i=0; i<8; i++) quad(prev[i],prev[(i+1)%8],ring[(i+1)%8],ring[i],c);
+      if (prev) for (let i=0; i<8; i++) {
+        const j=(i+1)%8;
+        col.setHex(c);
+        const shade=y-prev[i][1]>.65?.67:.91;
+        vertex(prev[i],shade);vertex(prev[j],shade);vertex(ring[j]);
+        vertex(ring[j]);vertex(ring[i]);vertex(prev[i],shade);
+      }
       prev = ring;
     }
     for (let i=1; i<7; ++i) quad(prev[0],prev[i],prev[i+1],null,cap);
@@ -73,7 +124,7 @@ function batch() {
     g.setAttribute('color',new T.Float32BufferAttribute(rgb,3));
     g.computeVertexNormals();
     g.computeBoundingSphere();
-    return g;
+    return projectPaint(g);
   }
   return { box, add, pipe, beam, quad, apron, stack, ring, finish };
 }
@@ -91,11 +142,45 @@ function shipyard() {
             [3.3,.973,2.2,0x333f49],[y-.53,1,.11,hull],[y-.31,1,0,silver],[y,1,0,dark]]
       .map(([h,k,r,c]) => [[s*w*k,h,z+r*flare],c]);
   }
+  // Broadside plating follows the actual chine, including the flare at the
+  // bows. A half plate offsets alternate courses. Keep the small weld beads
+  // and rain streaks in the close batch, the steel tones in the common hull.
+  function plates(a,b,c,d,s) {
+    const point=(t,v,offset=0)=>a.map((n,k)=>{
+      const left=n+v*(b[k]-n),right=d[k]+v*(c[k]-d[k]);
+      return left+(right-left)*t+(k===0?s*offset:0);
+    });
+    const length=d[2]-a[2],count=Math.ceil(length/8.8);
+    const paint=[0x485863,0x465661,0x4a5964,0x455561,0x4c5c66];
+    for(let j=0;j<2;j++){
+      const bottom=j*.5,top=bottom+.5;
+      for(let k=0;k<count+j;k++){
+        const u=max(0,(k-j*.5)/count),v=min(1,(k+1-j*.5)/count);
+        const n=Math.floor(a[2]+97)*3+11*k+13*j+s;
+        quad(point(u,bottom),point(u,top),point(v,top),point(v,bottom),paint[n%paint.length]);
+        if(length<5)continue;
+        const end=u+.042/length;
+        fine.quad(point(u,bottom,.018),point(u,top,.018),point(end,top,.018),point(end,bottom,.018),0x354652);
+        if(j&&n%3===1){
+          const t=(u+v)*.5;
+          fine.quad(point(t-.11/length,1,.02),point(t+.16/length,1,.02),
+            point(t, .64+.14*sin(n),.02),null,0x533f36);
+        }
+      }
+    }
+    fine.quad(point(0,.5,.018),point(0,.511,.018),point(1,.511,.018),point(1,.5,.018),0x5d6a70);
+  }
   for (const s of sides) {
     for (let i=1; i<frames.length; i++) {
       const a=frames[i-1], b=frames[i], l=section(a,s), r=section(b,s);
-      for (let j=1; j<l.length; j++) quad(l[j-1][0],l[j][0],r[j][0],r[j-1][0],r[j][1]);
+      for (let j=1; j<l.length; j++) {
+        if(j===4)plates(l[j-1][0],l[j][0],r[j][0],r[j-1][0],s);
+        else quad(l[j-1][0],l[j][0],r[j][0],r[j-1][0],r[j][1]);
+      }
       quad([0,a[2],a[0]],rim(a,s),rim(b,s),[0,b[2],b[0]],i%3===0?0x444f54:deck);
+      // Expose a closed, red keel when a broken section rolls over.
+      const keel=l[0][0],next=r[0][0];
+      quad(keel,[0,-8.05,keel[2]],[0,-8.05,next[2]],next,0x54251c);
       const at = (d,h) => [(a[1]+(b[1]-a[1])*d)*s,a[2]+(b[2]-a[2])*d+h,a[0]+(b[0]-a[0])*d];
       fine.beam(at(0,.09),at(1,.09),.16,steel);
       fine.beam(at(0,1.08),at(1,1.08),.074,silver);
@@ -164,6 +249,29 @@ function shipyard() {
     fine.pipe(x,y+.46*r,z,.98*r,.069*r,orange,.98*r,16);
   }
   radome(0,9.2,-48,5.78);
+  // Survey launches sit on chocks beside the forward radome. Keep the
+  // hulls, orange flotation collars and main davits legible from above.
+  for(const s of sides){
+    const x=9.08*s,z=-48.6;
+    box(x,9.32,z,3.62,.2,9.5,0x232b30);
+    for(const t of sides){
+      const aft=z+t*2.83;
+      box(x,9.59,aft,2.93,.55,.44,steel);
+      const heel=[s*7.3,9.36,aft],elbow=[s*7.19,12.88,aft],head=[x,13.45,aft];
+      beam(heel,elbow,.27,hull);
+      beam(elbow,head,.25,silver);
+      fine.beam([s*7.22,12.04,aft],head,.12,steel);
+      fine.beam(head,[x,11.87,aft],.056,boot);
+      for(const u of sides)fine.beam([x,11.87,aft],[x+1.27*u,11.13,aft],.047,dark);
+    }
+    stack(x,z,[[9.74,.72,3.46,.46],[10.45,1.49,4.12,.91,boot],
+               [10.96,1.55,4.18,.96,0xce4316],[11.13,1.41,4.07,.97,orange]],orange);
+    stack(x,z,[[11.13,1.12,3.56,.72],[11.15,1.12,3.56,.72,hull]],dark);
+    fine.box(x,11.55,z-.9,1.18,.79,1.44,plate);
+    fine.box(x,12.07,z-1.47,1.28,.42,.25,glass);
+    fine.box(x,11.53,z+3.97,.94,.91,.92,boot);
+    for(let j=0;j<3;j++)fine.box(x,11.3,z+.46+1.02*j,2.11,.26,.42,steel);
+  }
   // Bridge, side lookout galleries and a canted glazed strip.
   stack(0,-20,[[9.2,12.3,18,3],[10.1,11.87,17.62,3,dark],[16.34,10,15.5,3,steel],
                [16.72,10.14,15.65,3,plate],[17,9.85,15.37,3,dark]],deck);
@@ -268,6 +376,17 @@ function shipyard() {
     box(s*7.91,9.414,48.18,5.62,.09,.39,orange);
     box(s*4.13,9.417,77.06,7.8,.09,.39,white);
     for (let i=0; i<6; i++) fine.box(s*9.94,9.418,49+i*5,.29,.11,.31,yellow);
+    // Recessed sockets and striped safety zones around the recovery grid.
+    for(let row=-3;row<=3;row++)for(let col=0;col<4;col++){
+      const x=s*(1.22+col*2.34),z=62+row*3.56;
+      if(Math.abs(Math.hypot(x,z-62)-9.6)<.51||Math.abs(Math.hypot(x,z-62)-6.68)<.32||
+         (col<2&&row===0))continue;
+      fine.ring(x,9.39,z,.155,.08,boot,6);
+    }
+    for(let j=0;j<6;j++){
+      const x=s*(3.34+j*1.2);
+      fine.quad([x,9.39,48.58],[x+.52*s,9.39,48.58],[x+1.68*s,9.39,50.26],[x+1.16*s,9.39,50.26],yellow);
+    }
   }
   for (let i=0; i<4; i++) box(0,9.4,72.86+i*1.31,.31,.08,.9,yellow);
   return { shape: main.finish(), close: fine.finish() };
@@ -312,6 +431,17 @@ function antenna() {
   }
   g.pipe(0,1.96,0,.32,4.21,silver,.17,6);
   g.box(0,5.05,0,3.38,.14,.32,dark);
+  // The return face carries the drive, two spars and an open truss.
+  g.box(0,.06,1.01,2.4,2.69,.65,hull);
+  for (const s of sides){
+    g.beam([0,-1.62,1.72],[s*7.98,-1.62,.92],.19,plate);
+    g.beam([0,1.52,1.72],[s*7.98,1.52,.92],.19,plate);
+    for(let j=0;j<4;j++){
+      const y=j%2?1.5:-1.5;
+      g.beam([2*j*s,y,1.72-.2*j],[2*(j+1)*s,-y,1.52-.2*j],.16,steel);
+    }
+    g.beam([s*1.7,1.93,0],[0,4.82,0],.076,steel);
+  }
   return g.finish();
 }
 
@@ -356,27 +486,54 @@ function navigation() {
   return new T.Points(g,mat);
 }
 
-// Advection is evaluated analytically from mission time. Pausing, restart
-// and distant LOD culling cannot leave an old particle trail in the sky.
+// Spray, exhaust and the burning wreck share one instanced call. Advection
+// is evaluated from mission time so a seek cannot leave a stale trail.
 function exhaust(volume) {
-  const n=34, g = new T.InstancedBufferGeometry(), quad = new T.PlaneGeometry(2,2);
+  const n=34, spray=32, g = new T.InstancedBufferGeometry(), quad = new T.PlaneGeometry(2,2);
   g.index = quad.index;
   g.setAttribute('position',quad.attributes.position);
-  g.setAttribute('phase',new T.InstancedBufferAttribute(Float32Array.from({length:n},(_,i)=>i/n),1));
-  g.instanceCount=n;
+  g.setAttribute('phase',new T.InstancedBufferAttribute(Float32Array.from({length:n+spray},(_,i)=>i<n?i/n:n-i-1),1));
+  g.instanceCount=n+spray;
   const uniforms = {
     clock:{value:0}, age:{value:-1}, submerged:{value:0}, wind:{value:0}, fog:{value:0},
     smoke:{value:volume}, sunlight:{value:new T.Color()}, haze:{value:new T.Color()},
-    sun:{value:V()}, origin:{value:V()}, aft:{value:V()}
+    sun:{value:V()}, origin:{value:V()}, aft:{value:V()},center:{value:V()},speed:{value:0}
   };
   const material=new T.ShaderMaterial({uniforms,transparent:true,depthWrite:false,
     vertexShader:`
       attribute float phase;
-      uniform float clock,age,wind,submerged;
-      uniform vec3 origin,aft,sun;
+      uniform float clock,age,wind,submerged,speed;
+      uniform vec3 origin,aft,sun,center;
       varying vec3 local,light;
-      varying float density,drift,range;
+      varying float density,drift,range,heat;
       void main(){
+        light=mat3(viewMatrix)*sun;
+        vec3 side=vec3(aft.z,0.,-aft.x);
+        if(phase<0.){
+          // Staggered sheets curl away from the bow and churn the twin
+          // screw streams. They stay at sea level while the hull rolls.
+          float k=-phase-1.;
+          bool bow=k<20.;
+          float s=mod(k,2.)*2.-1.;
+          float seed=k*7.761;
+          float power=clamp(speed/6.,0.,1.5)*(1.-smoothstep(.02,.29,submerged));
+          float leap=power*(.83+.28*sin(seed+clock*2.4)+.52*wind);
+          float u=fract(clock*(bow?.54:.41)*(1.+.15*cos(seed))+k*.386);
+          float height=u*(1.-u)*4.;
+          float port=bow?3.4+u*(5.7+2.1*leap):5.+sin(seed)*(2.1+3.*u);
+          float trail=bow?-84.+u*12.:81.+u*19.;
+          vec3 p=center+side*(s*port)+aft*trail;
+          p.y+=(bow?1.12:.67)*leap*height-.08;
+          vec4 v=viewMatrix*vec4(p,1.);
+          range=length(v.xyz);
+          v.xy+=position.xy*(bow?vec2(2.38,1.64):vec2(3.2,1.25))*(.47+u)*(.55+.5*leap);
+          local=vec3(position.xy,-1.);
+          density=.58*power*height;
+          drift=seed*.51+u*.34;
+          heat=0.;
+          gl_Position=projectionMatrix*v;
+          return;
+        }
         bool fire=age>=0.;
         float life=fire?11.2:5.1;
         float now=fire?age:clock;
@@ -385,20 +542,22 @@ function exhaust(volume) {
         float seed=phase*211.;
         vec3 flow=vec3(-6.1,0.,-2.46)*(1.+wind*.78);
         vec3 p=origin+flow*seconds;
-        p+=aft*(fire?1.9:9.1)*seconds;
+        // Integrate the same five-and-a-half-second coast as the hull.
+        float end=min(5.5,age),start=clamp(age-seconds,0.,5.5);
+        p+=aft*speed*(fire?(end-start)*(1.-(end+start)/11.):seconds);
         p.y+=(fire?10.3:3.4)*seconds;
         p+=vec3(sin(seed),sin(seed*3.1),cos(seed*2.3))*seconds*(fire?1.62:.82);
-        if(!fire) p+=vec3(aft.z,0.,-aft.x)*(sin(seed)>0.?4.3:-4.3);
+        if(!fire) p+=side*(sin(seed)>0.?4.3:-4.3);
         float radius=fire?(5.1+33.*pow(u,.83)):(2.3+11.6*u);
         vec4 v=viewMatrix*vec4(p,1.);
         range=length(v.xyz);
         v.xy+=position.xy*radius;
-        light=mat3(viewMatrix)*sun;
         float spin=sin(seed)*1.9+seconds*.37;
         local=vec3(mat2(cos(spin),sin(spin),-sin(spin),cos(spin))*position.xy,phase);
         density=(fire?.68:.129)*(1.-smoothstep(.4,1.,u))*smoothstep(0.,.04,u);
         if(fire&&seconds>age)density=0.;
         if(fire)density*=smoothstep(0.,.44,age)*(1.-smoothstep(.52,1.,submerged));
+        heat=fire?(1.-smoothstep(.14,1.64,seconds))*(1.-smoothstep(.15,.58,submerged)):0.;
         drift=seconds*.049+phase*4.31;
         gl_Position=projectionMatrix*v;
       }`,
@@ -408,7 +567,7 @@ function exhaust(volume) {
       uniform vec3 sunlight,haze;
       uniform float fog,age;
       varying vec3 local,light;
-      varying float density,drift,range;
+      varying float density,drift,range,heat;
       void main(){
         float r=dot(local.xy,local.xy);
         if(r>=1.||density<.001)discard;
@@ -416,11 +575,14 @@ function exhaust(volume) {
         vec3 e=texture(smoke,uvw).rgb;
         vec3 q=texture(smoke,uvw*2.84+.12*e).rgb;
         float lump=.66*e.r+.32*q.g+.21*e.b;
-        float alpha=density*smoothstep(.12,.72,lump-r*.65);
+        bool spray=local.z<0.;
+        float alpha=density*smoothstep(.12,.72,lump-r*.65)*(1.-smoothstep(.61,1.,r));
         if(alpha<.002)discard;
         float lit=.5+.5*dot(light,vec3(local.xy,sqrt(max(0.,1.-r))));
         vec3 base=age>=0.?vec3(.029,.027,.025):vec3(.092,.108,.121);
         vec3 color=base+sunlight*(.014+.19*r+.052*q.g)*lit;
+        if(spray) color=haze*.27+sunlight*(.36+.31*lit+.12*q.g);
+        else color+=vec3(4.,.64,.056)*heat*smoothstep(.21,.86,lump+.15*q.r-.38*r);
         float vis=exp(-range*range*fog*fog);
         gl_FragColor=vec4(mix(haze,color,vis),alpha*vis);
         #include <tonemapping_fragment>
@@ -429,12 +591,13 @@ function exhaust(volume) {
   const effect=new T.Mesh(g,material);
   effect.frustumCulled=false;
   effect.name='Funnel exhaust';
+  effect.userData.smokeCount=n;
   return effect;
 }
 
 // An uncrewed inland radar target. The concrete foundation extends below the
 // terrain and supports a trussed mast, orange range markings and rotating array.
-function practiceRadar(){
+function practiceRadar(map){
   const g=batch(),{box,beam,pipe,ring}=g;
   pipe(0,-14,0,14,24,steel,13,12);
   for(const [y,r,h,c] of [[10,13.2,.7,dark],[10.7,12.9,.9,plate],[11.6,11.6,.5,deck],[12.1,4.6,.7,steel],
@@ -448,15 +611,34 @@ function practiceRadar(){
     box(0,14,s*7.85,9.3,3.81,3.35,hull);
     box(0,15.94,s*7.85,9.5,.32,3.54,white);
     for(let n=-3;n<=3;n++)box(n*1.15,14,s*9.58,.9,2.83,.24,dark);
+    // Junction cabinets, cable trays and a banded cooling grille make
+    // the antenna site recognizable in the steep, high-contrast feed.
+    box(s*7.4,13.35,0,3.17,2.5,5.45,steel);
+    box(s*7.4,14.68,0,3.36,.24,5.7,dark);
+    for(let k=-3;k<=3;k++)box(s*7.4,14.85,.72*k,2.84,.18,.36,plate);
+    for(const t of sides){
+      box(s*4.94,12.29,1.49*t,3.41,.29,.43,dark);
+      beam([s*5.8,12.19,t*1.49],[s*4.12,12.19,t*6.42],.34,dark);
+    }
+    for(let k=-1;k<=1;k++){
+      box(k*2.78,16.22,s*7.85,2.16,.3,2.19,dark);
+      pipe(k*2.78,16.34,s*7.85,.88,.27,steel,.99,8);
+      pipe(k*2.78,16.61,s*7.85,.54,.08,boot,.54,8);
+    }
   }
   for(let i=0;i<20;i++){
     const a=tau*i/20,x=12.34*sin(a),z=12.34*cos(a);
     pipe(x,11.6,z,.07,1.35,white);
     if(i%2===0)box(x,7.6,z,2.55,4.55,2.55,orange);
   }
-  ring(0,12.9,0,12.42,.14,white);
+  ring(0,12.92,0,12.42,.14,white);
   ring(0,12.14,0,10.9,1.2,orange);
-  const paint=new T.MeshStandardMaterial({vertexColors:true,roughness:.6,metalness:.16,side:T.DoubleSide});
+  for(let i=0;i<10;i++){
+    const a=i*tau/10;
+    const radial=(r,angle)=>[r*cos(angle),12.2,r*sin(angle)];
+    g.quad(radial(9.64,a),radial(10.9,a),radial(10.9,a+.16),radial(9.64,a+.16),white);
+  }
+  const paint=new T.MeshStandardMaterial({map,vertexColors:true,roughness:.6,metalness:.16,side:T.DoubleSide});
   const base=new T.Mesh(g.finish(),paint),sweep=new T.Mesh(antenna(),paint);
   base.name='Practice radar';sweep.position.y=28;sweep.scale.setScalar(1.42);base.add(sweep);
   return {base,sweep,paint};
@@ -464,7 +646,7 @@ function practiceRadar(){
 
 export function fleet(landscape) {
   const sea=landscape.getObjectByName('Open water')?.material.uniforms;
-  let ships,radarPost;
+  let ships,radarPost,map;
   function assemble() {
     const {shape,close}=shipyard(), sweep=antenna();
     const volume=sea?.cloudMap?.value ?? new T.Data3DTexture(new Uint8Array([144,112,93,0]),1,1,1);
@@ -472,32 +654,50 @@ export function fleet(landscape) {
     return [0,1].map(id=>{
       const vessel=new T.Group();
       vessel.name='North Coast signals ship 9'+(id+1);
-      const paint=new T.MeshStandardMaterial({vertexColors:true,roughness:.54,metalness:.19,side:T.DoubleSide});
+      const paint=new T.MeshStandardMaterial({map:map??=coating(),vertexColors:true,roughness:.54,metalness:.19,side:T.DoubleSide});
       const shell=new T.Mesh(shape,paint), fittings=new T.Mesh(close,paint), radar=new T.Mesh(sweep,paint);
       const nav=navigation(), stack=exhaust(volume), number=new T.Mesh(pennant(id),paint);
       radar.position.set(0,40.57,-18);
       vessel.add(shell,fittings,number,radar,nav);
       landscape.add(vessel,stack);
-      const sink=breakable(vessel,shell,173,27.2,9.2,id?1:-1);
+      airborne(stack);
+      const split=breakable(vessel,shell,173,27.2,9.2,id?1:-1);
+      let coated=false;
+      function sink(age,duration){
+        split(age,duration);
+        if(age>=0&&!coated){
+          for(const part of vessel.children)if(part.material===paint)projectPaint(part.geometry);
+          coated=true;
+        }
+      }
       return {vessel,fittings,number,paint,radar,nav,stack,sink};
     });
   }
   return (f,m,dt,cam,w)=>{
     // Terrain updates the ferry routes after this layer, including replays.
     landscape.userData.wrecks=m.wrecks;
-    if(m.tower&&!radarPost){radarPost=practiceRadar();landscape.add(radarPost.base)}
+    if(m.tower&&!radarPost){radarPost=practiceRadar(map??=coating());landscape.add(radarPost.base)}
     if(radarPost){
       const {base,sweep,paint}=radarPost;
       base.visible=!!m.tower;
       if(m.tower){
-        base.position.copy(m.tower.pos);base.rotation.y=m.tower.hdg;
-        sweep.visible=!m.tower.disabled;sweep.rotation.y=f.time*1.17;
-        paint.color.setScalar(m.tower.disabled?.24:1);
+        const {pos,hdg,disabled,hitTime}=m.tower;
+        base.position.copy(pos);base.rotation.y=hdg??0;
+        const age=disabled?max(0,f.time-(hitTime??0)):0;
+        const collapse=min(1,age/1.24),fall=collapse*collapse;
+        // The trunnion shears. The array coasts and falls on the service
+        // roof, leaving a recognizable wreck when the blast clears.
+        const azimuth=1.17*(f.time-age+.32*(1-exp(-3.12*age)));
+        sweep.position.set(7.9*collapse*sin(azimuth),28-11.58*fall,7.9*collapse*cos(azimuth));
+        sweep.rotation.set(1.52*fall,azimuth,.08*fall,'YXZ');
+        paint.color.setScalar(disabled?.28+.72*exp(-age*3.2):1);
       }
     }
-    const active=(m.id===7||m.sandbox)&&m.ships?.length;
+    const active=(m.id===7||m.id===10||m.sandbox)&&m.ships?.length;
     if(!active&&!ships)return;
     ships??=assemble();
+    // The sensor can resolve a single deck marking from many kilometres.
+    const optics=m.strike?.optics&&!m.strike.pilotView;
     for(let i=0;i<2;i++){
       const {vessel,fittings,number,paint,radar,nav,stack,sink}=ships[i];
       if(!active||!m.ships[i]) {
@@ -511,15 +711,18 @@ export function fleet(landscape) {
       const age=disabled ? max(0,t-(ship.hitTime??0)) : -1;
       // The free-flight range replaces its target after six seconds.
       const duration=m.sandbox?5.98:14;
-      const power=disabled?max(0,1-age/5.5):1;
-      sea?.patrol?.value[i].set(pos.x,pos.z,sin(hdg),-cos(hdg));
-      sea?.patrolPower?.value.setComponent(i,ship.speed===0?0:power);
+      const speed=max(0,ship.speed??6);
+      const power=min(1,speed/6)*(disabled?max(0,1-age/5.5):1);
       vessel.visible=distance<25000&&age<duration;
-      stack.visible=vessel.visible&&distance<(disabled?14500:3400);
+      const path=sea?.patrol?.value[i];
+      if(vessel.visible&&age<duration*.74)path?.set(pos.x,pos.z,sin(hdg),-cos(hdg));
+      else path?.set(1e6,1e6,0,-1);
+      sea?.patrolPower?.value.setComponent(i,vessel.visible?power:0);
+      stack.visible=vessel.visible&&(optics||distance<(disabled?14500:3400));
       if(!vessel.visible)continue;
       sink(age,duration);
-      number.visible=!disabled&&distance<2300;
-      fittings.visible=!disabled&&distance<1510;
+      number.visible=!disabled&&(optics||distance<2750);
+      fittings.visible=!disabled&&(optics||distance<1750);
       const phase=t*.82+i*4.2;
       const storm=w.storm||0, swell=.64+storm;
       vessel.position.copy(pos);
@@ -535,7 +738,11 @@ export function fleet(landscape) {
       lights.fog.value=w.fog||0;
       if(!stack.visible)continue;
       const u=stack.material.uniforms;
+      stack.geometry.instanceCount=power>0&&age<duration*.29?
+        stack.geometry.attributes.phase.count:stack.userData.smokeCount;
       u.clock.value=t+i*7.17;
+      u.center.value.copy(pos);
+      u.speed.value=speed;
       u.age.value=age;
       u.submerged.value=max(0,age/duration);
       u.wind.value=storm;

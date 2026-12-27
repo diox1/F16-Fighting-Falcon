@@ -81,11 +81,23 @@ function gable(g,P,x,y,z,w,h,d,r,paint,roof,wall=1,base=0){
 const barns=[[34,15,7,4.7],[28,16,5.9,4.1],[37,14,6.3,3.5],[24,13,5.4,3.1],[31,17,7.6,5.2]];
 function barnFront(yard,P,w,d,h,r,i){
   const z=-d/2-.14,doors=w<30?2:3,step=w/doors;
+  const workshop=i%3===2||i===4;
   for(const side of sides){
     const u=side*(w/2+.03),sill=h-1.9;
-    yard.face(glass,[P(u,sill,-1.35),P(u,sill,1.35),P(u,h,1.35),P(u,h,-1.35)],8);
-    yard.solid(P,u,sill,0,.17,1.95,.16,cream);
-    yard.solid(P,u,sill+.84,0,.17,.16,2.77,cream);
+    const panel=(a,b,y,t,col,type=0)=>yard.face(col,
+      [P(u,y,a),P(u,y,b),P(u,t,b),P(u,t,a)],type);
+    if(workshop){
+      panel(-1.6,1.6,h+.23,h+1.37,iron);
+      for(let n=0;n<4;n++){
+        const v=h+.38+.24*n;
+        yard.face(stone,[P(u,v,-1.6),P(u,v,1.6),P(u+side*.14,v-.12,1.6),P(u+side*.14,v-.12,-1.6)]);
+      }
+    }else{
+      panel(-1.35,1.35,sill,h,glass,8);
+      const a=u+side*.07;
+      yard.face(cream,[P(a,sill,-.08),P(a,sill,.08),P(a,h,.08),P(a,h,-.08)]);
+      yard.face(cream,[P(a,sill+.84,-1.35),P(a,sill+.84,1.35),P(a,sill+1,1.35),P(a,sill+1,-1.35)]);
+    }
     for(let j=0;j<=doors;j++){
       const a=j*step-w/2;
       yard.face(cream,[P(a-.12,-2,side*z),P(a+.12,-2,side*z),
@@ -94,10 +106,20 @@ function barnFront(yard,P,w,d,h,r,i){
   }
   for(let j=0;j<doors;j++){
     const u=(j+.5)*step-w/2,top=min(h-.64,4.65),v=z-.08;
+    const light=top+.27,lens=z-(workshop?.22:.13);
+    yard.face(0xf7ce93,[P(u-.32,light,lens),P(u+.32,light,lens),
+      P(u+.32,light+.14,lens),P(u-.32,light+.14,lens)],9);
+    if(workshop){
+      // Recessed steel shutters with a clerestory and an outward sloping drip cap.
+      yard.face(iron,[P(u-3.25,-2,z),P(u+3.25,-2,z),P(u+3.25,top,z),P(u-3.25,top,z)]);
+      yard.face(i%2?0x88867c:0x838d8f,[P(u-3,-.8,v),P(u+3,-.8,v),P(u+3,top-.16,v),P(u-3,top-.16,v)],-4);
+      yard.face(slate,[P(u-3.4,top,z),P(u+3.4,top,z),P(u+3.4,top-.23,z-.9),P(u-3.4,top-.23,z-.9)]);
+      continue;
+    }
     yard.face(i%2?0x413732:0x642d25,[P(u-3,-2,z),P(u+3,-2,z),P(u+3,top,z),P(u-3,top,z)]);
     for(const a of [-3,0,3])yard.face(cream,[P(u+a-.09,-2,v),P(u+a+.09,-2,v),
       P(u+a+.09,top,v),P(u+a-.09,top,v)]);
-    yard.solid(P,u,top-.03,z,6.3,.24,.29,cream);
+    yard.face(cream,[P(u-3.15,top,v),P(u+3.15,top,v),P(u+3.15,top+.22,v),P(u-3.15,top+.22,v)]);
     for(const s of sides)for(const k of sides){
       const a=u+s*1.5,b=a-k*1.44;
       yard.face(0xc9b997,[P(b-.13,-.65,v),P(b+.13,-.65,v),
@@ -106,10 +128,28 @@ function barnFront(yard,P,w,d,h,r,i){
   }
   const ridge=h+r;
   yard.solid(P,0,ridge-.08,0,w+1,.18,.45,slate);
-  if(i%4!==1)for(const u of i%2?[0]:[-w*.29,w*.29]){
+  if(!workshop&&i%4!==1)for(const u of i%2?[0]:[-w*.29,w*.29]){
     yard.solid(P,u,ridge-.51,0,1.89,1.59,1.64,cream);
     yard.solid(P,u,ridge+.45,0,1.94,.55,1.7,iron,0,slate);
     yard.solid(P,u,ridge+1.04,0,2.34,.21,2,slate);
+  }
+}
+// Follow the gable's actual overhang. The dark panel blocks and glazed
+// rooflights stay legible from the air after the yard details drop away.
+function barnRoof(g,P,w,d,h,r,i){
+  const roof=(a,b,side,t0,t1,col,kind)=>{
+    const point=(x,t)=>P(x,h+r+.094-t*(r+.17),side*t*(d/2+.6));
+    g.face(col,[point(a,t0),point(b,t0),point(b,t1),point(a,t1)],kind);
+  };
+  if(i%3===2||i===4){
+    const n=floor(w/6);
+    for(let j=0;j<n;j++){
+      const u=((j+.5)/n-.5)*w*.88;
+      roof(u-2.1,u+2.1,1,.15,.83,0x1d3546,-1);
+      if(j%2)roof(u-1.65,u+1.65,-1,.29,.64,0x81959c,8);
+    }
+  }else if(i%3===1){
+    for(const k of sides)roof(-w*.41,w*.41,k,.33,.52,0x698489,8);
   }
 }
 function glasshouse(g,yard,P,x,y,z){
@@ -132,7 +172,7 @@ function glasshouse(g,yard,P,x,y,z){
 }
 // The yard and each fence follow the same survey and final approach as
 // the track. Keep gate openings along the full bend into the farmyard.
-function farmBoundary(P,ground,yard,trees,curve,i,w,d){
+function farmBoundary(P,ground,yard,trees,curve,i,w,d,gate){
   const length=curve.getLength(),approach=[];
   for(let m=0;m<=min(100,length);m+=3)approach.push(curve.getPointAt(1-m/length));
   const corner=(u,v)=>{
@@ -144,20 +184,85 @@ function farmBoundary(P,ground,yard,trees,curve,i,w,d){
     corner(edge+1,-21),corner(-edge-1,-21)],4.75);
   for(const k of sides){
     let prev;
-    for(let u=-38;u<=37;u+=5){
-      const [a,,b]=P(u,0,k*34),h=ground(a,b);
-      if(approach.some(p=>(p.x-a)**2+(p.z-b)**2<31)){prev=null;continue}
+    // Fence runs follow the parcel edge. Leave room for tractors to
+    // reach the rear field, including where there is no public lane.
+    const step=4.75+i%4*.43;
+    for(let u=-38,j=0;u<=38;u+=step,j++){
+      const v=k*(35+1.6*sin(i*.83+u*.056)),[a,,b]=P(u,0,v),h=ground(a,b);
+      if((k>0&&abs(u-gate)<3.5)||approach.some(p=>(p.x-a)**2+(p.z-b)**2<36)){prev=null;continue}
       const post=frame(a,h,b);
-      yard.solid(post,0,-.46,0,.21,1.94,.21,0x80644b);
+      // Crossed post faces preserve the thin silhouette at grazing angles.
+      for(const t of sides)yard.face(0x80644b,[post(-.13,-.46,t*.13),post(.13,-.46,-t*.13),
+        post(.13,1.48,-t*.13),post(-.13,1.48,t*.13)]);
       if(prev)for(const y of [.54,1.06])yard.face(0xa48b69,
         [prev(0,y,0),post(0,y,0),post(0,y+.21,0),prev(0,y+.21,0)]);
       prev=post;
-      if((k<0&&u<-12)||(k>0&&(u+i)%4===0)){
+      if((k<0&&u<-12&&(j+i)%4!==1)||(k>0&&(j+i)%3===0)){
         const size=(k<0?5.2:8.6)+2.5*sin(u*.32+i);
-        trees.push([a,h,b,size,size*.57,(u+38)/76]);
+        const [x,,z]=P(u+1.16*cos(i+j),0,v+k*(2+.8*sin(u+i)));
+        if(approach.every(p=>(p.x-x)**2+(p.z-z)**2>41))
+          trees.push([x,ground(x,z),z,size,size*.57,(u+38)/76]);
       }
     }
   }
+  // Continuous ribbons round the tight bends. Pass lateral
+  // metres to the shared dirt shader so the wheel ruts follow each turn.
+  let depth=.044;
+  return (width,...points)=>{
+    // Give joining tracks separate depths at the forks.
+    depth+=.017;
+    let prev;
+    for(const [j,[u,v]] of points.entries()){
+      const [a,b]=points[max(0,j-1)],[c,e]=points[min(j+1,points.length-1)];
+      const s=width/hypot(c-a,e-b),dx=(e-b)*s,dz=(a-c)*s;
+      const pair=sides.map(k=>{
+        const [x,z]=corner(u+k*dx,v+k*dz);
+        return [x,z,width*k,j*5];
+      });
+      if(prev)yard.pavement((x,z)=>ground(x,z)-depth,[...prev,pair[1],pair[0]],4.75);
+      prev=pair;
+    }
+  };
+}
+// A parked tractor shares the farm batch and the normal vehicle damage
+// index. Seat all four tyres on the local grade rather than the barn floor.
+function tractor(yard,ground,register,x,z,r,paint){
+  const c=cos(r),s=sin(r),h=ground(x,z);
+  const grade=(u,v)=>ground(x+c*u-s*v,z+s*u+c*v);
+  const roll=(grade(1,0)-grade(-1,0))*.5,pitch=(grade(0,2)-grade(0,-2))*.25;
+  const local=frame(x,h,z,c,s),P=(u,y,v)=>local(u,y+roll*u+pitch*v,v);
+  const finish=track(register(x,z,2.7,4.7,h+3.1,0,c,s),h-.25,'car',[yard]);
+  const shadow=(u,v)=>local(u,grade(u,v)-h+.034,v);
+  yard.face(0x35332c,[shadow(-1.1,-1.78),shadow(1.1,-1.78),shadow(1.26,1.82),shadow(-1.26,1.82)]);
+  yard.solid(P,0,.46,.28,1.61,.83,3.71,iron);
+  yard.solid(P,0,1.15,-1.25,1.33,.54,2.19,paint,7);
+  yard.face(0x1c2326,[P(-.42,1.16,-2.36),P(.42,1.16,-2.36),P(.42,1.55,-2.36),P(-.42,1.55,-2.36)]);
+  yard.solid(P,0,1.33,.73,1.68,1.53,1.83,0x334652,8);
+  yard.solid(P,0,2.84,.73,1.96,.2,2.02,paint,7);
+  yard.solid(P,.54,1.65,-.51,.13,1.05,.13,iron);
+  for(const side of sides){
+    yard.solid(P,side*1.08,1.77,1.19,.59,.093,1.3,paint,7);
+    yard.face(cream,[P(side*.46,1.39,-2.36),P(side*.63,1.39,-2.36),
+      P(side*.63,1.56,-2.36),P(side*.46,1.56,-2.36)],7);
+    for(const rear of [false,true]){
+      const radius=rear?.89:.61,v=rear?1.19:-1.38,outer=side*(rear?1.35:1.18);
+      const wheel=(u,a,t=1)=>P(u,radius-.05+radius*t*cos(a),v+radius*t*sin(a));
+      const hub=P(outer,radius-.05,v),inner=side*(rear?.845:.77);
+      const rim=[],back=[];
+      for(let j=0;j<8;j++){
+        const a=j*PI/4,b=a+PI/4,left=wheel(outer,a),right=wheel(outer,b);
+        yard.face(0x212326,[left,right,wheel(inner,b),wheel(inner,a)]);
+        yard.face(0x292a2a,[left,right,hub]);
+        rim.push(wheel(outer+side*.024,a,.48));
+        back.push(wheel(inner,a));
+      }
+      for(let j=1;j<7;j+=2){
+        yard.face(0xb5914a,[rim[0],rim[j],rim[j+1],rim[j+2]]);
+        yard.face(0x212326,[back[0],back[j],back[j+1],back[j+2]]);
+      }
+    }
+  }
+  finish();
 }
 function crofts({ground,zone,register,gardenTrees,stamp,tracks,roadCurve}){
   for(const [i,[x,z,r]] of farms.entries()){
@@ -167,47 +272,89 @@ function crofts({ground,zone,register,gardenTrees,stamp,tracks,roadCurve}){
       const [a,,b]=P(u,0,v);stamp(a,b,9.2,109);
     }
     const [w,d,h,rise]=barns[i%barns.length];
-    farmBoundary(P,ground,yard,gardenTrees,roadCurve(tracks[i]),i,w,d);
+    const west=-w*.5-3.8,gate=4*sin(2.3*i);
+    const lane=farmBoundary(P,ground,yard,gardenTrees,roadCurve(tracks[i]),i,w,d,gate);
+    lane(1.41,[-w*.5,-12],[west,-10],[west,-5],[west,8],[west+3,12],
+      [-6,12],[gate,16],[gate,36]);
     const barn=track(register(x,z,w,d,y+h,rise,c,s),y-5,'barn',[g,yard]);
     gable(g,P,0,-5,0,w,h+5,d,rise,[brick,0x934031,0xc8c3ac,0x916537,0x78342c][i%5],
       [0x434845,0x586363,0x7a3932,0x57534c][i%4],0);
+    barnRoof(g,P,w,d,h,rise,i);
     barnFront(yard,P,w,d,h,rise,i);
     barn();
-    for(const v of i%3===2?[]:i%3===1?[0]:[-4,4]){
-      const [a,,b]=P(24,0,v);
-      const height=[16,11,14,12.6][i%4]+(v>0&&i!==0?2.1:0);
-      const silo=track(register(a,b,7.6,7.6,y+height+2.4),y-5,'silo',[g,yard]);
-      drum(g,P,24,-5,v,3.72,height+5,i%2?0x9b9d95:0xb9b7b0);
-      drum(g,P,24,height,v,3.85,2.4,slate,0);
-      for(let k=1;k<height;k+=3.47)drum(yard,P,24,k,v,3.81,.18,iron,3.81,10);
+    for(const row of i%3===2?[]:i%3===1?[0]:[-1,1]){
+      const u=i===0?24:w/2+8+i%4,v=row*4.3+3.72*sin(i*2.4);
+      const [a,,b]=P(u,0,v),base=ground(a,b),bin=frame(a,base,b,c,s);
+      const height=[16,11,14,12.6][i%4]+(row>0&&i!==0?2.1:0);
+      const silo=track(register(a,b,7.6,7.6,base+height+2.4,0,c,s),base-5,'silo',[g,yard]);
+      drum(g,bin,0,-5,0,3.72,height+5,i%2?0x9b9d95:0xb9b7b0);
+      drum(g,bin,0,height,0,3.85,2.4,slate,0);
+      // Open hoops avoid rendering hidden discs through the grain bin.
+      const band=(n,t)=>bin(3.81*cos(n*PI/5),t,3.81*sin(n*PI/5));
+      for(let k=1;k<height-.2;k+=3.47)for(let n=0;n<10;n++)
+        yard.face(iron,[band(n,k),band(n+1,k),band(n+1,k+.18),band(n,k+.18)]);
+      const ladder=(du,t)=>bin(-3.95,t,du);
+      for(const k of sides)yard.face(iron,[ladder(k*.37,0),ladder(k*.44,0),
+        ladder(k*.44,height+.4),ladder(k*.37,height+.4)]);
+      for(const t of [1,height*.5,height-.3])yard.face(iron,
+        [ladder(-.44,t),ladder(.44,t),bin(-3.45,t,.44),bin(-3.45,t,-.44)]);
+      for(let t=.6;t<height;t+=.54)yard.face(slate,[ladder(-.37,t),ladder(.37,t),
+        ladder(.37,t+.06),ladder(-.37,t+.06)]);
       silo();
     }
-    const q=P(-28,0,-21),j=ground(q[0],q[2])-y+.35;
+    // Some porches face the forecourt and others open onto the lane
+    // beside the barn. Rotate the damage envelope with the building.
+    const cx=-29.5-1.5*cos(i*2.1),cz=-21+1.45*sin(i*3.7),inward=i%3!==1;
+    const [qx,,qz]=P(cx,0,cz),dx=inward?-s:-c,dz=inward?c:-s;
+    const doorX=inward?cx+6:cx,doorZ=inward?cz:cz+6;
+    const [tx,,tz]=P(doorX,0,doorZ);
+    const j=ground(tx,tz)+.25,H=frame(qx,j,qz,dx,dz);
     const width=12+i%4,eaves=i%3===1?3.5:6,peak=2.65+i%3*.36;
-    const cottage=track(register(q[0],q[2],width,11,y+j+eaves,peak,c,s),y+j-4,'house',[g,yard]);
-    gable(g,P,-28,j-4,-21,width,eaves+4,11,peak,[cream,0x984b41,0xb19972,0xd1ccb8][i%4],
-      i%3===0?brick:slate,1,j);
-    yard.solid(P,-28+width*.29,j+eaves+peak-1,-20.35,.78,2.14,.89,0x725444,0,slate);
-    yard.solid(P,-28,j-1.4,-27,2.63,1.44,1.16,stone);
-    yard.solid(P,-28,j+2.17,-27,3.02,.19,1.59,slate);
+    const cottage=track(register(qx,qz,width,11,j+eaves,peak,dx,dz),j-4,'house',[g,yard]);
+    gable(g,H,0,-4,0,width,eaves+4,11,peak,[cream,0x984b41,0xb19972,0xd1ccb8][i%4],
+      i%3===0?brick:slate,1);
+    yard.solid(H,width*.29,eaves+peak-1,.65,.78,2.14,.89,0x725444,0,slate);
+    yard.solid(H,0,-1.4,-6.15,2.63,1.44,1.38,stone);
+    yard.solid(H,0,2.43,-6.23,3.02,.19,1.64,slate);
+    for(const k of sides)yard.solid(H,k*1.14,0,-6.65,.13,2.44,.13,cream);
     cottage();
+    lane(.91,[doorX,doorZ],inward?[doorX+2,doorZ+1]:[doorX+1,doorZ+2],[west,-10]);
     if(i%2){
-      const [a,,b]=P(-23,0,22),level=ground(a,b)-y+.2;
-      const shed=track(register(a,b,19,10,y+level+4.1,2.2,c,s),y+level-4,'barn',[g,yard]);
-      gable(g,P,-23,level-4,22,19,8.1,10,2.2,0x807058,slate,0);
-      for(let u=-29;u<=-17;u+=6)yard.solid(P,u,level-1.12,16.94,4.6,4.45,.19,0x45433b,-4);
+      const turn=i%4===1,u=turn?-30:-19-i%5,v=turn?20:24+sin(i)*2;
+      const [a,,b]=P(u,0,v),level=ground(a,b)+.2,dx=turn?-s:c,dz=turn?c:s;
+      const Q=frame(a,level,b,dx,dz),bays=turn?2:3,length=bays*6+1;
+      const shed=track(register(a,b,length,10,level+4.1,2.2,dx,dz),level-4,'barn',[g,yard]);
+      gable(g,Q,0,-4,0,length,8.1,10,2.2,turn?0x807058:0x9c9787,turn?slate:0x704636,0);
+      for(let k=0;k<bays;k++){
+        const axis=(k-(bays-1)*.5)*6;
+        yard.face(0x635f52,[Q(axis-2.3,-1.1,-5.08),Q(axis+2.3,-1.1,-5.08),
+          Q(axis+2.3,3.35,-5.08),Q(axis-2.3,3.35,-5.08)],-4);
+      }
       shed();
+      lane(1.36,[west,8],turn?[west,v-3]:[u,15],turn?[u+5,v-3]:[u,v-5]);
     }
-    if(i%3===2||i===4){
-      const [a,,b]=P(17,0,23),level=ground(a,b)-y+.34;
+    const grower=i%3===2||i===4;
+    if(grower){
+      const u=17+i%2*4,v=23+1.75*sin((i-2)*1.8);
+      const [a,,b]=P(u,0,v),level=ground(a,b)-y+.34;
       const nursery=track(register(a,b,18,7,y+level+2.7,1.3,c,s),y+level-3,'barn',[g,yard]);
-      glasshouse(g,yard,P,17,level,23);
+      glasshouse(g,yard,P,u,level,v);
+      const entrance=(v0,k)=>P(u-9.08,level+k,v+v0);
+      yard.face(iron,[entrance(-.9,-1),entrance(.9,-1),entrance(.9,2.45),entrance(-.9,2.45)],-4);
       nursery();
+      lane(1.12,[gate,v],[u-9,v]);
     }
-    // Keep harvested bales in pairs, with the headland behind them clear.
-    for(let j=0;j<4+(i%3)*2;j++){
-      const [a,,b]=P(9+j%4*2.5,0,12+floor(j/4)*2.4);
-      drum(yard,frame(a,ground(a,b),b),0,-.19,0,.94,1.82,i%2?0xd3cfc0:0xdfbe70,.94,8);
+    if(i%2===0||grower){
+      const [a,,b]=P(i%3===2?24:-28,0,4*sin(i*1.6));
+      tractor(yard,ground,register,a,b,r+.32*sin(i)+(i%3===2?PI:0),[0x7d9a42,0xb24026,0xb88a32][i%3]);
+    }
+    // Produce crates at the glasshouses. Hay and silage at the dairies.
+    const n=grower?3:3+i%3;
+    for(let j=0;j<n*2;j++){
+      const [a,,b]=P(10+i%4+j%n*2.18,0,(grower?12:19+i%6)+floor(j/n)*2.14);
+      const bale=frame(a,ground(a,b),b,c,s);
+      if(grower)yard.solid(bale,0,-.22,0,1.69,j%3===0?1.86:1.14,1.23,0xa48258,0,0x6e7143);
+      else drum(yard,bale,0,-.19,0,.94,1.82,i%2?0xd3cfc0:0xdfbe70,.94,8);
     }
   }
 }
@@ -488,24 +635,104 @@ export function bridgeTraffic(scene,batch,mat,chassis,damage){
   };
 }
 function oldQuay({zone,register,ground,stamp,gardenTrees}){
-  const [g,detail,near]=zone('West ridge');
-  const y=ground(850,-1845)+2,P=frame(850,y,-1845);
+  const layers=zone('West ridge'),[g,detail,near]=layers;
+  const y=ground(850,-1845)+2.67,P=frame(850,y,-1845);
   stamp(850,-1845,42,164);
-  g.solid(P,0,-5,0,64,5,55,stone);
-  gable(g,P,-4,0,0,40,18,19,8.7,brick,copper);
-  gable(g,P,2,0,0,15,13,37,5.6,brick,copper);
-  register(846,-1845,40,19,y+18,8.7);
-  register(852,-1845,15,37,y+13,5.6);
-  for(const i of sides){
-    for(let a=-20;a<14;a+=5.5){
-      detail.solid(P,a,.12,i*10.13,1.23,16.5,2.11,0x98533d);
-      detail.solid(P,a,16.55,i*10.13,1.61,.72,2.62,cream);
+  // A deep retaining wall on the downhill side, a level loading court
+  // uphill. The carriage entrance meets the lane between 785 and 960.
+  g.solid(P,0,-7,0,64,7,55,0x736f66,13,0xa39e92,0,13);
+  const drive=(a,v)=>{
+    const p=P(2+a,0,-v);
+    p[1]=v===27.5?y+.05:ground(p[0],p[2])+.13;
+    return p;
+  };
+  for(let v=27.5;v<49.5;v+=4){
+    const end=min(49.5,v+4),w=end===49.5?5.7:3.8;
+    detail.face(0x8c887e,[drive(-3.8,v),drive(3.8,v),drive(w,end),drive(-w,end)],13,2);
+    for(const side of sides){
+      const a=drive(side*3.8,v),b=drive(side*w,end);
+      detail.face(0x797568,[a,b,[b[0],b[1]-1,b[2]],[a[0],a[1]-1,a[2]]],13);
     }
-    detail.solid(P,0,15.34,i*9.58,42,.66,.7,cream);
-    detail.solid(P,0,17.64,i*9.58,42,.66,.86,cream);
-    for(let a=-5;a<5;a+=2.68)near.solid(P,a,1.34,i*18.55,1.79,8.6,.27,glass);
+    stamp(852,-1845-v,7,164);
   }
+  // On the steep side, three stair flights connect the public entrance
+  // to the lower pavement. Match the last landing to the oblique curb.
+  const rise=(y-ground(852,-1793.1)-.2)/39;
+  for(let i=0;i<3;i++){
+    const start=27.5+8*i,top=-13*i*rise;
+    stamp(852,-1845+start+4,9,157);
+    for(let j=0;j<13;j++)
+      detail.solid(P,2,-8,start+.45*(j+.5),7.8,8+top-(j+1)*rise,.45,stone,13,0xb5afa0);
+    for(const side of sides){
+      const u=2+side*3.73;
+      const rail=(j,h)=>P(u,top+h-j*rise,start+.45*j);
+      detail.face(iron,[rail(0,.94),rail(13,.94),rail(13,1.1),rail(0,1.1)]);
+      for(const j of [0,6,13])near.solid(P,u,top-j*rise-.21,start+.45*j,.11,1.25,.11,iron);
+    }
+    if(i<2)detail.solid(P,2,-8,start+6.925,7.8,8+top-13*rise,2.15,stone,13,0xaba698);
+  }
+  const foot=(a,d)=>{
+    const p=P(2+a,0,d?51.95+.21*a:49.35);
+    p[1]=d?ground(p[0],p[2])+.12:y-39*rise;
+    return p;
+  };
+  detail.face(0xaba698,[foot(-3.9,0),foot(3.9,0),foot(3.9,1),foot(-3.9,1)],13,2);
+  // A converted goods hall. Divide the transverse range at the hall
+  // walls so its ridges run north-south and no roof penetrates another.
+  const hall=track(register(844,-1845,36,19,y+18,8.7),y,'commercial',layers);
+  gable(g,P,-6,0,0,36,18,19,8.7,brick,copper,0);
+  g.solid(P,-6,25.38,0,25,2.1,3.6,glass,11,slate,25.38);
+  g.solid(P,-6,27.42,0,26,.42,4.3,0x396f65);
+  for(const i of sides){
+    for(let a=-21;a<12;a+=6){
+      // Glazed roof lights follow the slope, with exposed metal edges.
+      const pane=(u,d,h=0)=>P(a+u,26.8+h-d*.878,i*d);
+      detail.face(0x365764,[pane(-1.65,7.9),pane(1.65,7.9),pane(1.65,3),pane(-1.65,3)],8);
+      near.face(iron,[pane(-.06,7.9,.045),pane(.06,7.9,.045),pane(.06,3,.045),pane(-.06,3,.045)]);
+      if(a>-6&&a<10)continue;
+      detail.solid(P,a-2.58,0,i*9.87,.84,17.7,1.36,0x8b4935);
+      const arch=(u,v)=>P(a+u,v,i*9.6);
+      detail.face(glass,[arch(-1.84,2),arch(1.84,2),arch(1.84,13),arch(-1.84,13)],8);
+      for(let j=0;j<6;j++){
+        const arc=(k,r)=>arch(cos(k*PI/6)*r,13+sin(k*PI/6)*r);
+        detail.face(glass,[arch(0,13),arc(j,1.84),arc(j+1,1.84)]);
+        near.face(0xd4ad80,[arc(j,1.84),arc(j+1,1.84),arc(j+1,2.21),arc(j,2.21)]);
+      }
+      near.solid(P,a,2,i*9.72,.16,12.9,.15,iron);
+      for(const h of [2,6,10,13])near.solid(P,a,h,i*9.71,3.85,.19,.16,h===2?cream:iron);
+    }
+    for(const h of [15.34,17.64])detail.solid(P,-6,h,i*9.58,36.4,.46,.86,cream);
+    detail.solid(P,-24.12,3,i*4.33,.29,10.4,5.86,glass,11,slate,3);
+  }
+  hall();
+  for(const i of sides){
+    const wing=track(register(852,-1845+14.25*i,9.5,15,y+12,5.6,0,1),y,'commercial',layers);
+    gable(g,(u,v,w)=>P(2-w,v,u),14.25*i,0,0,9.5,12,15,5.6,0x98503b,copper,12);
+    for(const k of sides)detail.solid(P,2+k*6.89,0,i*18.95,.76,12.1,.92,0x763e31);
+    detail.solid(P,2,0,i*19.21,9.46,5.25,.49,iron);
+    if(i<0){
+      for(const k of sides)detail.solid(P,2+k*2.27,.16,i*19.54,4.17,4.76,.24,0x777874,-4);
+    }else{
+      for(let j=-2;j<=2;j++)detail.solid(P,2+j*1.81,0,19.54,1.69,4.98,.24,glass,8);
+      near.solid(P,2,2.6,19.72,9.22,.21,.2,cream);
+    }
+    detail.solid(P,2,5.19,i*20.75,12.13,.29,3.73,0x3a635f);
+    for(const k of sides)near.solid(P,2+k*5.4,0,i*22.23,.23,5.25,.23,iron);
+    wing();
+  }
+  // Boiler room with a tapered, banded brick flue.
+  const boiler=track(register(831,-1827,15,10,y+7.4),y,'commercial',layers);
+  g.solid(P,-19,0,18,15,7.4,10,0x874836,12,slate,0,-2);
+  for(let j=-1;j<=1;j++)detail.solid(P,-19+4.9*j,7.35,18,2.63,.63,8,iron,0,glass,0,-1);
+  boiler();
+  const stack=track(register(837,-1833.55,3.1,3.1,y+33.9),y,'commercial',layers);
+  drum(g,P,-13,0,11.45,1.55,33,0x8b4c39,1.04,8);
+  drum(g,P,-13,33,11.45,1.23,.84,0x60413a,1.23,8);
+  drum(detail,P,-13,33.84,11.45,.87,.05,0x282723,.87,8);
+  for(let h=9;h<33;h+=6)drum(near,P,-13,h,11.45,1.62-.015*h,.17,iron,1.62-.015*h,8);
+  stack();
   const x=19;
+  const clock=track(register(869,-1845,13,13,y+40,25.68),y,'commercial',layers);
   g.solid(P,x,0,0,13,31,13,brick,12,cream);
   g.solid(P,x,24.25,0,14.2,.86,14.2,cream);
   g.solid(P,x,30.5,0,14.4,1.32,14.4,cream);
@@ -513,7 +740,6 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
   drum(g,P,x,36.5,0,8.8,8,copper,3.35,8);
   drum(g,P,x,44.5,0,3.35,3.38,0x31584f,4.9,8);
   drum(g,P,x,47.88,0,4.9,17.8,copper,0,8);
-  register(869,-1845,13,13,y+40,23);
   for(const i of sides)for(const j of sides){
     detail.solid(P,x+4.93*i,31.6,j*4.93,.91,5.1,.91,cream);
     const dial=(a,b)=>i===1?P(x+a,27.8+b,j*6.61):P(x+j*6.61,27.8+b,a);
@@ -522,54 +748,126 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
       detail.face(cream,[dial(0,0),pt(n),pt(n+1)]);
     }
     const hands=(a,b)=>i===1?P(x+a,27.8+b,j*6.74):P(x+j*6.74,27.8+b,a);
+    for(let n=0;n<12;n++){
+      const a=n*PI/6,c=cos(a),s=sin(a),r=n%3?1.97:1.74;
+      const tick=(d,w)=>hands(d*c-s*w,d*s+c*w);
+      near.face(iron,[tick(r,-.071),tick(2.21,-.071),tick(2.21,.071),tick(r,.071)]);
+    }
     near.face(iron,[hands(-.13,-.08),hands(.13,.08),hands(-.6,1.95),hands(-.85,1.81)]);
     near.face(iron,[hands(-.12,.12),hands(.12,-.12),hands(1.36,.41),hands(1.25,.63)]);
   }
+  clock();
   for(const i of sides)for(let j=0;j<9;j++){
     const z=-1870+j*6,x=850+i*35;
     gardenTrees.push([x,ground(x,z),z,7.1+j%3,6.24,.109*j]);
   }
 }
 function city({zone,ground,register,stamp,poles}){
-  const [g,d,near]=zone('Vesterport');
-  // The terraced waterfront skyline steps down towards the runway
-  // approach. Broad lower volumes anchor each tower to its city block.
-  for(const [x,z,h,r] of [[2280,4145,75,.162],[2170,3980,52,.108]]){
-    const c=cos(r),s=sin(r),y=ground(x,z)+2,P=frame(x,y,z,c,s);
+  const layers=zone('Vesterport'),[g,d,near]=layers;
+  // The east offices face the arterial. The lower residential terraces
+  // turn west to the local street. Both rise above the high corner of
+  // their lot, with the full depth of the plinth on the downhill side.
+  for(const [x,z,r,east] of [[2280,4145,.162,true],[2170,3980,.108,false]]){
+    const c=cos(r),s=sin(r),y=ground(x,z)+(east?4:2.55),P=frame(x,y,z,c,s);
+    const sign=east?1:-1,entry=east?-15:0,base=east?9:6;
+    const trim=east?0xa8b7b9:0xd6c09e;
     stamp(x,z,44,151);
-    register(x,z,62,56,y+9,0,c,s);
-    g.solid(P,0,-8,0,62,8,56,0x726e68);
-    g.solid(P,0,.01,0,58,9,49,cream,12,0x666564);
-    g.solid(P,0,8.78,0,59,1.03,50,cream);
+    register(x,z,62,56,y+base,0,c,s);
+    g.solid(P,0,-8,0,62,8,56,0x726e68,13,0xa59e90,0,13);
+    g.solid(P,0,0,0,56,base-.7,48,east?0x3d535c:0x955a45,east?11:12,0x666564);
+    g.solid(P,0,base-.71,0,57,.71,49,trim,0,0x81807a,0,-2);
+    // Street-facing portico, glazed vestibule and weather cover, all
+    // aligned with the approach instead of dropping cars at a blank wall.
+    d.solid(P,sign*28.24,0,entry,.8,3.43,9,glass,11);
+    d.solid(P,sign*29.46,3.42,entry,4.47,.34,13.6,trim,0,slate);
     for(const k of sides){
-      const u=k*11.56,v=k*5.48,height=k>0?h:h*.64;
+      near.solid(P,sign*30.57,0,entry+k*5.81,.37,3.51,.37,iron);
+      near.solid(P,sign*28.73,0,entry+k*.83,.2,2.69,1.55,0x30404b,8);
+    }
+    // The ends stop at the shoulders of the road ribbons, at 75 and
+    // 47.5 metres from the site centres. Fill below each ramp to grade.
+    const curb=east?66:43.5,start=east?31:36.5;
+    if(!east)for(let i=0;i<11;i++)
+      d.solid(P,-31.25-.5*i,-3.4,entry,.5,3.24-.154*i,10.6,stone,13,0xb3ada0);
+    const apron=(u,v)=>{
+      const t=(u-start)/(curb-start),w=(east?4:3.55)+2*max(0,4*t-3);
+      const p=P(sign*u,0,entry+w*v),h=ground(p[0],p[2]);
+      p[1]=max(h+.12,(y-(east?0:1.88))*(1-t)+(h+.12)*t);
+      return p;
+    };
+    for(let u=start;u<curb;u+=4){
+      const v=min(curb,u+4);
+      const a=apron(u,-1),b=apron(u,1),c=apron(v,1),e=apron(v,-1);
+      d.face(east?0x737577:0xa39f96,[a,b,c,e],13,2);
+      for(const [p,q] of [[a,e],[b,c]])
+        d.face(0x817b71,[p,q,[q[0],q[1]-4,q[2]],[p[0],p[1]-4,p[2]]],13);
+      stamp(a[0],a[2],8,123);stamp(b[0],b[2],8,123);
+    }
+    for(const k of sides){
+      // Setbacks, lift cores and the plant decks give each tower its
+      // own silhouette from the air. One damage range includes all LODs.
+      const [u,v,w,depth,height,paint]=east
+        ?k>0?[11.6,5.4,21.5,29,75,0x597789]:[-13,-5.5,20,32,45,0xa5b0a9]
+        :k>0?[14,-2,17,38,51,0xd4c6b1]:[-10,6,24,26,30,0xa46351];
       const [a,,b]=P(u,0,v);
-      const owner=register(a,b,21.5,29,y+height+5,0,c,s);
-      const tower=track(owner,y+9.81,'tower',[g,d]);
-      g.solid(P,u,9.6,v,21.5,height-9.6,29,k>0?0x657d80:0xb9ad9f,11,slate);
-      g.solid(P,u,height-.51,v,22.7,1.16,30.3,cream);
-      g.solid(P,u-2,height+.5,v,14,4.42,18,0x8d9797,11,stone);
-      for(const i of sides){
-        g.solid(P,u+i*10.53,9.52,v+k*13,1.8,height-5.31,4.25,cream);
-        for(const j of sides){
-          const cx=u+i*10.92,cz=v+j*9.44;
-          d.solid(P,cx,9.7,cz,.55,height-9.7,.83,0xbac2c1);
+      const owner=register(a,b,w,depth,y+height+4,0,c,s);
+      const tower=track(owner,y+base,'tower',layers);
+      const step=height-(east?12:9),setback=east?4:6;
+      const center=v-k*setback/2,span=depth-setback;
+      g.solid(P,u,base,v,w,step-base,depth,paint,east?11:12,slate,base);
+      g.solid(P,u,step-.27,v,w+.7,.46,depth+.8,trim,0,0x847f74,0,-2);
+      g.solid(P,u,step+.17,center,w-1.8,height-step-.17,span,east?0x52696d:paint,11,slate,step);
+      g.solid(P,u,height-.41,center,w-.63,.66,span+.9,trim,0,0x686b6a,0,-2);
+      const core=u+k*.17*w;
+      g.solid(P,core,height+.22,center,w*.4,3.63,span*.47,east?iron:stone,13,trim,0,-2);
+      if(east){
+        // Fins on the exposed ends and bronze spandrels across the lobby.
+        for(const side of sides)for(let j=-2;j<=2;j++)
+          d.solid(P,u+j*w*.21,base,v+side*depth*.5,.32,step-base,.91,trim);
+        g.solid(P,u,base+5.3,v,w+.37,.6,depth+.4,0xb39069);
+      }else{
+        // Projecting balconies, interrupted at the stairs.
+        for(let h=base+3;h<step-.5;h+=3){
+          const a=u+k*w*.5,z=v+k*depth*.18;
+          d.solid(P,a+k*.72,h,z,1.78,.24,depth*.51,cream);
+          const rail=(l,t,x=1.57)=>P(a+k*x,h+t,z+depth*l);
+          near.face(0x527077,[rail(-.25,.24),rail(.25,.24),rail(.25,1.3),rail(-.25,1.3)],-6);
+          for(const j of [-.25,0,.25])near.face(j?0x527077:trim,[
+            rail(j,.24,0),rail(j,.24),rail(j,1.3),rail(j,1.3,0)],j?-6:0);
         }
+        g.solid(P,u+k*w*.48,base,v-k*depth*.32,1.51,step-base+1.13,4.17,0x764f41);
       }
-      for(let j=0;j<4;j++)d.solid(P,u+5.92,height+.62,v+j*3.37-5,3.12,1.37,2.8,stone);
+      for(let j=-1;j<=1;j++){
+        d.solid(P,u-k*w*.24,height+.24,center+j*3.46,3.12,1.32,2.87,iron,0,0xb3b8b0,0,-3);
+        d.solid(P,u+j*3.42,height+.25,center-k*span*.34,2.98,.38,3.53,iron,0,0x34546a,0,-1);
+      }
+      for(const side of sides){
+        near.solid(P,u,height+.24,center+side*(span*.5+.33),w-.81,.65,.19,trim);
+        near.solid(P,u+side*(w*.5-.43),height+.24,center,.19,.65,span+.59,trim);
+      }
+      // The setback is a usable terrace. A narrow planted edge breaks
+      // up the horizontal slab from above without hiding upper windows.
+      const lip=v+k*depth*.5;
+      d.solid(P,u,step+.17,lip,w+.47,.77,.37,trim);
+      for(const side of sides){
+        const offset=u+side*w*.29;
+        near.solid(P,offset,step+.18,lip-k*.95,w*.28,.51,1.18,stone,0,0x475830);
+        near.solid(P,offset,step+.68,lip-k*.95,w*.26,.59,1.07,side>0?0x495c34:0x5b6d39);
+      }
       if(k>0){
-        g.solid(P,u-4,height+4.84,v,1,12,1,0x6a6b6e);
-        d.solid(P,u-4,height+16.84,v,1.13,.6,1.13,0xff5845,9);
-        owner.light=P(u-4,height+17.5,v);
+        const top=height+(east?15:10);
+        g.solid(P,core,height+3.8,center,.68,top-height-3.8,.68,iron);
+        d.solid(P,core,top,center,.96,.53,.96,0xff5845,9);
+        owner.light=P(core,top+.53,center);
         poles.push(owner.light);
       }
       tower();
-      near.solid(P,0,2.53,25.5*k,32,.43,3.7,0x214453);
-      for(let j=-4;j<=4;j++)near.solid(P,j*3.8,0,k*26.95,.45,2.72,.45,stone);
     }
     for(let i=-2;i<=2;i++){
       const [u,,v]=P(i*11,0,-30);stamp(u,v,8,136);
-      d.solid(P,i*11,-.6,-27,8,1,1.78,0x596c32);
+      d.solid(P,i*11,-.6,-27,8,1,1.78,stone,0,0x596c32);
+      near.solid(P,i*11,.39,-27,7.63,i%2?.71:1.1,1.48,i%2?0x485535:0x62713a);
+      if(i%2)near.solid(P,i*11,0,-25.82,5,.48,.53,0x755447);
     }
   }
 }

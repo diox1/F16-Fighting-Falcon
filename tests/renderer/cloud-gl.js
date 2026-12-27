@@ -18,7 +18,7 @@ precision highp float;
 precision highp int;
 #define varying in
 #define texture2D texture
-out vec4 result;
+layout(location=0) out vec4 result;
 #define gl_FragColor result
 `+shader.replace(cutoff,'float raw=1.;');
 }

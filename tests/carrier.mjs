@@ -25,10 +25,54 @@ test('carrier uses three static batches, no lights or external textures',()=>{
     triangles+=g.index.count/3;
     assert.ok(g.boundingSphere.radius>0);
   }
-  assert.ok(triangles<10000);
+  assert.ok(triangles<29000,'close-range fittings fit the deck budget');
   const bounds=new T.Box3().setFromObject(ship);
   assert.ok(bounds.min.y < -carrier.y);
   assert.equal(bounds.max.y,46);
+});
+
+test('deck details and tow tractors use the same static buffers near and far',()=>{
+  const camera=new T.PerspectiveCamera(60,1.5,.15,30000);
+  const indices=ship.children.map(m=>m.geometry.index);
+  function triangles(z,fov=60){
+    camera.position.set(0,15,z);camera.fov=fov;
+    camera.updateProjectionMatrix();camera.updateMatrixWorld();
+    let n=0;
+    for(const [i,m] of ship.children.entries()){
+      const g=m.geometry;
+      m.onBeforeRender(null,null,camera,g,m.material);
+      assert.equal(g.index,indices[i]);
+      assert.equal(g.index.version,0);
+      assert.equal(g.drawRange.start,0);
+      n+=Math.min(g.index.count,g.drawRange.count)/3;
+    }
+    return n;
+  }
+  const close=triangles(30),far=triangles(4000);
+  assert.ok(far<11000,'distant carrier keeps the original silhouette budget');
+  assert.ok(close>far+5000,'close pass resolves the machinery');
+  assert.equal(triangles(2000,12),close,'a zoomed sensor sees the high-detail mesh');
+  assert.equal(triangles(2000),far);
+  assert.equal(triangles(150),close);
+});
+
+test('paint and non-skid share one procedural grain texture without DOM or external assets',()=>{
+  const [metal,paint]=ship.children.map(mesh=>mesh.material);
+  let grain;
+  for(const material of [metal,paint]){
+    const shader={uniforms:{},vertexShader:T.ShaderLib.standard.vertexShader,
+      fragmentShader:T.ShaderLib.standard.fragmentShader};
+    material.onBeforeCompile(shader);
+    assert.ok(shader.vertexShader.includes('vDeck=vec3('));
+    assert.ok(shader.fragmentShader.includes('textureGrad(deckGrain'));
+    assert.equal(shader.uniforms.deckPaint.value,material===paint);
+    const texture=shader.uniforms.deckGrain.value;
+    assert.ok(texture.isDataTexture&&texture.generateMipmaps);
+    assert.equal(texture.minFilter,T.LinearMipmapLinearFilter);
+    assert.ok(texture.image.data.byteLength<=262144);
+    if(grain)assert.equal(texture,grain);
+    grain=texture;
+  }
 });
 
 test('unobstructed 320 × 50 m landing strip is flat at deck level',()=>{

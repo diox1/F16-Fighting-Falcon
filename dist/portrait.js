@@ -44,12 +44,14 @@ export function drawTitleFrame(graphics,scene,plan,dt=0,dispatch=false,orbit={})
 // Track from a second aircraft. Keep the Falcon's center pinned in the
 // title composition while the camera, highlights and background move.
 export function titleShot(){
-  const {f,w,transform}=portrait();
+  const {f,transform,w:formation}=portrait();
+  const w=weather(0);
   const attitude=f.rot.clone(),q=new Quaternion(),axis=position(0,0,1);
   f.title=true;
-  // Crosswind has carried the cloud bank over the left ridge, clear of
-  // the engine and both wingtips in the initial projection.
-  w.startTime=650;
+  // Keep the North Coast lake and original crosswind phase. The bank
+  // sits over the left ridge, with open sky behind the tail.
+  w.startTime=650;w.base=formation.base;w.cloud=formation.cloud;
+  w.sun.set(.46,.89,.31).normalize();
   const shot={angle:0,transform,menu:true};
   let yaw=0,tilt=0,wide=0,seconds=0,dispatchBlend=0,linger=0;
   return {

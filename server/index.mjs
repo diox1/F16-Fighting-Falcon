@@ -2,15 +2,17 @@
 import {createServer} from 'node:http';
 import {randomBytes,randomInt} from 'node:crypto';
 import {isIP} from 'node:net';
-import {createReadStream,readdirSync,statSync} from 'node:fs';
-import {join,resolve,extname} from 'node:path';
+import {createReadStream,readdirSync,statSync,realpathSync,existsSync} from 'node:fs';
+import {join,extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {difficultyNames} from '../dist/difficulty.js';
 import {relief,Match,scenarios,separations,aiRespawns,maxAI} from './simulation.mjs';
 import {createCapacity} from './capacity.mjs';
 import {createAdmission} from './admission.mjs';
 import {frameLine} from './frames.mjs';
 import {visitor,moderation} from './moderation.mjs';
 import {createPresenceTracker} from './presence.mjs';
+import {createUpdates} from './updates.mjs';
 
 const validName=/^[\p{L}\p{M}\p{N} ._'’-]+$/u;
 const token=(length=24)=>randomBytes(length).toString('base64url');
@@ -28,10 +30,11 @@ function configuration(update,previous={}){
   check(mode==='coop'||mode==='teams','Choose co-op or team play');
   check(typeof scenario==='string'&&Object.hasOwn(scenarios,scenario),'Unknown scenario');
   check(separations.includes(separation),'Invalid starting separation');
-  const {aiCount=previous.aiCount??0,aiRespawn=previous.aiRespawn??5}=update;
+  const {aiCount=previous.aiCount??0,aiRespawn=previous.aiRespawn??5,difficulty=previous.difficulty??1}=update;
   check(Number.isInteger(aiCount)&&aiCount>=0&&aiCount<=maxAI,'Select automatic or 1–25 interceptors');
   check(aiRespawns.includes(aiRespawn),'Choose an interceptor respawn interval');
-  return {mode,scenario,separation,aiCount,aiRespawn};
+  check(Number.isInteger(difficulty)&&difficulty>=0&&difficulty<difficultyNames.length,'Choose a pilot difficulty');
+  return {mode,scenario,separation,aiCount,aiRespawn,difficulty};
 }
 async function read(req,limit=2048){
   if(req.headers['content-type']?.split(';')[0]!=='application/json')failure(415,'Expected JSON');
@@ -70,19 +73,21 @@ let survey;
 export function createMultiplayerServer({
   serveStatic=false,dist=fileURLToPath(new URL('../dist/',import.meta.url)),graceMs=15000,maxRooms=32,
   trustProxy=false,origin='',ground=null,pressure=null,admission={},
-  registry,admin:auth,region=()=>'XX',health,emptyMs=35000
+  registry,admin:auth,region=()=>'XX',health,emptyMs=35000,
+  buildId,patchFile=process.env.FALCON_PATCH_FILE
 }={}){
   ground??=(survey??=relief(join(dist,'fjord.bin')));
   const site=serveStatic?files(dist):new Map();
   const rooms=new Map(),sessions=new Map(),limits=new Map();
+  const updates=createUpdates({rooms,dist,buildId,patchFile});
   const presence=createPresenceTracker();
   const monitor=pressure?null:createCapacity();
   const capacity=pressure??(()=>monitor.sample());
   const roomLimit=()=>registry?.getLimit()??maxRooms;
-  const gate=createAdmission({pressure:capacity,
+  const gate=createAdmission({pressure:()=>updates.pending()!==''?{blocked:true}:capacity(),
     full:()=>rooms.size>=roomLimit(),open:openRoom},admission);
   const service=moderation({registry,auth,rooms,remove,closeRoom,write,read,json,limit,
-    pressure:()=>({presence:presence.counts(),capacity:{...capacity(),maxRooms:roomLimit(),queued:gate.queued},health:health?.sample()??{networkAvailable:false}})});
+    pressure:()=>({presence:presence.counts(),update:updates.status(),capacity:{...capacity(),maxRooms:roomLimit(),queued:gate.queued},health:health?.sample()??{networkAvailable:false}})});
   // Fixed-size keys, no arbitrary request strings retained.
   function limit(key,count,period=60000){
     let row=limits.get(key);
@@ -96,11 +101,12 @@ export function createMultiplayerServer({
   // can be found without exposing its roster, flight positions or admin.
   function listing(r){
     const {code,title,phase,mode,scenario,separation}=r;
-    return {code,title,phase,mode,scenario,separation,private:!!r.pin,count:r.players.size};
+    return {code,title,phase,mode,scenario,separation,private:!!r.pin,count:r.players.size,
+      ...(mode==='coop'&&{difficulty:r.difficulty})};
   }
   function describe(r){
-    const {admin,version,match,aiCount,aiRespawn}=r;
-    return {...listing(r),admin,version,match,aiCount,aiRespawn,
+    const {admin,version,match,aiCount,aiRespawn,difficulty}=r;
+    return {...listing(r),admin,version,match,aiCount,aiRespawn,difficulty,
       players:Array.from(r.players.values(),p=>{
         const entry={id:p.id,name:p.name,team:p.team};
         if(r.game)entry.spawn=r.game.actors.get(p.id).spawn;
@@ -126,6 +132,18 @@ export function createMultiplayerServer({
     room.version++;
     for(const p of room.players.values())if(p.stream)write(p,JSON.stringify(snapshot(p))+'\n',true);
   }
+  // An immediate notice on connected streams supplements the browser's
+  // status poll. Never enqueue duplicate frames for backpressured streams.
+  const updateLine=update=>JSON.stringify({type:'update',...update})+'\n';
+  let lastNotice='';
+  function notice(){
+    const update=updates.status();
+    const line=update.phase==='ready'?'':updateLine(update);
+    if(line===lastNotice)return;
+    lastNotice=line;
+    const message=line||updateLine(update);
+    for(const p of sessions.values())if(p.stream)write(p,message);
+  }
   function stream(p,res,compact){
     p.stream?.end();
     health?.event('open');
@@ -143,6 +161,10 @@ export function createMultiplayerServer({
     write(p,JSON.stringify(snapshot(p))+'\n',true);
     if(p.room.game)write(p,frameLine(p.room.game.frame(),compact));
     if(registry)write(p,JSON.stringify({type:'history',messages:registry.history(p.room.code,32,p.team)})+'\n');
+    if(updates.enabled){
+      const update=updates.status();
+      if(update.phase!=='ready')write(p,updateLine(update));
+    }
   }
   function closeRoom(r,reason){
     if(!rooms.delete(r.code))return;
@@ -295,13 +317,20 @@ export function createMultiplayerServer({
       return json(res,200,registry?.getTags()??{});
     }
     if(action==='health'&&method==='GET')return json(res,200,{ok:true});
+    if(action==='update'&&method==='GET'){
+      limit('update:'+ip,900,10000);
+      if(updates.enabled)res.setHeader('X-Falcon-Patching','1');
+      return json(res,200,updates.status());
+    }
     if(action==='list'&&method==='GET'){
       limit('list:'+ip,360);
       return json(res,200,{rooms:Array.from(rooms.values(),listing)});
     }
     if(!(method==='POST'&&actions.has(action)||method==='GET'&&action==='stream'))failure(404,'Unknown action');
     if(action==='create'||action==='join'){
-      const data=access(action,await read(req),ip,registry?visitor(req,res,ip,region):null);
+      const b=await read(req);
+      updates.admit(req.headers['x-falcon-build']);
+      const data=access(action,b,ip,registry?visitor(req,res,ip,region):null);
       return json(res,data.queue?202:200,data);
     }
     if(queueActions.has(action)){
@@ -309,6 +338,7 @@ export function createMultiplayerServer({
       const ticket=req.headers.authorization?.match(/^Bearer (q_[A-Za-z0-9_-]{32})$/)?.[1];
       if(!ticket)failure(401,'Queue ticket required');
       await read(req);
+      if(action==='claim')updates.admit(req.headers['x-falcon-build']);
       const data=gate.request(action,ticket);
       return json(res,!data?204:data.queue?202:200,data);
     }
@@ -336,16 +366,19 @@ export function createMultiplayerServer({
       return json(res,200,{ok:true});
     }
     if(action==='fire'){
-      if(!room.game||b.match!==room.match||!room.game.fire(p.id,b.target,b.life))
-        failure(409,'Wait for a lock and a ready missile');
+      if(!room.game||b.match!==room.match||!room.game.fire(p.id,b.target,b.life,b.pose))
+        failure(409,b.target==='base:bomb'||b.target==='base:missile'?
+          'Check base range, gear and weapon readiness':'Wait for a lock and a ready missile');
       return json(res,204);
     }
+    if(action==='start')updates.admit(req.headers['x-falcon-build']);
     return json(res,200,admin(p,action,b));
   }
   const server=createServer({maxHeaderSize:8192,requestTimeout:10000,headersTimeout:8000},(req,res)=>{
     route(req,res).catch(error=>{
       if(res.headersSent)return res.destroy();
-      json(res,error.status||500,{error:error.status?error.message:'Room unavailable'});
+      json(res,error.status||500,{error:error.status?error.message:'Room unavailable',
+        ...(error.update&&{update:error.update})});
     });
   });
   let last=performance.now(),sweep=0,heartbeat=0;
@@ -362,6 +395,7 @@ export function createMultiplayerServer({
         else if(p.stream&&now>heartbeat)write(p,'\n');
       }
       if(now>heartbeat)heartbeat=now+5000;
+      if(updates.enabled)notice();
       gate.tick();
       for(const [key,row] of limits)if(row.until<=stamp)limits.delete(key);
     }
@@ -391,7 +425,8 @@ export function createMultiplayerServer({
   return server;
 }
 const minStep=dt=>Math.max(0,Math.min(dt,.2));
-if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+// The operator starts the service through the atomic current/ release link.
+if(import.meta.main??(process.argv[1]&&existsSync(process.argv[1])&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url))){
   const host=process.env.HOST||'127.0.0.1',port=Number(process.env.PORT||8787);
   process.umask(0o077);
   const {createRegistry}=await import('./registry.mjs');

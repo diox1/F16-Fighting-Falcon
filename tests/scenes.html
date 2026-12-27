@@ -195,6 +195,7 @@ function render(name){
  if(dash){f.throttle=f.burner=1;f.distance=7800;f.sync()}
  if(['Forming','Cabin boom','Side boom','Echo'].includes(name)){
    f.burner=1;f.throttle=1;f.time=12;f.mach=name==='Forming'?.997:1.01;
+   f.sonicBuild=name==='Forming'?.94:0;
    f.boomAge=name==='Forming'?Infinity:name==='Side boom'?.35:name==='Echo'?.316:.122;
    if(name!=='Echo')view=1;
    if(name==='Side boom')x=.47;

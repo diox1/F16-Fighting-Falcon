@@ -4,6 +4,7 @@ import * as T from './three.module.js';
 import {swiftMissile,longbowMissile,podRocket} from './stores.js';
 import {damageScale} from './payload.js';
 import {droneScale} from './contact.js';
+import {airborne} from './airborne.js';
 
 const tau=Math.PI*2,side=[-1,1];
 const V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z);
@@ -264,7 +265,7 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
-function billows(parent,count,uniforms,glow){
+function billows(parent,count,uniforms,glow,near=false){
   const g=new T.InstancedBufferGeometry(),base=new T.PlaneGeometry(2,2);
   g.index=base.index;g.attributes.position=base.attributes.position;
   const attrs=['origin','tip','style'].map(name=>{
@@ -282,6 +283,7 @@ function billows(parent,count,uniforms,glow){
   obj.frustumCulled=false;obj.renderOrder=glow?9:7;obj.visible=false;
   obj.name=glow?'Motor glare and incandescent debris':'Combustion and spray';
   parent.add(obj);
+  if(!near)airborne(obj);
   let n=0;
   return {
     begin(){n=0},
@@ -348,7 +350,7 @@ void main(){
   gl_FragColor=vec4(mix(dark,lit,ribbon.w),ribbon.z*clamp(body+fine,0.,1.));
   #include <colorspace_fragment>
 }`;
-function ribbons(parent,uniforms){
+function ribbons(parent,uniforms,nearby=false){
   const segments=2048;
   const p=new T.BufferAttribute(new Float32Array(segments*2*3),3).setUsage(T.DynamicDrawUsage);
   const state=new T.BufferAttribute(new Float32Array(segments*2*4),4).setUsage(T.DynamicDrawUsage);
@@ -359,6 +361,7 @@ function ribbons(parent,uniforms){
     toneMapped:false,vertexShader:wakeVertex,fragmentShader:wakeFragment});
   const veil=new T.Mesh(g,mat);
   veil.name='Range smoke';veil.frustumCulled=false;veil.visible=false;veil.renderOrder=6;parent.add(veil);
+  if(!nearby)airborne(veil);
   let n=0,j=0;
   const dir=V(),toward=V(),pos=V(),axis=V(),last=V();
   return {
@@ -451,6 +454,7 @@ function pressureRings(parent,uniforms){
       }`});
   const mesh=new T.Mesh(g,material);
   mesh.name='Blast pressure front';mesh.visible=false;mesh.frustumCulled=false;mesh.renderOrder=5;parent.add(mesh);
+  airborne(mesh);
   let count=0;
   const origin=V(),axis=V(),x=V(),z=V();
   function band(radius,width,type,strength,terrain){
@@ -526,13 +530,14 @@ function breakup(parent,fire,glow,uniforms){
   function trigger(m,time,t,ground,miss=false){
     const p=(miss?m.burst:m.blast).clone();
     const surface=!!(miss||m.id===7||m.groundBlast);
-    const sea=surface&&(miss||m.id===5?p.y<2:!m.tower);
-    const floor=sea?0:ground?.(p.x,p.z)??p.y;
+    const sea=surface&&(miss||m.id===5?p.y<2:!m.tower&&m.surfaceLabel!=='HANGAR'&&m.surfaceLabel!=='CARRIER'&&m.id!==11);
+    const floor=sea?0:m.surfaceLabel==='CARRIER'?p.y:ground?.(p.x,p.z)??p.y;
     const forward=V(0,0,-1);
     if(m.rotation)forward.applyQuaternion(m.rotation);
     // Keep the plume's phase fixed across backward replay seeks.
     const phase=tau*Math.sin(p.x*.18+p.z*.3);
-    const scale=(miss?.49:1)*(surface&&m.id!==5?damageScale(m.loadout?.outer):1);
+    const scale=miss&&m.burstGround&&!m.bombMiss ? .46 :
+      (miss?.49:1)*(surface&&m.id!==5?damageScale(m.loadout?.outer):1);
     const event={p,surface,sea,miss,floor,forward,start:time-t,phase,age:t,scale};
     events.push(event);
     if(events.length>3)events.shift();
@@ -692,7 +697,8 @@ function breakup(parent,fire,glow,uniforms){
     draw(m,time,cam,ground){
       waves.begin();
       const missAge=time-m.burstTime;
-      if(m.bombMiss&&m.burst&&missAge>=0&&missAge<3.25&&previousMiss!==m.burstTime){
+      // Free-flight missile strikes already enter the manual impact list.
+      if((m.bombMiss||m.id===5&&m.burstGround)&&m.burst&&missAge>=0&&missAge<3.25&&previousMiss!==m.burstTime){
         trigger(m,time,missAge,ground,true);
         previousMiss=m.burstTime;
       }
@@ -735,8 +741,8 @@ export function pursuit(landscape,planeScene){
   const uniform={clock:{value:0},eddy:{value:vaporMap()},lightTint:{value:new T.Color()}};
   const plume=billows(landscape,728,uniform,false);
   const flare=billows(landscape,624,uniform,true);
-  const nearby=billows(planeScene,64,uniform,true);
-  const smoke=ribbons(landscape,uniform),closeSmoke=ribbons(planeScene,uniform);
+  const nearby=billows(planeScene,64,uniform,true,true);
+  const smoke=ribbons(landscape,uniform),closeSmoke=ribbons(planeScene,uniform,true);
   const batches=[plume,flare,nearby,smoke,closeSmoke];
   const explosion=breakup(landscape,plume,flare,uniform);
   const target=drone(),missile=rocketModel();
@@ -806,6 +812,24 @@ export function pursuit(landscape,planeScene){
     const entry={model,wake,pool,exhaust,active:true};
     flights.set(r,entry);return entry;
   }
+  // Small course corrections about the simulated path, in the round's
+  // local frame. Age and serial survive replay and network interpolation.
+  // Keep all collision, guidance and server positions authoritative.
+  function trim(model,round,d){
+    const age=round.age||0;
+    if(age<=.04||d>=46)return;
+    const seed=(round.serial>>>0)*2.4;
+    const gain=fade(.04,.43,age)*(1-fade(14,46,d));
+    const t=age*(round.store==='missileHeavy'?.82:round.store==='rocketPod'?1.24:1);
+    const a=4.83*t+seed,b=8.95*t-seed,c=5.96*t-.67*seed,e=12.44*t+seed;
+    const x=.31*Math.sin(a)+.115*Math.sin(b),y=.21*Math.sin(c)+.067*Math.sin(e);
+    model.translateX(gain*x).translateY(gain*y);
+    // Let the nose lead each correction and ease off the roll as the
+    // motor settles. The nozzle, flame and smoke all use this same pose.
+    model.rotateY(-gain*(.008*Math.cos(a)+.005*Math.cos(b)))
+      .rotateX(gain*(.006*Math.cos(c)+.004*Math.cos(e)))
+      .rotateZ(gain*(.105*Math.sin(a-.5)+.17*Math.sin(e)/(1+5*age)));
+  }
   function updateRockets(m,time,cam){
     for(const entry of flights.values())entry.active=false;
     const active=m.manualShots?.length?[...(m.rockets||[]),...m.manualShots]:m.rockets||[];
@@ -824,12 +848,13 @@ export function pursuit(landscape,planeScene){
       if(model.parent!==scene)scene.add(model);
       const s=1+1.143*fade(46,722,d);
       model.scale.setScalar(s);model.position.copy(rocket.pos);model.quaternion.copy(rocket.rot);model.visible=true;
+      trim(model,rocket,d);
       wake.place(model,time);
       const t=rocket.age||0,pulse=.892+.079*Math.sin(t*118)+.029*Math.cos(t*67);
       const flame=(1-.27*fade(.134,1.71,t))*pulse;
-      p.set(0,0,exhaust*s).applyQuaternion(rocket.rot).add(rocket.pos);
+      p.set(0,0,exhaust*s).applyQuaternion(model.quaternion).add(model.position);
       const motor=pool===pod?.54:pool===long?1.1:1;
-      tail.set(0,0,(exhaust+.09+4.77*flame*motor)*s).applyQuaternion(rocket.rot).add(rocket.pos);
+      tail.set(0,0,(exhaust+.09+4.77*flame*motor)*s).applyQuaternion(model.quaternion).add(model.position);
       layer.add(p,(.346*s+d*.00158)*motor,1.62*flame,1,.63,.143,1,tail);
       layer.add(p,(.76*s+d*.00362)*motor,.93*flame,1,.401,.061);
       layer.add(p,(.37*s+d*.00181)*motor,1.443*flame,1,.901,.56);
@@ -847,7 +872,7 @@ export function pursuit(landscape,planeScene){
     }
   }
   return (f,m,dt,cam,w)=>{
-    if(!m||!m.sandbox&&!m.manualShots?.length&&!m.impacts?.length&&![3,5,7].includes(m.id)){
+    if(!m||!m.sandbox&&!m.manualShots?.length&&!m.impacts?.length&&![3,5,7,9,10,11].includes(m.id)){
       if(owner){reset();owner=null}
       return;
     }
@@ -859,7 +884,7 @@ export function pursuit(landscape,planeScene){
     c.copy(w.ambient).multiplyScalar(.529);
     c.r+=.443+.19*w.sunlight.r;c.g+=.445+.197*w.sunlight.g;c.b+=.453+.206*w.sunlight.b;
     for(const layer of batches)layer.begin();
-    if(m.id===7||m.id===0&&!m.sandbox){
+    if(m.id===7||m.id>=9||m.id===0&&!m.sandbox){
       target.visible=false;
     }else{
       updateTarget(m,time,cam,f.pos);
@@ -868,7 +893,7 @@ export function pursuit(landscape,planeScene){
     updateRockets(m,time,cam);
     // A self-destruct has a single brief flash, no aircraft debris.
     const age=time-m.burstTime;
-    if(!m.bombMiss&&m.burst&&age>=0&&age<1.3){
+    if(!m.bombMiss&&!m.burstGround&&m.burst&&age>=0&&age<1.3){
       const flash=Math.exp(-age*13);
       flare.add(m.burst,18+59*age,1.55*flash,1,.8,.42);
       flare.add(m.burst,79+94*age,.64*flash,1,.57,.2,3);

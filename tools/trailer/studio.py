@@ -13,6 +13,9 @@ page = """<!doctype html><html><meta charset=utf-8><meta name=key content="%s"><
 body{margin:0;background:#050b10;color:white;font:15px system-ui}canvas{width:100vw;height:100vh;display:block;object-fit:contain}canvas[hidden]{display:none}output{position:fixed;bottom:8px;left:16px;white-space:pre-wrap;background:#111b;padding:4px}
 </style><base href="/dist/"><canvas id=scene></canvas><canvas hidden id=logo></canvas><output>Preparing the North Coast</output><aside hidden id="telemetry"><pre id="perfData"></pre></aside>
 <script type=module src="/tools/trailer/studio.js"></script></html>""" % KEY
+NORTHSTAR = os.environ.get('NORTHSTAR') == '1'
+if NORTHSTAR:
+    page=page.replace('trailer/studio.js','trailer/northstar.js')
 def log(line):
     with (OUT/'director.log').open('a') as f:
         print(datetime.now().isoformat(timespec='seconds'),line,file=f,flush=True)
@@ -39,6 +42,10 @@ class Studio(BaseHTTPRequestHandler):
         if path=='/dist/visuals.js':
             # Allow sub-ten-metre chase rigs without suppressing the hero aircraft.
             data=data.replace(b'return {draw,resize,camera,stats,',b'return {landscape,planeScene,draw,resize,camera,stats,').replace(b"input.weaponCamera.phase!=='return'||camera.position.distanceTo(f.pos)<10",b"input.weaponCamera.phase!=='return'")
+        if NORTHSTAR and path=='/dist/sensor.js':
+            # Capture the actual pod every frame at delivery resolution.
+            data=data.replace(b'pod?[384,576,768][quality]', b'pod?1920').replace(b'pod?[15,24,30][quality]', b'pod?60')
+            data=data.replace(b'const size=Math.round(tall?',b'const size=Math.round(.98*H)||Math.round(tall?')
         self.send(data,'text/javascript' if p.suffix=='.js' else mimetypes.guess_type(str(p))[0] or 'application/octet-stream')
     def do_POST(self):
         if self.headers.get('Host')!=HOST or self.headers.get('Origin')!='http://'+HOST or self.headers.get('X-Studio')!=KEY:return self.send_error(403)
@@ -50,7 +57,7 @@ class Studio(BaseHTTPRequestHandler):
             log(data[:2048].decode('utf-8','replace'))
             return self.send()
         match=re.fullmatch(r'/(frames|review)/([0-9]{4})\.jpg',self.path)
-        if not match or int(match[2])>=1800 or data[:2]!=b'\xff\xd8' or data[-2:]!=b'\xff\xd9':return self.send_error(400)
+        if not match or int(match[2])>=(3600 if NORTHSTAR else 1800) or data[:2]!=b'\xff\xd8' or data[-2:]!=b'\xff\xd9':return self.send_error(400)
         (OUT/match[1]/(match[2]+'.jpg')).write_bytes(data)
         self.send()
 
@@ -87,7 +94,7 @@ if __name__=='__main__':
             (OUT/sub).mkdir(parents=True, exist_ok=True)
         with ThreadingHTTPServer(('127.0.0.1',8763),Studio) as server:
             log('Studio online')
-            print(f'Open http://{HOST}/ for previews, or /?job=render for all 1,800 frames.',flush=True)
+            print(f'Open http://{HOST}/ for previews, or /?job=render for all {3600 if NORTHSTAR else 1800:,} frames.',flush=True)
             print(f'Writing to {OUT.resolve()}',flush=True)
             try: server.serve_forever()
             except KeyboardInterrupt: pass

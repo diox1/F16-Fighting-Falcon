@@ -137,3 +137,38 @@ test('human pilots can acquire and fire during the initial awareness interval',(
   assert.equal(pilot.lock,1);
   assert.ok(game.fire(pilot.id,npc.id,pilot.life));
 });
+
+test('higher skill settles the sight and fires sooner without skipping spawn protection',()=>{
+  function intercept(difficulty){
+    const game=new Match({...room(4000),difficulty},()=>0),[pilot,npc]=game.actors.values();
+    // The same stationary contact and the server's normal 20 Hz tick.
+    for(let i=0;i<300&&!game.shots.length;i++){
+      update(game,pilot);game.step(.05);
+      if(game.time<=8)assert.equal(npc.lock,0);
+      assert.ok(Math.abs(npc.turn)<=.38);
+    }
+    const [shot]=game.shots;
+    assert.equal(shot?.from,npc.id);
+    return {time:game.time,cooldown:npc.cooldown,error:Math.hypot(...shot.lead)/Math.hypot(...shot.mark.map((x,i)=>x-shot.origin[i]))};
+  }
+  const runs=[0,1,2,3].map(intercept);
+  assert.deepEqual(intercept(undefined),runs[1]);
+  for(const key of ['time','cooldown','error'])
+    for(let i=1;i<runs.length;i++)assert.ok(runs[i][key]<runs[i-1][key],key+' should fall with skill');
+});
+
+test('difficulty changes evasive reaction while the pilot keeps the same lock and reload',()=>{
+  const runs=[0,1,2,3].map(difficulty=>{
+    const game=new Match({...room(2000),difficulty},()=>0),[pilot,npc]=game.actors.values();
+    for(let i=0;i<17;i++){update(game,pilot);game.step(.05)}
+    assert.equal(pilot.lock,1);
+    assert.ok(game.fire(pilot.id,npc.id,pilot.life));
+    assert.equal(pilot.cooldown,3);
+    const delay=npc.breakAt-game.time;
+    for(let i=0;i<26;i++){update(game,pilot);game.step(.05)}
+    return {delay,survived:npc.alive};
+  });
+  for(let i=1;i<runs.length;i++)assert.ok(runs[i].delay<runs[i-1].delay);
+  assert.equal(runs[0].survived,false);
+  assert.equal(runs[3].survived,true);
+});

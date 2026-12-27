@@ -78,3 +78,24 @@ sh tools/trailer/encode.sh
 ```
 
 The encoder checks the 1,800 JPEGs for missing frames, incomplete files and unexpected consecutive duplicates. It combines them with `mix.wav` and prints the resulting stream details. The output is `F-16 Fighting Falcon - Official Trailer.mp4` with 1080p60 H.264 video and stereo AAC audio.
+
+## Northstar / one-minute edit
+
+For the longer edit, choose a fresh output directory and opt in before starting the director. The default 30-second timeline stays available.
+
+```sh
+export FALCON_TRAILER_DIR="$HOME/falcon-northstar"
+NORTHSTAR=1 python3 tools/trailer/studio.py
+```
+
+Open the [preview](http://127.0.0.1:8763/) and then [capture all 3,600 frames](http://127.0.0.1:8763/?job=render). Allow at least 5 GB. To divide the capture into shorter sessions, select shots using the `clip` parameter. The sequence is `sunrise,burn,compression,storm,cross,dogfight,glacier,sensor,night,cockpit,pass,ident`. The pod shot uses the actual Deep Freeze instrument, with a higher-resolution capture and its strips reframed for 16:9. The last eight seconds use a separate 3D logo camera.
+
+The instrumental master is a separate production asset. Place the original 60-second stereo cue in the capture directory as `First Light.wav`. Use the dry cue, since the mixer applies the dialogue-free level automation itself. The sound-effects pass can also run by itself. In another terminal with the same environment, run the following from the game root.
+
+```sh
+python3 tools/trailer/northstar-sfx.py --out-dir "$FALCON_TRAILER_DIR"
+python3 tools/trailer/northstar-mix.py "$FALCON_TRAILER_DIR" "$FALCON_TRAILER_DIR"
+sh tools/trailer/northstar-encode.sh "$FALCON_TRAILER_DIR" "$FALCON_TRAILER_DIR"
+```
+
+The encoder checks frame continuity and writes a 1080p60 master and a smaller H.264 copy, both with stereo AAC audio and a fast-start MP4 index.

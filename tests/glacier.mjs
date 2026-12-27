@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Scene,PerspectiveCamera} from '../dist/three.module.js';
-import {Flight} from '../dist/flight.js';
+import {Flight,position} from '../dist/flight.js';
 import {missions,sortie,tick} from '../dist/missions.js';
 import {attach} from '../dist/payload.js';
 import {reloadWeapons} from '../dist/reload.js';
@@ -28,26 +28,71 @@ function chase(start,ground=()=>0){
   return {f,m,calls,step};
 }
 
-test('a completed trace cannot start a lock or a break before the pilot reaches halfway',()=>{
-  const {f,m,step,calls}=chase(length/2-500);
-  m.tracking=80;
-  for(let i=0;i<300&&m.advance<length/2+480;i++){
-    m.action=true;step(1/30);
-    assert.equal(m.phase,0);assert.equal(m.aim,0);
-    assert.ok(!m.ready&&!m.button&&!m.shots&&m.breakAge>10);
-  }
+test('weapons are live at entry and the first partial lock provokes a break',()=>{
+  const {f,m,step,calls}=chase(790);
   let partial=false;
   for(let i=0;i<120&&!m.ready;i++){
     step(1/30);
     if(m.breakAge<.5&&!m.ready&&m.aim>0&&m.aim<1)partial=true;
   }
-  assert.ok(!f.failure&&partial&&m.ready&&m.station>=length/2);
+  assert.ok(!f.failure&&partial&&m.ready&&m.station<1000&&f.time<2);
   assert.deepEqual(calls.filter(k=>k==='locked'),['locked']);
+  m.action=true;step(1/30);
+  assert.equal(m.shots,1);
+  assert.ok(m.rockets[0].trace<.05&&m.tracking<2);
+});
+
+test('the same spread of sight errors gives a narrow early opportunity and a forgiving exit',()=>{
+  // Sample the same 15 nose directions on each leg. The missile must
+  // actually cross the drone, with no scripted hit or time gate.
+  const forward=position(0,0,-1);
+  function hits(start){
+    let count=0;
+    const d=direction(start);
+    for(const x of [-.1,-.05,0,.05,.1])for(const y of [-1/15,0,1/15]){
+      const ground=()=>0;
+      const f=new Flight(missions[5].start,ground,ground),m=sortie(5);
+      attach(f,m);
+      along(start,m.target);m.advance=start;m.pilot.heading=Math.atan2(d.x,-d.z);
+      for(let i=0;i<180&&!m.burst&&!m.blast;i++){
+        f.time+=1/30;
+        along(m.advance-730,f.pos);
+        f.forward.subVectors(m.target,f.pos).normalize();
+        if(m.ready){
+          m.action=true;
+          f.forward.x-=d.z*x;f.forward.z+=d.x*x;f.forward.y+=y;
+        }
+        f.rot.setFromUnitVectors(forward,f.forward.normalize());f.sync();
+        tick(f,m,1/30,ground,ground,ground);
+      }
+      assert.equal(m.shots,1);
+      if(m.droneKill)count++;
+    }
+    return count;
+  }
+  const opening=hits(790),middle=hits(21000),exit=hits(33700);
+  assert.ok(opening>0&&opening<4&&opening<middle&&middle<exit&&exit>=12,
+    'hits across three identical aim sweeps: '+[opening,middle,exit].join(', '));
+});
+
+test('a high-speed dive wakes the reserve, which decays as the player falls back',()=>{
+  const {f,m,step}=chase(790);
+  const dt=1/60;
+  let station=0,peak=0,minimum=Infinity;
+  for(let i=0;i<15/dt;i++){
+    f.speed=i<2/dt?790:190;
+    step(dt,m.advance-station);
+    station+=f.speed*dt;
+    minimum=Math.min(minimum,m.advance-station);
+    peak=Math.max(peak,m.speed);
+  }
+  assert.ok(!f.failure&&!m.blast);
+  assert.ok(peak>1700&&minimum>300,'reserve needs to outrun a dive without a pass');
+  assert.ok(m.speed<210&&m.advance-station<2500,'the drone must give a slower pursuer a chance to recover');
 });
 
 test('launch starts a faster evasive pull and repeated presses cannot skip cooldown',()=>{
-  const {f,m,step}=chase(22000),control=chase(22000);
-  m.tracking=control.m.tracking=80;
+  const {f,m,step}=chase(3400),control=chase(3400);
   const dt=1/60;
   for(let i=0;i<180&&!m.ready;i++){step(dt);control.step(dt)}
   assert.ok(m.ready&&control.m.ready);

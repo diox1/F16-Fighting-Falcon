@@ -1,8 +1,14 @@
 import {clamp,FT} from './flight.js';
 const $=id=>document.getElementById(id);
 const stamp=t=>Math.floor(t/60)+':'+(Math.floor(t)%60).toString().padStart(2,'0')+'.'+Math.floor(t*10)%10;
-const events={'Mach 1':'boom',Miss:'airBurst',Hit:'splashDrone',Launch:'missile',Release:'storeRelease',Impact:'impact',Flameout:'flameout',Relight:'relight'};
+const events={'Mach 1':'boom',Miss:'airBurst',Hit:'splashDrone',Launch:'missile',Release:'storeRelease',Impact:'impact',Flameout:'flameout',Relight:'relight',Canopy:'canopyOpen'};
 const cameras=[4,0,1,2],labels=['Orbit','Chase','Cockpit','Wide'];
+function recoveryReadout(r){
+  if(r.status==='safe')return 'Safe landing   ·   Beacon transmitting';
+  if(r.status==='lost')return 'Pilot lost   ·   '+r.reason;
+  const stage=r.deploy===1?'Gliding':r.deploy?'Deploying':'Ejecting';
+  return stage+'   ·   '+Math.round(r.agl*FT).toLocaleString('en-US')+' FT AGL';
+}
 export function flightReview(tape,graphics,sound){
   const root=$('replay'),playhead=$('playhead'),play=$('playTape'),frame=$('world');
   const input={orbitX:0,orbitY:0,range:1,seek:false,replay:true,trace:tape.trace};
@@ -25,17 +31,30 @@ export function flightReview(tape,graphics,sound){
     graphics.draw(f,m,input,dt,view,w,flash);
     if(playing&&!f.crashed)sound.update(dt,{...f,storm:w.storm*clamp((4000-f.alt)/1100),rain:w.rain,mist:w.mist,cockpit:view===1,paused:false});
     else if(f.crashed)sound.update(.02,{paused:true});
+    const pilot=m.rescue;
+    if(playing&&pilot&&dt>0){
+      // Cues follow the recorded clock. A paused seek, still export or
+      // jump to a bookmark must never retrigger the ejection sequence.
+      const pulse=(t,delay,period)=>t>=delay&&(t-delay)%period<dt;
+      if(pilot.status==='descending'&&pulse(pilot.time,.24,.48))sound.play('canopyAir',pilot.deploy,pilot.bank);
+      if(pilot.status==='safe'&&pulse(pilot.elapsed,.3,1.2))sound.play('rescueBeacon');
+    }
     playhead.value=now-tape.start;
     setText('tapeClock',stamp(now));
-    setText('readout','M '+f.mach.toFixed(2)+'   ·   '+Math.round(f.alt*FT).toLocaleString('en-US')+' FT   ·   '+f.g.toFixed(1)+' G');
-    setText('angleName',f.crashed?'Impact':labels[angle]);
+    setText('readout',pilot?recoveryReadout(pilot):'M '+f.mach.toFixed(2)+'   ·   '+Math.round(f.alt*FT).toLocaleString('en-US')+' FT   ·   '+f.g.toFixed(1)+' G');
+    setText('angleName',pilot?'Recovery':f.crashed?'Impact':labels[angle]);
+    $('tapeCamera').disabled=!!f.crashed;
     setText('dragHint',f.crashed?'':angle===0?'Drag to orbit':angle===2?'Drag to look around':'Drag for orbit');
   }
   function update(time){
     if(!playing)return;
     const old=now;
     now=Math.min(tape.end,now+clamp((time-last)/1000,0,.1)*rate);last=time;
-    for(const event of bookmarks)if(old<event.t&&now>=event.t&&events[event.name])sound.play(events[event.name]);
+    for(const event of bookmarks)if(old<event.t&&now>=event.t){
+      if(event.name==='Ejection'){sound.play('impact');sound.play('seatRelease')}
+      else if(event.name==='Safe landing'||event.name==='Pilot lost')sound.play('pilotLanding',event.name==='Safe landing');
+      else if(events[event.name])sound.play(events[event.name]);
+    }
     draw(now-old);
     if(now>=tape.end)stop();else raf=requestAnimationFrame(update);
   }
@@ -66,7 +85,7 @@ export function flightReview(tape,graphics,sound){
     // Read the freshly rendered drawing buffer synchronously. No need to
     // enable preserveDrawingBuffer on every frame of every flight.
     stop();draw();
-    const title='F-16-Fighting-Falcon-'+now.toFixed(2)+'s-'+labels[angle]+'.png';
+    const title='F-16-Fighting-Falcon-'+now.toFixed(2)+'s-'+$('angleName').textContent+'.png';
     frame.toBlob(blob=>{
       if(!blob){setText('dragHint','Photo unavailable');return}
       const a=document.createElement('a');
@@ -143,7 +162,9 @@ export function flightReview(tape,graphics,sound){
       b.onclick=()=>seek(event.t-.38);marks.appendChild(b);
     }
     marks.scrollLeft=marks.scrollWidth;
-    stop();now=Math.max(tape.start,tape.end-8);setView(0);
+    const ejection=bookmarks.find(e=>e.name==='Ejection');
+    const start=ejection?ejection.t-1.5:tape.sample(tape.start)?.op.rescue?tape.start:tape.end-8;
+    stop();now=Math.max(tape.start,start);setView(0);
     play.focus({preventScroll:true});
     if(tape.end-tape.start>.5)toggle();
   };

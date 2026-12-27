@@ -68,6 +68,35 @@ test('individuals and distant groves have irregular spacing and matching evergre
   assert.ok(Math.abs(near.tone-far.tone)<.02);
 });
 
+test('wind-cut firs favour exposed slopes while alder stands favour sheltered ground',()=>{
+  const [trees]=view(3800,ground(3800,1100)+160,1100);
+  const steep={count:0,firs:0,alder:0},low={count:0,firs:0,alder:0};
+  for(let i=0;i<trees.length;i+=10){
+    const y=trees[i+1],grade=trees[i+8]**2+trees[i+9]**2,species=trees[i+5];
+    const habitat=grade>1.55||y>650?steep:grade<.3&&y<230?low:null;
+    if(!habitat)continue;
+    habitat.count++;
+    if(species===2||species===3)habitat.firs++;
+    if(species>=6)habitat.alder++;
+  }
+  assert.ok(steep.count>1000&&low.count>1000);
+  assert.ok(steep.firs/steep.count>2*low.firs/low.count);
+  assert.ok(low.alder/low.count>steep.alder/steep.count+.04);
+});
+
+test('front, side and overhead views have separate gutters and keep a fixed crown height',()=>{
+  const {uniforms}=scene.getObjectByName('Coastal forest').material;
+  const {width,height,data}=uniforms.firs.value.image;
+  for(const y of [0,255,256,511,512,height-1]){
+    for(let x=0;x<width;x++)assert.equal(data[(x+y*width)*4+3],0,'overlapping atlas row');
+  }
+  for(const name of ['Coastal forest','Distant groves']){
+    const {vertexShader,fragmentShader}=scene.getObjectByName(name).material;
+    assert.doesNotMatch(vertexShader,/\b[hw]\s*\*=.*fade/);
+    assert.match(fragmentShader,/tree\.a\s*<\s*threshold/);
+  }
+});
+
 test('returning to a stand after a quality change and cache rebuild repeats every tree',()=>{
   const y=ground(3800,1100)+160;
   const original=view(3800,y,1100,1);

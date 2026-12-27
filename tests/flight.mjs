@@ -74,7 +74,7 @@ test('Sound Barrier takes off, retracts gear and holds Mach 1 above 10,000 ft',(
   const {f,m,calls}=mission(1,f=>f.alt*FT<10000?climbOut(f):{burner:1,level:1},120);
   assert.ok(calls.includes('airborne')&&!f.grounded&&f.gear===0);
   assert.ok(!calls.includes('gearDown'),'Do not request gear down on climb-out');
-  assert.ok(f.alt*FT>=10000&&f.mach>=1&&m.hold>=2&&Math.abs(f.elevation)<8*RAD);
+  assert.ok(f.alt*FT>=10000&&f.mach>=1&&m.hold>=8&&Math.abs(f.elevation)<8*RAD);
   assert.equal(calls.filter(n=>n==='boom').length,1);
   assert.ok(f.boomAge>=1.85);
 });
@@ -102,7 +102,7 @@ test('Visual Contact closes on the moving aircraft and holds it for five seconds
     low=Math.min(low,f.heading);high=Math.max(high,f.heading);
     return {...follow(f,m.target),throttle:f.pos.distanceTo(m.target)<NM&&f.lever>.52?-1:0};
   },120);
-  assert.ok(m.lock>=5&&f.pos.distanceTo(m.target)<.8*NM);
+  assert.ok(m.silhouette&&m.lock>=5&&f.pos.distanceTo(m.target)<.8*NM);
   assert.ok(m.target.x< -22000&&high-low>35*RAD);
 });
 const align=(f,m)=>unit(2.7*(clamp((m.target.x-f.pos.x)*.001,-.15,.15)-f.heading));
@@ -355,4 +355,30 @@ test('afterburner can cross Mach 1 in level flight but loses speed under a hard 
   const straight=run(1),turn=run(5.8);
   assert.ok(straight.mach>1&&straight.boomAge<1);
   assert.ok(turn.speed<335&&turn.boomAge===Infinity);
+});
+
+test('compression gathers for several seconds, then releases once at Mach 1',()=>{
+  for(const rate of [30,60,120,240]){
+    for(const altitude of [140,3900,9000,13400]){
+      let booms=0,first,peak=0,steady=0;
+      const f=new Flight({pos:[0,altitude,0],speed:230,throttle:1},()=>-20,name=>{if(name==='boom')booms++});
+      while(f.time<11&&!booms){
+        f.step(1/rate,{burner:1,level:1},false);
+        if(f.sonicBuild>.1)first??=f.time;
+        if(f.sonicBuild>.15&&f.sonicBuild<.82)steady+=1/rate;
+        peak=Math.max(peak,f.sonicBuild);
+      }
+      assert.equal(booms,1);
+      assert.equal(f.sonicBuild,0);
+      assert.ok(f.time-first>=2.7&&f.time-first<5.5&&steady>1.4&&peak>.96,JSON.stringify({rate,altitude,first,peak,steady}));
+    }
+  }
+});
+test('braking before the crossing disperses the cone and a subsonic cruise stays clear',()=>{
+  const f=new Flight(locations[4].start,()=>-20,()=>{});
+  for(let i=0;i<240;i++)f.step(1/120,{burner:1,level:1},false);
+  assert.ok(f.sonicBuild>.45);
+  for(let i=0;i<300;i++)f.step(1/120,{brake:1,level:1},false);
+  assert.equal(f.boomAge,Infinity);
+  assert.equal(f.sonicBuild,0);
 });

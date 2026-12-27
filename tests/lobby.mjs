@@ -97,17 +97,29 @@ test('co-op creation offers every AI setting and keeps an explicit zero through 
   await ui.click('create');
   assert.deepEqual(ui.controls.aiCount.choices.map(Number),Array.from({length:26},(_,i)=>i));
   assert.deepEqual(ui.controls.aiRespawn.choices.map(Number),[0,3,5,10,15,30,60,120]);
+  assert.deepEqual(ui.controls.difficulty.choices,['0','1','2','3']);
+  assert.deepEqual([...ui.html.matchAll(/<option [^>]*>(Easy|Medium|Hard|Certain Death)<\/option>/g)].map(m=>m[1]),
+    ['Easy','Medium','Hard','Certain Death']);
+  assert.equal(ui.controls.difficulty.value,'1');
   assert.equal(ui.controls.aiCount.value,'0');assert.equal(ui.controls.aiRespawn.value,'5');
   assert.match(ui.html,/One AI opponent per pilot/);
   await ui.change('aiCount',25);await ui.change('aiRespawn',0);
   assert.match(ui.el('coopHint').textContent,/25 AI opponents\. Defeat all AI opponents to win/);
+  await ui.change('difficulty',0);
+  assert.match(ui.el('coopHint').textContent,/react slowly/);
   await ui.change('mode','teams');assert.ok(ui.el('coopOptions').hidden);
+  assert.equal(ui.el('battleRules').hidden,false);
+  assert.match(ui.html,/40 points/);assert.match(ui.html,/15<\/b> Bombs destroy a base/);
   await ui.change('mode','coop');assert.equal(ui.el('coopOptions').hidden,false);
+  assert.equal(ui.el('battleRules').hidden,true);
   ui.el('callSign').value='Pilot';ui.el('roomName').value='Coast patrol';ui.el('roomPrivate').checked=true;
   ui.el('roomPanel').onsubmit({preventDefault(){}});await settle();
   const request=JSON.parse(ui.calls.find(c=>c.path==='create').body);
   assert.equal(request.aiCount,25);assert.equal(request.aiRespawn,0);assert.equal(request.private,true);
+  assert.equal(request.difficulty,0);
+  assert.match(ui.html,/Co-op vs AI · Easy/);
   await ui.click('cancel');
+  assert.equal(ui.controls.difficulty.value,'0');
   assert.equal(ui.controls.aiCount.value,'25');assert.equal(ui.controls.aiRespawn.value,'0');
   assert.match(ui.html,/Defeat all AI opponents to win/);
   assert.match(ui.html,/id="roomPrivate" type="checkbox" checked/);
@@ -119,7 +131,7 @@ test('the lobby shows the automatic count, sends numeric admin edits and hides A
   const ui=await lobby(t,()=>{
     version++;
     return admitted({players:roster,version,aiCount:version===1?0:12,aiRespawn:version<3?5:0,
-      mode:version===4?'teams':'coop'});
+      difficulty:version<4?1:3,mode:version===5?'teams':'coop'});
   });
   assert.match(ui.html,/AI interceptors · 2/);
   assert.equal(ui.controls.aiCount.disabled,false);
@@ -128,21 +140,51 @@ test('the lobby shows the automatic count, sends numeric admin edits and hides A
   assert.match(ui.html,/AI interceptors · 12/);
   await ui.change('aiRespawn',0);
   assert.match(ui.html,/Defeat all AI opponents to win/);
+  ui.controls.difficulty.focus();
+  await ui.change('difficulty',3);
+  assert.equal(document.activeElement,ui.controls.difficulty);
+  assert.equal(ui.controls.difficulty.value,'3');
+  assert.match(ui.html,/evade aggressively/);
   await ui.change('mode','teams');
+  assert.equal(ui.controls.difficulty,undefined);
   assert.equal(ui.controls.aiRespawn,undefined);assert.equal(ui.controls.aiCount,undefined);
   assert.deepEqual(ui.calls.filter(c=>c.path==='configure').map(c=>JSON.parse(c.body)),
-    [{aiCount:12},{aiRespawn:0},{mode:'teams'}]);
+    [{aiCount:12},{aiRespawn:0},{difficulty:3},{mode:'teams'}]);
+});
+
+test('a rejected difficulty change leaves the host on the last accepted tier',async t=>{
+  const ui=await lobby(t,path=>path==='configure'
+    ?Response.json({error:'Flight already started'},{status:409}):admitted({difficulty:0}));
+  await ui.change('difficulty',3);
+  assert.equal(ui.controls.difficulty.value,'0');
+  assert.equal(ui.el('roomMessage').textContent,'Flight already started');
 });
 
 test('guests see read-only AI settings and teams omit them from creation requests',async t=>{
-  const ui=await lobby(t,()=>admitted({admin:'another',aiCount:4,aiRespawn:120}));
+  const ui=await lobby(t,()=>admitted({admin:'another',aiCount:4,aiRespawn:120,difficulty:2}));
+  assert.equal(ui.controls.difficulty.value,'2');
+  assert.ok(ui.controls.difficulty.disabled);
   assert.ok(ui.controls.aiCount.disabled&&ui.controls.aiRespawn.disabled);
   await ui.change('aiRespawn',0);
+  await ui.change('difficulty',0);
   assert.ok(!ui.calls.some(c=>c.path==='configure'));
   await ui.net.leave();
-  await ui.net.create('Lead',{title:'Patrol',mode:'teams',aiCount:5,aiRespawn:0});
+  await ui.net.create('Lead',{title:'Patrol',mode:'teams',aiCount:5,aiRespawn:0,difficulty:3});
   const body=JSON.parse(ui.calls.filter(c=>c.path==='create').at(-1).body);
   assert.equal('aiCount' in body,false);assert.equal('aiRespawn' in body,false);
+  assert.equal('difficulty' in body,false);
+});
+
+test('pilots can check difficulty before joining and older rooms default to Medium',async t=>{
+  const room={title:'Patrol',code:'ABC123',mode:'coop',scenario:'sea',separation:4000,count:1};
+  const ui=await lobby(t,null,()=>Response.json({rooms:[room]}));
+  assert.match(ui.roomsHtml,/Co-op vs AI · Medium/);
+  room.difficulty=3;
+  await ui.advance(10000);
+  assert.match(ui.roomsHtml,/Co-op vs AI · Certain Death/);
+  const row=ui.el('rooms').querySelectorAll()[0];
+  ui.el('roomPanel').onclick({target:{closest:()=>row}});
+  assert.match(ui.html,/Co-op vs AI · Certain Death/);
 });
 
 test('only the optional compact victory flag sets won, including a final frame with the same time',async t=>{
@@ -175,6 +217,7 @@ test('new servers default to 8 km and expose all six starting distances',async t
   assert.match(ui.html,/value="8000" selected>8 km/);
   await ui.net.create('Lead',{title:'Patrol'});
   assert.equal(JSON.parse(ui.calls.find(c=>c.path==='create').body).separation,8000);
+  assert.equal(JSON.parse(ui.calls.find(c=>c.path==='create').body).difficulty,1);
   // An existing room's explicit distance takes precedence over the default.
   assert.match(ui.html,/value="4000" selected>4 km/);
   await ui.net.leave();

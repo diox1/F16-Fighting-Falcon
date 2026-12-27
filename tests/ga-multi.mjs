@@ -80,6 +80,18 @@ test('real lobby and compact stream count accepted admissions and one outcome pe
   assert.doesNotMatch(JSON.stringify(events),/PRIVXX|secret|5791|1234567|https/i);
 });
 
+test('the same end frame gives each pilot the correct result without sending teams or names',()=>{
+  const log=[],tracker=roomEvents((name,values)=>log.push({name,...values}));
+  const playing={...room,match,mode:'teams',phase:'playing'};
+  const frame={match,time:190,won:true,battle:{winner:'red'}};
+  tracker.room(playing,id);
+  tracker.frame(frame);tracker.frame(frame);
+  tracker.room({...playing,match:match+1,players:[{id,team:'red'}]},id);
+  tracker.frame({...frame,match:match+1});
+  assert.deepEqual(log.filter(e=>e.name==='room_round_end').map(e=>e.room_result),['defeat','victory']);
+  assert.doesNotMatch(JSON.stringify(log),/secret|1234567|red|blue/i);
+});
+
 test('queue polling and interrupted streams emit only changes and coarse timing',t=>{
   t.mock.timers.enable({apis:['Date'],now:5000});
   const events=[],tracker=roomEvents((name,values)=>events.push({name,...values}));

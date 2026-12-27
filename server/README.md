@@ -2,6 +2,8 @@
 
 Run **one Node 24 process** with the matching `server/` and `dist/` directories. It uses built-in modules, including `node:sqlite`. Even an API-only process reads `dist/fjord.bin` at startup. All requests for a room must reach the same process.
 
+For queued updates that let active matches finish, see [Updating between multiplayer matches](patching.md).
+
 ## Local trial
 
 From the game project directory, run `node server/index.mjs --static`. Open <http://127.0.0.1:8787/> in two tabs with different pilot names. Check readiness with `curl -fsS http://127.0.0.1:8787/multiplayer/health`. Expect `{"ok":true}`. Stop with Ctrl+C or SIGTERM.
@@ -121,13 +123,43 @@ Send `POST /admin/api/feedback` with the session's `X-Falcon-CSRF` header, the n
 
 ## Rooms and controls
 
-- Up to ten pilots can join a lobby. Private rooms remain listed. Joining requires the four-digit PIN or the invite link. Only the room host receives the PIN in room snapshots. The host sets the starting scenario, separation and teams before launching.
-- **Co-op vs AI** supports solo play. Auto creates one interceptor per human at launch, or the host can choose 1–25. AI respawn is 5 seconds by default, with 3, 10, 15, 30, 60 and 120 seconds also available. Choose **Off** to win by eliminating all interceptors. The lobby returns eight seconds after victory. Human pilots respawn after five seconds.
-- **Red vs Blue** requires a pilot on each side. Drag pilots between teams or use the Move buttons. If either team empties during flight, the match returns to the lobby.
-- **Y** switches targets online. Hold a target in sight until locked and press **Space** to fire. On a standard gamepad use **R3** to switch and **View** to fire. **M** or gamepad **X** opens the map.
-- Each human aircraft has four air-to-air missiles. Stop for five seconds with gear down on the airport runway, taxiway, apron or carrier landing strip for fuel and a full magazine. An empty jet marks its nearest base when no waypoint is set. Fly north onto the carrier, catch a wire and use afterburner to launch.
+Up to ten pilots can join a lobby. Private rooms remain listed. Joining requires the four-digit PIN or the invite link. Only the host receives the PIN in room snapshots. The host chooses **Low altitude** (default), **High altitude** or **Open sea**, with 2, 4, 8, 12, 16 or 24 km of starting separation. The default is 8 km. Both modes start airborne and return to the lobby eight seconds after victory.
+
+### Co-op vs AI
+
+Fly solo or together on Blue. **Auto** creates one interceptor per human at launch. The host can instead choose 1–25 interceptors. Set **AI respawn** to **Off** to win by eliminating the entire opposing flight. For continuous play, select 3, 5 (default), 10, 15, 30, 60 or 120 seconds.
+
+**AI difficulty** affects reaction time, turning, aim, evasion, lock time and firing cadence. Choose Easy, Medium (default), Hard or Certain Death. At every difficulty the AI waits at least eight seconds after a pilot enters a new life before starting a lock. The same terrain visibility checks and missile flight rules apply at every level.
+
+### Red vs Blue
+
+**Red defends the carrier. Blue defends the North Coast airfield.** The host can drag pilots between teams or use the Move buttons. Each side needs at least one pilot. If either side empties during flight, the match returns to the lobby.
+
+Destroy the opposing base or reach **40 points** first. Each base starts with **60 HP**. Fifteen direct bomb hits destroy a fresh base. The team earns two points for every four HP of accumulated damage, including damage shared across pilots.
+
+| Action | Enemy base damage | Team points |
+| --- | ---: | ---: |
+| Shoot down an enemy jet | 0 | 1 |
+| Direct bomb hit | 4 HP | 2 |
+| Direct base missile hit | 1 HP | 2 per four hits |
+
+Press **X** or tap the weapon button to cycle through Dogfight, Base bomb and Base missile. Use **Space** to fire or release. Match the bomb impact marker to the target or aim the nose for a direct missile shot. The server checks the flight path for terrain. A green cue can still result in a miss. Only direct hits on the carrier deck, airfield pavement or designated airfield structures count.
+
+### Flying, service and chat
+
+- **Y** switches air targets online. Hold a target in sight until locked and press **Space** to fire. On a standard gamepad use **R3** to switch and **View** to fire. **M** or gamepad **X** opens the map.
+- Every human jet carries four missiles. Red vs Blue adds two bombs and shares the four missiles between dogfighting and base attacks. Once all weapons are spent, the game marks a service destination unless the pilot already has a waypoint.
+- **Stop for five uninterrupted seconds with gear down** to refuel and rearm. In Red vs Blue, only the team's own base offers service. In co-op, either base works. Stop on the airport runway, taxiway, apron or carrier landing strip. Approach the carrier heading north, catch a wire and use afterburner to launch.
 - Press **T** or tap **Chat**. Choose **Global** or **Team**, press **Enter** to send or **Esc** to dismiss. Messages are limited to 240 characters and six sends per six seconds per pilot. Reconnecting restores up to 32 eligible messages.
 - A dropped stream has 15 seconds to reconnect. Leaving explicitly frees the seat immediately. The longest-present remaining pilot inherits the host role. When the last pilot leaves or times out, the simulation stops and the empty lobby stays listed for **35 seconds**. The first pilot to join via **Take over** inherits the host role, code and settings. Private PINs still apply. A moderator closure takes effect immediately.
+
+### Ejection and return to flight
+
+An airborne shootdown or severe breakup can trigger automatic ejection. Steer the parachute with **Left** and **Right**, use **Up** to dive and **Down** to brake. Level the canopy before landing on clear, flat ground or the flight deck. Avoid water, steep slopes, tall trees and structures. A passing jet or projectile can collapse the canopy without awarding a second kill.
+
+- **Safe landing** activates the beacon and starts a **3-second** respawn timer.
+- **Pilot loss** starts a **12-second** timer. This includes a failed landing or a crash without ejection. The server allows up to **50 seconds** for descent before declaring a loss.
+- **Relaunch** puts Blue on the North Coast runway and Red on the carrier. Protection lasts up to 12 seconds after the first flight update. It ends early if the jet exceeds 75 m/s or starts retracting its gear.
 
 ## Capacity and queue
 
@@ -143,10 +175,13 @@ Use JSON POSTs under `/multiplayer/`. A successful `create` returns HTTP 200 wit
 
 ## Flight protocol and tests
 
-Each pilot opens an authenticated `GET /multiplayer/stream`. The NDJSON stream carries snapshots, chat and heartbeats. The browser requests compact snapshots with `X-Falcon-Frames: compact-1`. Older clients receive full JSON frames. Clients fly their own jets. The server checks pose, sequence and movement limits and owns NPCs, locks, missiles, hits, scores and respawns.
+Each pilot opens an authenticated `GET /multiplayer/stream`. The NDJSON stream carries snapshots, chat and heartbeats. The browser requests compact snapshots with `X-Falcon-Frames: compact-1`. Older clients receive full JSON frames. Clients fly their own jets. The server checks pose, sequence and movement limits and owns NPCs, locks, projectiles, hits, inventories, scores and respawn timers.
+
+Team frames include `battle` (compact index 8) with base HP, point limit, bombs per pilot, airborne base strikes, winner and victory reason (`base` or `points`). Compact index 7 remains the victory flag. A base strike uses `POST /multiplayer/fire` with target `base:bomb` or `base:missile`. An optional fresh `pose` follows the same validation as a flight update. The server calculates impact from the accepted pose. Clients that omit recovery support keep the legacy five-second airborne respawn.
 
 Run the local tests from the project root with Node 24. Integration tests open loopback listeners.
 
 ```sh
 node --test tests/multiplayer*.mjs tests/admin*.mjs tests/feedback.mjs tests/registry.mjs tests/capacity.mjs tests/health.mjs tests/regions.mjs
+node --test tests/hostile-ai.mjs tests/online-missiles.mjs tests/base-*.mjs tests/battle-hud.mjs tests/rearm.mjs tests/rescue*.mjs
 ```

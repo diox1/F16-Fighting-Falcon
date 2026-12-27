@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {stat} from 'node:fs/promises';
 import {flightAssets} from '../dist/assets.js';
 import {Flight,atmosphereAt,position} from '../dist/flight.js';
-import {weather,volume,blendWeather,observerWeather,sampleCloud} from '../dist/atmosphere.js';
+import {weather,volume,blendWeather,observerWeather,sampleCloud,createAtmosphere} from '../dist/atmosphere.js';
+import {PerspectiveCamera,Scene} from '../dist/three.module.js';
 import {canopy,station,canopyPoint,slip} from '../dist/canopy.js';
 
 test('the flight transfer meter has current file sizes',async()=>{
@@ -32,6 +33,44 @@ test('Mach crossing is one-shot, rearms below transonic and never booms on spawn
   assert.equal(step(.99995),1);
   for(let i=0;i<142;i++)assert.equal(step(.81,.1),1);
   assert.equal(step(.99995),2);
+});
+
+test('the transonic veil gathers at the edge of the canopy and releases continuously on the crossing',async()=>{
+  let uniforms,passes=0;
+  const atmosphere=createAtmosphere({
+    setRenderTarget(){},setClearAlpha(){},clear(){},
+    render(obj){passes++;uniforms=obj.material?.uniforms}
+  });
+  await atmosphere.ready;
+  atmosphere.resize(960,540,0);
+  const camera=new PerspectiveCamera(60,16/9,.1,78000),scene=new Scene(),sky=weather(0);
+  const f=new Flight({pos:[0,3450,0],speed:310,throttle:1},()=>0,()=>{});
+  const frame=(build,age=Infinity,inside=true)=>{
+    f.sonicBuild=build;f.boomAge=age;
+    passes=0;
+    atmosphere.render(scene,camera,12,sky,0,f,inside);
+    assert.equal(passes,3,'the shock uses the existing composite pass');
+    return uniforms.compression.value.clone();
+  };
+  assert.equal(frame(0).y,0);
+  const faint=frame(.18),gathering=frame(.55),ready=frame(1);
+  assert.ok(faint.y>.06&&faint.y<gathering.y&&gathering.y<ready.y);
+  assert.ok(faint.x>gathering.x&&gathering.x>ready.x&&ready.x>.2);
+  assert.equal(frame(1,Infinity,false).y,0);
+  assert.deepEqual(frame(0,0),ready,'there is no gap or cut at Mach 1');
+  const blast=frame(0,.1),wake=frame(0,.42);
+  assert.ok(blast.y>1.5*ready.y&&wake.y<blast.y&&wake.x>blast.x);
+  assert.equal(frame(0,.75).y,0);
+  camera.rotateY(.7);camera.updateMatrixWorld();
+  frame(0,.28);
+  assert.ok(Math.abs(uniforms.noseView.value.x)>.25,'looking sideways moves the pressure axis');
+  frame(0,1.09,false);
+  assert.equal(uniforms.shockAge.value,1.09,'retain the last travelling ripple');
+  frame(0,1.35);
+  assert.equal(uniforms.shockAge.value,10);
+  f.crashed=true;
+  assert.equal(frame(1,.1).y,0);
+  assert.equal(uniforms.shockAge.value,10);
 });
 
 test('the wet glass uses the loft and follows the local tangent plane',()=>{

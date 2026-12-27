@@ -19,7 +19,7 @@ before(async()=>{
 });
 
 function offshore(f,m){
-  const p=m.target,height=m.phase?335:90;
+  const p=m.target,height=m.phase?(m.index===1?600:335):90;
   const delta=p?Math.atan2(p.x-f.pos.x,f.pos.z-p.z)-f.heading:0;
   const turn=Math.atan2(Math.sin(delta),Math.cos(delta));
   const climb=clamp((height-f.alt)*.0016,-.18,.18);
@@ -33,10 +33,13 @@ for(const id of [5,7])for(const storm of [0,1]){
     attach(f,m);
     tick(f,m,0,noop,noop,ground);
     let u={},held=false,previous='idle',departures=0,returns=0,observed=0;
-    for(let frame=0;frame<180*60&&(!m.done||watch.active)&&!f.failure;frame++){
+    for(let frame=0;frame<(id===7?225:180)*60&&(!m.done||watch.active)&&!f.failure;frame++){
       if(frame%6===0&&watch.phase==='idle'){
         u=id===5?passPilot(f,m):offshore(f,m);
-        if(m.ready&&m.button&&!held){held=true;m.action=true}
+        // Follow an early shot through its evasive break, then conserve
+        // the remaining missiles for the final straight through the pass.
+        const engage=id!==5||!m.shots||m.station>.79*m.total;
+        if(engage&&m.ready&&m.button&&!held){held=true;m.action=true}
         else held=false;
       }
       if(watch.phase==='idle'&&!m.action)held=false;

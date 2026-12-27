@@ -1,6 +1,6 @@
 import {frameCadence,flightRates} from './instrumentation.js';
 import {preparing} from './assets.js';
-import {Flight,clamp,damp,DEG,FT} from './flight.js';
+import {Flight,clamp,damp,DEG,FT,towHoldSeconds} from './flight.js';
 import {makeGraphics} from './visuals.js';
 import {ground,resetTerrain} from './terrain.js';
 import {resetWorld} from './worldDamage.js';
@@ -10,6 +10,7 @@ import {blendWeather,weather} from './atmosphere.js';
 import {drawHud} from './hud.js';
 import {drawMap,warmChart} from './chart.js';
 import {recorder} from './recorder.js';
+import {highlights,playMissionFilm} from './mission-film.js';
 import {portrait,titleShot,previewMission,drawTitleFrame} from './portrait.js';
 import {flightReview} from './review.js';
 import {controls} from './inputs.js';
@@ -21,6 +22,13 @@ import {attach,jettison,weaponCode,presets} from './payload.js';
 import {mobileQuality} from './mobile-quality.js';
 import {startupProfile} from './profile.js';
 import {flightAnalytics} from './flight-analytics.js';
+import {createImpactAudio} from './impact-audio.js';
+import {updateBattleHud} from './battle-hud.js';
+import {coastalContact} from './vessels.js';
+import {beginRescue,stepRescue} from './rescue.js';
+import {drawRescueHud} from './rescue-hud.js';
+import {sampleSortie} from './commendations.js';
+import {strikeControls,toggleStrikeView} from './strike-optics.js';
 import {beginCombat,combat,finishCombat} from './ga-combat.js';
 
 const $=id=>document.getElementById(id);
@@ -32,6 +40,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
   const sizing=mobileQuality(settings,autoProfile);
   const graphics=await loading;
   const hud=$('hud'),c=hud.getContext('2d');
+  const deckGuide=$('deckGuide');
   let touch=settings.touch;
   document.body.classList.toggle('touchDevice',touch);
   function touchControls(){
@@ -39,9 +48,10 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
     document.body.classList.toggle('touchDevice',touch);
     if(!touch)input.disableTilt();
   }
-  const cadence=frameCadence(),watch=createWeaponCamera(ground);
+  const cadence=frameCadence(),watch=createWeaponCamera(ground,settings);
+  const impactAudio=createImpactAudio(watch,sound.play);
   let net=null,formation=null;
-  let f,m,w,view=0,last=0,notification=0,run=false,hide=false,raf=0,paused=true;
+  let f,m,w,view=0,last=0,notification=0,run=false,staged=false,hide=false,raf=0,paused=true;
   let flash=0,thunderAt=0,nextFlash=10;
   const flights=flightAnalytics();
   function endFlight(reason){
@@ -54,7 +64,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
     // The receiver handles hostile tracking and launch continuously. Do
     // not layer the generic three-beep caution over those same events.
     if(name==='alert'&&m?.sandbox&&(m.incoming||m.threat>=.32))return;
-    sound.play(name,index,side);
+    if(!impactAudio.capture(name,index,side))sound.play(name,index,side);
   };
   const toast=(text,seconds=2)=>{
     $('notice').textContent=text;notification=f.time+seconds;
@@ -66,28 +76,31 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
   }
   const cycle=()=>change((view+1)%3);
   function gear(){
+    if(f.crashed||m.strike?.optics)return;
     if(f.grounded||f.settling)return toast('Weight on wheels');
     f.toggleGear();flights.gear(f.gearTarget);toast(f.gearTarget?'Gear down':'Gear up',1.5)
   }
   const input=controls({cycle,gear,toast,
     drop(){
-      if(!run)return;
+      if(!run||f.crashed||m.strike?.optics)return;
       if(jettison(f)){flights.jettison();toast('Tanks away  ·  Internal fuel only');play('gear')}
       else toast(f.grounded?'Drop tanks once airborne':'No external tanks');
     },
     reload(){if(run&&!watch.active&&reloadWeapons(f,m,play,toast))flights.resupply('manual')},
     switchTarget(){if(run&&!watch.active&&m.sandbox)m.switchTarget=true},
     weapon(){
-      if(!run||f.crashed||m.online||watch.active)return;
+      if(!run||f.crashed||m.online&&!m.battle||watch.active)return;
+      if(toggleStrikeView(m))return;
       if(m.id===0)m.chooseWeapon=true;
       else toast('Mission equipment assigned',1.2);
     },
-    action(){if((m.button||m.freeAim||m.chooseWeapon)&&!f.crashed&&!watch.active)m.action=true},hud(){hide=!hide;ui()},throttle:n=>f.lever=clamp(f.lever+n),pause:pauseMenu,showMap},settings);
+    action(){if((m.button||m.freeAim||m.chooseWeapon||m.battle)&&!f.crashed&&!watch.active)m.action=true},hud(){hide=!hide;ui()},throttle:n=>f.lever=clamp(f.lever+n),pause:pauseMenu,showMap},settings);
   function resize(){
     graphics.resize(sizing.layout(innerWidth,innerHeight,devicePixelRatio||1));
     const dpr=Math.min(2,devicePixelRatio||1);
     hud.width=Math.round(innerWidth*dpr);hud.height=Math.round(innerHeight*dpr);
     c.setTransform(dpr,0,0,dpr,0,0);
+    if(staged)render(0,center);
   }
   window.addEventListener('resize',resize);resize();
   // Compile the actual forward, reflection and exterior passes before
@@ -149,26 +162,41 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
       $('coach').innerHTML=help.map(([key,desc])=>'<span><kbd>'+key+'</kbd>'+desc+'</span>').join('');
     }
   }
-  const tape=recorder();
+  const tape=recorder(),reel=highlights(tape);
   const review=flightReview(tape,graphics,sound);
   const silent=()=>sound.update(.02,{paused:true});
   function pause(){
     if(run&&!net)tape.record(f,m,w,flash,true);
-    watch.reset();
-    run=false;paused=true;cancelAnimationFrame(raf);input.set(false);
+    watch.reset();impactAudio.reset();
+    staged=false;run=false;paused=true;cancelAnimationFrame(raf);input.set(false);
     silent();play('silence');
   }
   function resume(){
-    if(run)return;paused=false;last=performance.now();run=true;input.set(true);
+    if(run)return;staged=false;paused=false;last=performance.now();run=true;input.set(true);
     cadence.reset();ui();raf=requestAnimationFrame(frame);
   }
   function render(dt,u){
     u.weaponCamera=watch.active?watch:null;
     graphics.camera.userData.hideGlass=hide||watch.active;
     const orbit=graphics.draw(f,m,u,dt,view,w,flash);
-    $('flight').classList.toggle('wreck',!!f.crashed);
+    $('flight').classList.toggle('wreck',!!f.crashed&&!m.rescue);
+    $('flight').classList.toggle('recovering',!!m.rescue);
+    $('flight').classList.toggle('imaging',!!m.strike?.optics&&!m.rescue);
     $('flight').classList.toggle('following',watch.active);
-    if(f.crashed||watch.active){c.clearRect(0,0,innerWidth,innerHeight);return}
+    updateBattleHud($('flight'),m,touch);
+    const guide=!hide&&!f.crashed&&!watch.active&&(f.tow||f.canTow);
+    if(deckGuide.hidden!==!guide)deckGuide.hidden=!guide;
+    if(guide){
+      const key=u.gamepad?'LT':touch?'Brake':'B';
+      const label=f.tow?'Aligning with catapult':'Hold '+key+' to line up · '+towHoldSeconds+' s';
+      if(deckGuide.firstElementChild.textContent!==label)deckGuide.firstElementChild.textContent=label;
+      deckGuide.lastElementChild.value=f.tow?f.tow.elapsed/f.tow.duration:f.towHold/towHoldSeconds;
+    }
+    if(f.crashed||watch.active){
+      c.clearRect(0,0,innerWidth,innerHeight);
+      if(m.rescue)drawRescueHud(c,innerWidth,innerHeight,f,m,u,touch,ground);
+      return;
+    }
     if(touch)input.sync?.(f);
     drawHud(c,innerWidth,innerHeight,f,m,graphics.camera,w,view,orbit,u,hide,flash,touch);
     const trigger=$('trigger');
@@ -180,20 +208,21 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
       trigger.classList.toggle('ready',!!m.ready||m.button==='Arm');
     }
     const orders=$('orders');
-    orders.hidden=hide||!m.transmission||f.time>m.until;
+    const optics=!!m.strike?.optics;
+    orders.hidden=hide||optics&&!m.strike.pilotView||!m.transmission||f.time>m.until;
     if(!orders.hidden&&orders.lastElementChild.textContent!==m.transmission)orders.lastElementChild.textContent=m.transmission;
     const kit=f.loadout;
-    $('flightKit').hidden=hide||!kit||view===1&&!touch;
+    $('flightKit').hidden=hide||!kit||view===1&&!touch&&!optics&&!m.battle;
     if(kit){
       const label='FUEL  '+Math.ceil(f.fuel)+' KG';
       if($('fuelReadout').textContent!==label)$('fuelReadout').textContent=label;
       $('fuelReadout').classList.toggle('low',f.fuel<400);
       $('dropTanks').hidden=!kit.extra||kit.droppedAt>=0||f.losses>=2||f.grounded;
-      $('weapon').hidden=m.online||m.id!==0||!(kit.missiles||kit.bombs||m.freeAim);
-      const selected=m.freeAim?weaponCode(kit,m.air):'Weapon';
+      $('weapon').hidden=!optics&&!m.battle&&(m.online||m.id!==0||!(kit.missiles||kit.bombs||m.freeAim));
+      const selected=m.battle?({air:'Dogfight',bomb:'Base · Bomb',missile:'Base · MSL'}[m.baseMode]||'Dogfight'):optics?(m.strike.pilotView?'Sensor':'Pilot view'):m.freeAim?weaponCode(kit,m.air):'Weapon';
       const labelNode=$('weapon').lastElementChild;
       if(labelNode.textContent!==selected)labelNode.textContent=selected;
-      $('nextTarget').hidden=!(m.sandbox&&(m.online||m.freeAim||m.enemies&&m.targets));
+      $('nextTarget').hidden=!!m.battle&&m.baseMode!=='air'||!(m.sandbox&&(m.online||m.freeAim||m.enemies&&m.targets));
       showReload($('reload'),f,m);
     }
     if(m.id||m.sandbox){
@@ -214,7 +243,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
       $('progress').firstElementChild.style.width=clamp(m.ratio)*100+'%';
     }
     if(notification<=f.time && $('notice').textContent)$('notice').textContent='';
-    $('coach').hidden=f.time>11||hide||view===1||u.gamepad||!orders.hidden||!!m.button;
+    $('coach').hidden=optics||f.time>11||hide||view===1||u.gamepad||!orders.hidden||!!m.button;
   }
   function start(id,session=null,respawn=false){
     if(respawn)finishCombat(m,'respawn');
@@ -233,19 +262,26 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
     w=weather(m.weather);blendWeather(w,m.weather,15,f,graphics.noise);flash=thunderAt=0;nextFlash=5+Math.random()*4;
     notification=0;
     if(!id&&f.grounded)toast(touch?'Hold A/B and pull up at 145 kt':'Hold Shift to accelerate · '+(settings.invert?'↓':'↑')+' to climb at 145 kt',8);
-    if(net&&!respawn)toast(touch?'4 missiles  ·  Land and stop for 5 s to rearm':'4 missiles  ·  T to chat  ·  Y to switch  ·  Space to fire',5);
+    if(net&&respawn&&f.grounded)toast((f.surface==='carrier'?'Carrier deck':'Runway 36')+'  ·  Afterburner to launch, then raise gear',7);
+    if(net&&!respawn&&net.room?.mode==='teams')toast(touch?'Weapon cycles dogfight, bombs and base missiles':'X selects air or base weapons  ·  Y changes air target',6);
+    else if(net&&!respawn)toast(touch?'4 missiles  ·  Land and stop for 5 s to rearm':'4 missiles  ·  T to chat  ·  Y to switch  ·  Space to fire',5);
     if(!net&&!id&&settings.location===9)toast('Hold afterburner to launch  ·  Pull up off the bow',7);
     if(!net&&!id&&settings.location===10)toast('Aim for the wires  ·  Idle throttle on touchdown',7);
     if(!net&&!id&&settings.location===7)toast('After liftoff, climb and turn right to 180°',10);
     if(!net&&!id&&settings.location===4)toast(touch?'Hold A/B to cross Mach 1':'Hold Shift to cross Mach 1',5);
     beginCombat(f,m);
     tick(f,m,0,play,toast,ground);
-    tape.clear();
+    tape.clear();reel.reset();
     if(net)formation.update(f,m,0,play,toast);
     else tape.record(f,m,w,flash,true);
-    render(0,center);
+    staged=!!id;render(0,center);
     if(respawn)flights.respawn(f,m);
-    else flights.start(f,m,view,settings.location||0);
+    else if(!id)flights.start(f,m,view,settings.location||0);
+    if(!id){play('launch');resume()}
+  }
+  function flyMission(){
+    if(!m?.id||run||flights.active)return;
+    flights.start(f,m,view,settings.location||0);
     play('launch');resume();
   }
   function frame(now){
@@ -255,10 +291,12 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
     const raw=(now-last)*.001,dt=clamp(raw,.0001,.075);last=now;
     if(f.time>.3)frameCost(raw);
     blendWeather(w,net?0:settings.weather,dt,f,graphics.noise);
-    watch.before(f,m,u,dt);
+    const autopilot=!f.crashed&&m.strike?.optics?strikeControls(f,m,u,dt,settings.assist):null;
+    if(!autopilot&&!f.crashed)watch.before(f,m,u,dt);
     const steps=Math.ceil(dt*120);
-    for(let i=0;i<steps;i++){
-      f.step(dt/steps,watch.active?weaponAssist(f,u,settings.assist,m):u,settings.assist,w.storm*clamp((4700-f.alt)/1300));
+    for(let i=0;i<steps&&!f.crashed;i++){
+      f.step(dt/steps,autopilot||(watch.active?weaponAssist(f,u,settings.assist,m):u),settings.assist,w.storm*clamp((4700-f.alt)/1300));
+      if(!f.crashed&&!f.grounded)coastalContact(f,m,dt/steps,w.startTime||0);
       flights.step();
       if(f.queue.length){toast(f.queue.shift(),2.5);if(f.losses>=4&&view===1)view=2}
       if(f.failure)break;
@@ -270,14 +308,24 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
     flash*=Math.exp(-dt*7);
     if(m.done&&watch.active&&m.blast)m.blastAge+=dt;
     tick(f,m,dt,play,toast,ground);
+    if(m.id&&!m.rescue)sampleSortie(f,m,dt);
+    if(!m.done&&!m.rescue&&f.losses>=5)beginRescue(f,m,ground);
     const respawn=formation?.update(f,m,dt,play,toast);
     flights.sample();
     if(respawn)return start(0,net,true);
     if(flights.active){
       combat(f,m);
-      if(m.formationWon)endFlight('complete');
+      if(m.formationWon)endFlight(m.battle?.winner&&m.battle.winner!==m.team?'failed':'complete');
     }
-    watch.after(f,m,dt);
+    if(!m.done&&!m.rescue&&f.crashed)beginRescue(f,m,ground);
+    if(m.rescue){
+      if(!m.rescue.time){
+        input.disableTilt();watch.reset();hide=false;
+        $('flight').querySelector('.flightbar').style.opacity=1;
+      }
+      stepRescue(f,m,u,dt,ground);
+    }else if(!autopilot)watch.after(f,m,dt);
+    impactAudio.update(f,m);
     if(f.crashed){
       f.crashTime+=dt;
       f.impact=.175*Math.exp(-5*f.crashTime);
@@ -287,13 +335,26 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
       sound.update(dt,{...f,storm:w.storm*clamp((4000-f.alt)/1100),rain:w.rain||0,mist:w.mist||0,
         cockpit:view===1&&!watch.active,paused,threat:live?m.threat:0,incoming:live&&!!m.incoming});
     }
-    if(!net)tape.record(f,m,w,flash);
+    if(!net){
+      tape.record(f,m,w,flash);
+      if(m.id)reel.collect(f,m);
+    }
     render(dt,u);
-    if(!net&&!watch.active&&((f.failure&&(!f.crashed||f.crashTime>3.6))||m.done)){
+    const finished=m.rescue?m.rescue.status!=='descending'&&m.rescue.elapsed>=3.2:
+      (f.failure&&(!f.crashed||f.crashTime>3.6))||m.done;
+    if(!net&&!watch.active&&finished){
       pause();
-      if(m.done){play('complete');play(['','mach','done','contact','landed','done','done','done','done'][m.id])}
       endFlight(f.crashed?'crash':f.failure?'failed':'complete');
-      result(f,m);
+      if(m.done&&m.id&&!f.crashed&&!f.failure&&!m.rescue){
+        playMissionFilm({tape:reel.take(),f,m,name:missions[m.id].name,ground,graphics,sound,
+          onFinish(){
+            // Restore the pilot's view before showing the report or allowing
+            // Continue. The film never becomes a frame of the flight recorder.
+            render(0,center);
+            result(f,m);
+          }
+        });
+      }else result(f,m);
     }else raf=requestAnimationFrame(frame);
   }
   let cover,inspection;
@@ -307,7 +368,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
       drawTitleFrame(graphics,cover,settings.loadout,dt,dispatch,orbit);
       c.clearRect(0,0,innerWidth,innerHeight);
     },
-    start,endFlight,pause,resume,toast,touchControls,resize,cycle,view:change,disableTilt:input.disableTilt,
+    start,flyMission,endFlight,pause,resume,toast,touchControls,resize,cycle,view:change,disableTilt:input.disableTilt,
     review(close){
       c.clearRect(0,0,innerWidth,innerHeight);
       $('flight').hidden=true;

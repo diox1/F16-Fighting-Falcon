@@ -230,6 +230,9 @@ export function controls(api,settings){
     // preference once to all screen controls, in every camera.
     const down=has('ArrowDown')-has('ArrowUp')+y;
     return {
+      // Screen-space axis directions for the stabilized imaging pod.
+      slewX:unit(has('ArrowRight')+has('KeyD')-has('ArrowLeft')-has('KeyA')+x+ax(0)),
+      slewY:unit(down+ax(1)),
       fireHeld:keys.has('Space')||firingPointer!==null||!!b(8),
       pitch:unit((settings.invert?down:-down)+ax(1)+motion.pitch),
       roll:unit(has('ArrowRight')+has('KeyD')-has('ArrowLeft')-has('KeyA')+x+ax(0)+motion.roll),

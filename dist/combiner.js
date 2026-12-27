@@ -1,6 +1,7 @@
 import * as T from './three.module.js';
 import {clamp,DEG,RAD,NM,FT,headingText} from './flight.js';
 import {weaponLabel} from './payload.js';
+import {baseTarget,battleWeapon,battleCue} from './battle-hud.js';
 import {guidance,waypoint,waypointCue} from './navigation.js';
 
 // The same contour cuts the laminated combiner and the projection aperture.
@@ -157,11 +158,18 @@ export function projector(deck){
       path(-11,-11,5,0,-11,11);c.restore();
     }else{
       const r=selected?21:11;
-      if(selected&&m&&(m.sandbox||m.id===3||m.id===5||m.id===7||m.id===6&&m.phase===1)){
+      const base=selected&&m&&baseTarget(m);
+      if(base){
+        const h=r*1.4;
+        path(x,y-h,x+h,y-h*.54,x+h,y+h*.54,x,y+h,x-h,y+h*.54,x-h,y-h*.54,x,y-h);
+      }else if(selected&&m&&(m.sandbox||m.id===3||m.id===5||m.id===7||m.strike&&m.phase>0&&m.phase<3||m.id===6&&m.phase===1)){
         circle(x,y,r);if(m.ready)circle(x,y,r+7);
         if(m.aim>.004){c.beginPath();c.arc(x,y,r+13,-Math.PI/2,Math.PI*(2*m.aim-.5));c.stroke()}
       }else path(x,y-r,x+r,y,x,y+r,x-r,y,x,y-r);
-      if(selected)text((dist/NM).toFixed(1),x,y+42,21);
+      if(base)text(base+' '+(dist/NM).toFixed(1),clamp(x,-125,125),y+(y>105?-47:47),20);
+      else if(selected&&!m.air&&m.surfaceLabel)
+        text(m.surfaceLabel+' '+(dist/NM).toFixed(1),clamp(x,-118,118),y+(y>105?-46:46),19);
+      else if(selected)text((dist/NM).toFixed(1),x,y+42,21);
     }
   }
   return (f,m,w,cam)=>{
@@ -246,9 +254,9 @@ export function projector(deck){
       if(abs(x)<202&&abs(y)<240&&ray.z<0){
         circle(x,y,20);circle(x,y,2);
         path(x-34,y,x-20,y);path(x+20,y,x+34,y);
-        if(!m.air&&y>fp+40)path(0,fp+17,x,y-22);
-      }else if(!m.air)path(-10,144,0,156,10,144);
-      if(!m.air)text(mark.time.toFixed(1)+' S',0,184,23);
+        if(!m.air&&m.baseMode!=='missile'&&y>fp+40)path(0,fp+17,x,y-22);
+      }else if(!m.air&&m.baseMode!=='missile')path(-10,144,0,156,10,144);
+      if(!m.air)text(baseTarget(m)?battleCue(m,true):mark.time.toFixed(1)+' S',0,184,23);
     }
     if(m.drop&&!m.bomb&&m.button==='Release'){
       const {steer,seconds,window,aligned}=m.drop;
@@ -261,7 +269,7 @@ export function projector(deck){
       if(m.lead)cue(m.lead,f,false);
       else if(m.id!==7&&m.path?.[m.index+1])cue(m.path[m.index+1],f,false);
       cue(m.target,f,true,m);
-    }
+    }else if(m.freeAim&&m.lead&&!f.grounded)cue(m.lead,f,false);
     if(m.warning){
       c.clearRect(-216,-100,432,50);
       text(m.warning.replace(/  ·  .*/,''),0,-74,31);
@@ -269,6 +277,7 @@ export function projector(deck){
     else if(m.sandbox&&m.threat>.18)text('ENEMY LOCKING ON '+round(m.threat*100)+'%',0,-74,23);
     else if(f.damage>.01)text('SYS '+round(100-f.damage*100),0,206,24);
     else if(m.id===5&&m.cooldown>0)text('WAIT '+m.cooldown.toFixed(1)+' S',0,209,21);
+    else if(m.battle)text(battleWeapon(m,' '),0,209,21);
     else if(m.sandbox||m.freeAim||m.id===5||m.id===7)text(weaponLabel(m.loadout,m.id===5||m.air,' '),0,209,21);
     tex.needsUpdate=true;
   };

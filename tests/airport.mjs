@@ -73,10 +73,32 @@ test('both crosswind approaches have thresholds, glide indications and uninterru
     assert.equal(uniforms.crossDirection.value,side);
     assert.ok(Math.abs(uniforms.crossGlide.value-3)<1e-6);
   }
-  camera.position.set(2000,36.92+1000*Math.tan(3*RAD),2320);
-  airport.update(camera,1,{});
-  assert.equal(uniforms.direction.value,1);
-  assert.ok(Math.abs(uniforms.glide.value-3)<1e-6);
+  for(const side of [-1,1]){
+    const glide=[];
+    let touchdown=0,thresholdFlash=0;
+    for(let i=0;i<position.count;i++){
+      const kind=params.getY(i);
+      if(params.getW(i)!==1600||side*params.getZ(i)<=0)continue;
+      if(kind>=5&&kind<=8){
+        assert.equal(position.getX(i)*side,-83+8.5*(kind-5));
+        glide.push(kind);
+      }
+      if(kind===9){
+        assert.ok(Math.abs(acrossCrosswind(position.getX(i)+2000,position.getZ(i)))>strip.width/2);
+        touchdown++;
+      }
+      if(kind===10)thresholdFlash++;
+    }
+    assert.deepEqual(glide,[5,6,7,8]);
+    assert.ok(touchdown>=60);
+    assert.equal(thresholdFlash,2);
+    for(const slope of [2.3,3,3.7]){
+      camera.position.set(2000,36.92+1000*Math.tan(slope*RAD),2320*side);
+      airport.update(camera,1,{});
+      assert.equal(uniforms.direction.value,side);
+      assert.ok(Math.abs(uniforms.glide.value-slope)<1e-6);
+    }
+  }
 });
 
 for(const side of [-1,1]){

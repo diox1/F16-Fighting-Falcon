@@ -3,6 +3,7 @@
 // the projector, input buttons, scope and debrief.
 import {contact,droneImpact} from './contact.js';
 import {damageReporter} from './ga-damage.js';
+import {pilotSkill} from './difficulty.js';
 import {survey,weaponRail,missileSpec,spreadRocket} from './payload.js';
 import {spendWeapon} from './reload.js';
 import {weaponReleased,weaponResolved} from './ga-combat.js';
@@ -14,7 +15,7 @@ const {sin,cos,atan2,round,min,max,hypot}=Math;
 const ray=position(),sample=position(),dir=position(),ahead=position(),zAxis=position(0,0,-1);
 const rot=new T.Euler(0,0,0,'YXZ'),axis=position(1,0,0),q=new T.Quaternion();
 const pursuitStart=790,lineStation=11400; // power crossing in crossings.js
-const dashLimit=370,arcTimes=[1.15,1.95,2.9];
+const dashLimit=1850,arcTimes=[1.15,1.95,2.9];
 // Fly a common, continuous line through the gorge. Key it to river distance
 // so the white bend marker previews the same climb at any approach speed.
 function climbLine(station,preview=false){
@@ -27,7 +28,10 @@ function climbLine(station,preview=false){
   const low=preview?-32:-10;
   return low+u*u*(3-2*u)*((preview?22+.5*lift:lift)-low);
 }
-const reconRoute=[[-13900,98,-9700],[-10100,104,-11650],[-6600,460,-12000],[-4900,312,-13100],[-3500,210,-14700],[-2360,135,-16300]];
+// The photograph and the two line-of-sight uploads occur on opposite
+// sides of the ridge. Follow the navigable channel through both receivers.
+const reconRoute=[[-13900,98,-9700],[-10100,104,-11650],[-6600,460,-12000],
+  [-4900,312,-13100],[-3570,135,-17150],[-1520,135,-19940],[-970,135,-22200]];
 const nm=d=>(d/NM).toFixed(1)+' NM';
 const remaining=(t,d)=>Math.max(0,d-t).toFixed(1)+' s';
 export function prepareOperation(m){
@@ -36,20 +40,24 @@ export function prepareOperation(m){
     sensor:null,focus:0,hold:0,phase:0,aim:0,data:0,checkpoint:0,code:'',cue:'',track:0});
   if(m.id===5){
     m.total=length;m.advance=pursuitStart;
-    m.target=along(m.advance);m.speed=247;m.sweepEnd=0;m.breakAge=10;m.breakSide=1;
+    m.target=along(m.advance);m.speed=201;m.sweepEnd=0;m.breakAge=10;m.breakSide=1;
+    m.phase=1;m.fatigue=0;m.exposedSeconds=0;m.droneKill=false;
     m.evadeAge=Infinity;m.evadeLift=0;m.cooldown=0;
     direction(m.advance,dir);
-    m.pilot={heading:atan2(dir.x,-dir.z),pitch:0,bank:0,pitchRate:0,rollRate:0,acceleration:0};
+    m.pilot={heading:atan2(dir.x,-dir.z),pitch:0,bank:0,pitchRate:0,rollRate:0,acceleration:0,boost:0,pace:226};
     m.rotation.setFromEuler(rot.set(0,-m.pilot.heading,0,'YXZ'));
   }
   if(m.id===6){
     m.path=reconRoute.map(p=>position(...p));m.target=m.path[0];
+    m.frameLosses=0;m.peakExposure=0;
   }
   if(m.id===7){
-    m.ships=[[-25200,3850,-.21],[-29400,10000,.38]].map(([x,z,hdg])=>({
+    m.ships=[[-25200,3850,-.21],[-31700,17600,.38]].map(([x,z,hdg])=>({
       pos:position(x,0,z),hdg,disabled:false,hitTime:-90
     }));
     m.path=m.ships.map(s=>s.pos.clone().setY(18));m.target=m.path[0];
+    m.guidanceLoss=0;m.peakExposure=0;m.secondHold=0;
+    m.deadline=215;m.nextWarning=60;
   }
   return m;
 }
@@ -122,13 +130,19 @@ export function flyMissile(f,m,dt,ground){
   ray.subVectors(previous,pos);
   // A steady track lets the seeker lead the target. A fast change of
   // direction leaves it leading the old course until the track settles.
-  const response=m.id===5?.10:.23;
+  // Early in a chase the sight is still learning the drone's breaks.
+  // The launch freezes the current quality so holding fire to build a
+  // track matters. Even the first round can hit with a clean lead.
+  const learned=shot.trace;
+  const response=learned!=null ? .33-.27*learned : m.id===5 ? .10 : .23;
   shot.motion.lerp(steer.copy(drift).multiplyScalar(1/dt),1-Math.exp(-dt/response));
   goal.subVectors(m.target,pos);
   const ahead=clamp(goal.length()/(speed+20),0,1.2);
-  goal.addScaledVector(shot.motion,.83*ahead).normalize();
+  const lead=learned!=null ? .64+.22*learned : .83;
+  goal.addScaledVector(shot.motion,lead*ahead).normalize();
   steer.crossVectors(dir,goal);
-  const turn=min(Math.atan2(steer.length(),dir.dot(goal)),dt*min(.79,(m.id===5?92:120)/speed)*spec.turn);
+  const correction=learned!=null ? 29+98*learned*learned : m.id===5 ? 92 : 120;
+  const turn=min(Math.atan2(steer.length(),dir.dot(goal)),dt*min(.79,correction/speed)*spec.turn);
   if(steer.lengthSq()>1e-12){
     dir.applyAxisAngle(steer.normalize(),turn).normalize();
     shot.arc+=turn;
@@ -146,31 +160,71 @@ export function flyMissile(f,m,dt,ground){
           (shot.age>.48&&goal.dot(sweep)>=0)){
     if(pos.y<=surface){pos.y=surface;shot.groundHit=true}
     m.burst=pos.clone();m.burst.y=max(m.burst.y,surface+1);
-    m.burstTime=f.time;m.bombMiss=false;shot.result='miss';
+    m.burstTime=f.time;m.burstGround=!!shot.groundHit;m.bombMiss=false;shot.result='miss';
   }
   if(shot.result)weaponResolved(m,shot,shot.result==='hit',
     shot.result==='hit'?(m.id===5?'drone':'aircraft'):shot.groundHit?(surface?'terrain':'water'):'none');
   return shot.result;
 }
 export {flyBomb};
+// Hold a changing lead, measured along the river. Let a pilot who lost
+// ground recover, but keep moving toward the exit even if they circle.
+// The fictional drone has a short high-thrust reserve for a fast overtake.
+// Anticipate closure before the player reaches its tail, even in a bend.
+function chaseSpeed(f,m,gap,burst,dt,skill){
+  const closing=max(0,f.speed-m.speed);
+  const pilot=m.pilot;
+  pilot.pace+=(f.speed-pilot.pace)*(1-Math.exp(-dt*.18));
+  // A very fast dive can burn through the normal safety margin in a
+  // second. Keep the reserve lit through acceleration, then let it coast.
+  if(closing>390&&gap<1.6*closing)pilot.boost=1.35;
+  if(pilot.boost>0)return dashLimit;
+  const bend=bendAhead(m.advance+165);
+  direction(m.advance+130,dir);direction(m.advance+880,ahead);
+  const curve=Math.abs(dir.x*ahead.z-dir.z*ahead.x);
+  const sweep=bend?1:clamp((curve-.32)/.2);
+  const advantage=1-m.fatigue;
+  const lag=clamp((191-pilot.pace)/31);
+  // A skilled pilot protects a longer lead while fresh. All tiers
+  // surrender that cushion near the exit and use the same thrust limits.
+  const lead=558+515*advantage*skill.turn+142*sin(f.time*.31)+93*sin(f.time*.17)-125*sweep+lag*835;
+  const normal=276-131*sweep+28*pilot.reaction+45*burst*advantage;
+  const follow=f.speed+.34*(lead-gap);
+  const pace=max(127,.36*normal+.64*follow);
+  const reserve=390+.66*f.speed;
+  const pressure=clamp((reserve-gap+2.1*closing)/200);
+  const dash=min(dashLimit,f.speed+65+.8*max(0,reserve-gap)+2.12*closing);
+  return min(dashLimit,pace+pressure*max(0,dash-pace));
+}
 // Look through each turn, bank to bend the flight path, then integrate the
 // resulting velocity. The route supplies steering cues only. A disturbance
 // takes time and bank to correct, just as it does in the player's aircraft.
-function flyDrone(f,m,dt,desired,burst,ground){
+function flyDrone(f,m,dt,desired,burst,ground,skill){
   const pilot=m.pilot,p=m.target;
-  const steps=max(1,Math.ceil(dt*max(120,m.speed*.36))),h=dt/steps;
+  // Reserve a fraction of the same safe corridor for a hesitant pilot.
+  // A better pilot uses more of it, but never exceeds the banks or wires.
+  const stamina=min(1,(1-.95*m.fatigue)*skill.evade**2);
+  const hesitation=max(0,skill.reaction-1);
+  const steps=max(1,Math.ceil(dt*max(120,(m.speed+dt*max(0,pilot.acceleration))*.36))),h=dt/steps;
   for(let i=0;i<steps;i++){
     const v=m.speed;
-    const thrust=clamp((desired-v)*(desired>v?1.72:1.22),-29,26+4*burst);
-    pilot.acceleration+=(thrust-pilot.acceleration)*(1-Math.exp(-6.6*h));
+    const surge=pilot.boost>0?1:clamp((desired-v-125)/580)*clamp((f.speed-v-65)/112);
+    pilot.boost=max(0,pilot.boost-h);
+    const drag=max(0,v-350);
+    const thrust=clamp((desired-v)*(desired>v?1.72+surge*3:1.22+.004*drag),-29-2.5*drag,26+4*max(burst,pilot.reaction)+surge*1750);
+    pilot.acceleration+=(thrust-pilot.acceleration)*(1-Math.exp(-(6.6+14*surge)*h));
     m.speed+=pilot.acceleration*h;
-    const look=clamp(v*1.76,248,535),s=m.advance+look;
+    // Vectoring authority grows with speed. Integrate the controls in
+    // distance rather than capping the throttle at each switchback.
+    const ref=min(v,218),controlStep=h*v/ref;
+    const look=max(ref*1.76,248),s=m.advance+look;
     along(s,ahead);
     // Partial lock makes the drone weave. An inbound missile supersedes
     // that weave with a faster roll and a vertical break. Move the point
     // the pilot steers toward, never the aircraft itself.
-    const jink=sin(Math.PI*clamp((m.breakAge+.85)/4.25))**2;
-    const dodge=clamp((2.4-m.evadeAge)/1.4);
+    const roomAtWire=clamp((Math.abs(s-lineStation)-400)/700);
+    const jink=sin(Math.PI*clamp((m.breakAge+.85)/4.25))**2*stamina;
+    const dodge=m.evadeAge<hesitation?0:clamp((2.4-m.evadeAge)/1.4)*stamina;
     if(jink>1e-6||dodge>0){
       // The roll takes time to unwind after the apex. Reserve the full
       // cross-river break for straights and use more pitch in tight turns.
@@ -185,29 +239,36 @@ function flyDrone(f,m,dt,desired,burst,ground){
     }
     const dx=ahead.x-p.x,dz=ahead.z-p.z;
     const cross=dx*cos(pilot.heading)+dz*sin(pilot.heading);
-    const lateral=2*v*v*cross/max(120*120,dx*dx+dz*dz);
+    const lateral=2*ref*ref*cross/max(120*120,dx*dx+dz*dz);
     const bank=clamp(Math.atan(lateral/9.81),-1.449,1.449);
-    const climb=climbLine(s)+42*jink;
-    const height=ahead.y+climb+dodge*(m.evadeLift-climb);
+    const climb=climbLine(s)+42*jink*roomAtWire;
+    const height=ahead.y+climb+roomAtWire*dodge*(m.evadeLift-climb);
     let pitch=clamp(atan2(height-p.y,look),-.24-.08*dodge,.24+.08*dodge);
     // The turn radius grows with the square of airspeed. Preview the
     // actual banked arc as well as the river, pulling over a spur that
     // would catch the outside wing while the pilot unwinds a break.
     if(v>227){
-      const turnRate=9.81*Math.tan(pilot.bank)/v;
+      const turnRate=9.81*Math.tan(pilot.bank)/ref;
       for(const t of arcTimes){
-        const distance=v*t,angle=pilot.heading+.5*turnRate*t;
+        const distance=ref*t,angle=pilot.heading+.5*turnRate*t;
         const rise=ground(p.x+distance*sin(angle),p.z-distance*cos(angle))+76-p.y;
         if(rise>0)pitch=max(pitch,min(.54,atan2(rise,distance*.78))*clamp((v-227)/48));
       }
     }
-    const rollDemand=clamp((bank-pilot.bank)*4.8,-1.72,1.72);
+    const rollLimit=1.64*ref/min(v,290);
+    const rollDemand=clamp((bank-pilot.bank)*4.8,-rollLimit,rollLimit);
     const pullDemand=clamp((pitch-pilot.pitch)*2.95,-.18-.21*dodge,.23+.16*dodge+.12*clamp((pitch-.31)/.2));
-    pilot.rollRate+=(rollDemand-pilot.rollRate)*(1-Math.exp(-8.2*h));
-    pilot.pitchRate+=(pullDemand-pilot.pitchRate)*(1-Math.exp(-6.3*h));
-    pilot.bank=clamp(pilot.bank+pilot.rollRate*h,-1.46,1.46);
-    const turn=9.81*Math.tan(pilot.bank)*h/v;
-    const pull=pilot.pitchRate*h;
+    pilot.rollRate+=(rollDemand-pilot.rollRate)*(1-Math.exp(-8.2*controlStep));
+    pilot.pitchRate+=(pullDemand-pilot.pitchRate)*(1-Math.exp(-6.3*controlStep));
+    pilot.bank=clamp(pilot.bank+pilot.rollRate*controlStep,-1.46,1.46);
+    // A steep pull and a hard bank share the same lift budget. At
+    // experimental dash speeds vectoring adds authority in proportion
+    // to dynamic pressure so the drone can still carry a tight corner.
+    const turnDemand=9.81*Math.tan(pilot.bank)*controlStep/ref;
+    const pullStep=pilot.pitchRate*controlStep;
+    const budget=110*max(1,(v/315)**2)*h/v;
+    const factor=min(1,budget/max(1e-9,hypot(turnDemand,pullStep)));
+    const turn=turnDemand*factor,pull=pullStep*factor;
     const yaw=pilot.heading+.5*turn,tilt=pilot.pitch+.5*pull;
     const step=.5*(m.speed+v)*h,advance=step*cos(tilt);
     p.x+=advance*sin(yaw);p.z-=advance*cos(yaw);p.y+=step*sin(tilt);
@@ -227,7 +288,7 @@ function chase(f,m,dt,play,toast,ground){
     m.blastAge+=dt;m.button='';m.code='CLEAR';m.ratio=1;
     m.text=m.traceLost?'Drone lost  ·  Trace incomplete':'Drone down  ·  Clear the ridge';
     if(m.blastAge>3.8){
-      if(m.traceLost)f.failure='The drone was destroyed before the trace was complete. Keep some distance.';
+      if(m.traceLost)f.failure='Uplink trace lost on impact. Keep your distance and bring the drone down with a missile.';
       else m.done=true;
     }
     return;
@@ -247,42 +308,28 @@ function chase(f,m,dt,play,toast,ground){
     m.bend=365;
     if(f.ias>380)m.brakeCue='Brake to 365 kt';
   }
-  // Sprint between the spurs. Throttle back in advance of each switchback,
-  // but ease the brakes if the pursuer is about to come alongside.
-  const brakingLead=110+clamp((m.speed-316)*7,0,375);
-  const bend=bendAhead(m.advance+brakingLead);
-  direction(m.advance+130,dir);direction(m.advance+880,ahead);
-  const curve=Math.abs(dir.x*ahead.z-dir.z*ahead.x);
-  const sweep=clamp((curve-.405)/.09);
-  const departure=m.phase?0:28*clamp((4100-m.advance)/2050);
-  const recovery=8*clamp((26-m.evadeAge)/6);
-  const cruise=267+departure+recovery+10*sin(f.time*.24)+6*cos(f.time*.43);
-  const pressure=clamp(.106*((m.phase?445:986)-gap),m.phase?-72:-58,33);
+  // The drone gradually loses the energy to break a track. Its time
+  // under observation also improves guidance. Neither gates weapons.
+  if(m.offCourse)m.exposedSeconds+=dt;
+  const previous=m.fatigue;
+  m.fatigue=max(previous,clamp(.82*clamp(m.station/(.89*m.total))+.18*clamp(m.tracking/106)+.08*clamp(m.shots/4)));
+  if(previous<.48&&m.fatigue>=.48)transmit(m,f,'The drone is losing energy. Time your shot as it rolls out.');
+  if(previous<.82&&m.fatigue>=.82)transmit(m,f,'Final bends. Take the next clear shot before the ice field.');
+  const skill=pilotSkill(m.difficulty);
   const burst=clamp((2.45-min(m.breakAge,m.evadeAge))/1.27);
-  const response=m.ready||m.rockets.length?0:24*f.burner*clamp((1050-gap)/415);
-  const straight=cruise+pressure+37*burst+response;
-  const turn=199+.5*pressure+21*burst;
-  const pace=bend?bend[1]*.593+.24*pressure+65*burst:straight+(turn-straight)*sweep;
-  const closing=max(0,f.speed-m.speed);
-  // Read the pursuer's closing speed before it reaches the tail. Leave
-  // a little more separation against fast runs through the wider bends.
-  const separation=504+110*clamp((f.speed-233)/76);
-  const evade=clamp((separation-gap+2.35*closing)/285);
-  const dash=min(dashLimit,f.speed+31+25*f.burner);
-  // A tailgater can otherwise command a full-speed dash into a hairpin
-  // that the limited bank angle cannot carry. Leave room to roll out.
-  const desired=min(bend?218:dashLimit,pace+evade*max(0,dash-pace));
-  const impact=flyDrone(f,m,dt,desired,burst,ground);
+  m.pilot.reaction=m.ready||m.rockets.length?0:f.burner*clamp((1050-gap)/415);
+  const desired=chaseSpeed(f,m,gap,burst,dt,skill);
+  const impact=flyDrone(f,m,dt,desired,burst,ground,skill);
   if(impact){
     m.groundBlast=true;m.blast=m.sensor=impact;m.blastAge=0;
-    m.traceLost=m.phase===0;m.target=m.lead=null;m.rockets.length=0;
+    m.traceLost=m.tracking<45;m.target=m.lead=null;m.rockets.length=0;
     m.ready=false;m.aim=0;m.button='';m.code='IMPACT';m.text='Drone struck terrain';
     play('splashDrone');transmit(m,f,m.traceLost?'Drone struck terrain. Uplink trace lost.':'Drone struck terrain. Uplink secured.');
     return;
   }
   if(m.advance>=m.total){f.failure='The drone escaped over the ice field. Stay on its tail through the turns.';return}
   if(contact(f,m,m.target,dt,play,toast)){
-    m.traceLost=m.phase===0;m.target=m.lead=null;m.sensor=m.blast;
+    m.traceLost=m.tracking<45;m.target=m.lead=null;m.sensor=m.blast;
     return;
   }
   const d=f.pos.distanceTo(m.target);
@@ -291,33 +338,32 @@ function chase(f,m,dt,play,toast,ground){
   m.sensor=seen?m.target:null;
   const low=!m.offCourse;
   m.cooldown=max(0,m.cooldown-dt);
-  if(m.phase===0){
-    if(seen&&low)m.tracking=min(80,m.tracking+dt);
-    m.ratio=.65*clamp(m.tracking/80);
-    m.text=m.offCourse||m.brakeCue||(!seen?'Reacquire the drone  ·  '+nm(d):
-      m.tracking<80?'Trace uplink  ·  '+remaining(m.tracking,80):'Stay close until halfway');
-    m.code='TRACE';m.aim=0;
-    if(m.tracking>=80&&m.station>=m.total*.5){
-      m.phase=1;m.aim=0;play('gate');
-      transmit(m,f,'Uplink traced. You’re clear to engage the drone.');
-    }
-  }else if(!m.rockets.length&&m.loadout?.missiles===0){
-    m.aim=0;m.ready=false;m.button='';m.code='OUT';m.text='Reload missiles';
+  if(seen&&low)m.tracking+=dt;
+  m.ratio=.93*m.fatigue;
+  if(!m.rockets.length&&m.loadout?.missiles===0){
+    m.aim=0;m.ready=false;m.button='';m.code='OUT';
+    const wait=(m.loadout.reloadAt||0)-f.time;
+    m.text=m.offCourse||m.brakeCue||(wait>0?'Reload in '+Math.ceil(wait)+' s':'Reload missiles');
   }else if(!m.rockets.length){
     const aiming=m.aim;
-    const duration=1.6;
-    aimAt(f,m,dt,m.cooldown<=duration-dt&&low&&seen&&angle>.987&&d<.45*NM,duration,play);
-    if(aiming<.4&&m.aim>=.4&&m.breakAge>3.5){
+    const duration=1.68-.78*m.fatigue;
+    const inRange=d<.55*NM;
+    const centered=angle>.991-.011*m.fatigue;
+    aimAt(f,m,dt,m.cooldown<=duration-dt&&low&&seen&&centered&&inRange,duration,play);
+    const warning=.4*skill.reaction;
+    if(aiming<warning&&m.aim>=warning&&m.breakAge>3.5){
       m.breakSide*=-1;m.breakAge=0;
     }
     const cooling=m.cooldown>0;
     m.button=cooling?'':'Fire';
-    m.ratio=.65+.2*m.aim;m.code=cooling?'COOL':m.ready?'LOCK':'SEEK';
+    m.code=cooling?'COOL':m.ready?'LOCK':'SEEK';
     m.text=m.offCourse||m.brakeCue||(cooling?'Next missile in '+m.cooldown.toFixed(1)+' s':
-      m.ready?'Locked  ·  Fire missile':d>.45*NM?'Close to 0.45 NM':'Center the drone');
+      m.ready?'Locked  ·  Fire missile':!inRange?'Close to 0.55 NM  ·  '+nm(d):
+      !seen?'Reacquire the drone':centered?'Hold steady for lock':'Center the drone');
     if(m.action&&m.ready&&!cooling){
       launch(f,m,true,play);
       if(m.rockets.length){
+        m.rockets[0].trace=m.fatigue;
         m.evadeAge=0;m.cooldown=4;m.aim=0;
         m.evadeLift=m.target.y-along(m.advance,sample).y>67?-38:174;
       }
@@ -326,14 +372,16 @@ function chase(f,m,dt,play,toast,ground){
   const missile=m.rockets[0];
   if(missile){
     const result=flyMissile(f,m,dt,ground);
-    m.code='AWAY';m.text='Missile away  ·  Stay in the pass';m.ratio=.85+.14*clamp(missile.age/4);
+    m.code='AWAY';m.text=m.offCourse||m.brakeCue||'Missile away  ·  Stay in the pass';
     if(result==='hit'){
-      m.hit=m.blast=m.target.clone();m.blastAge=0;m.sensor=m.blast;
+      m.droneKill=true;m.hit=m.blast=m.target.clone();m.blastAge=0;m.sensor=m.blast;
       damageReporter(m)?.('drone');
       m.target=m.lead=null;m.rockets.length=0;play('splashDrone');m.code='HIT';
       transmit(m,f,'Contact down. We have the location of the listening post.');
     }else if(result==='miss'){
-      m.rockets.length=0;m.aim=0;play('airBurst');toast('Missile lost  ·  Reacquire');
+      m.rockets.length=0;m.aim=0;play('airBurst');
+      if(m.shots===1&&m.fatigue<.45)transmit(m,f,'It broke away. Save a missile for the last straight.');
+      toast('Missile lost  ·  Reacquire');
       if(!m.loadout&&m.shots>=4)f.failure='Out of missiles. Take the shot on a straight section of the canyon.';
     }
   }
@@ -343,13 +391,19 @@ function recon(f,m,dt,play,toast,ground){
   const alt=f.alt*FT;
   if(m.phase===0){
     const safe=radar(f,m,dt,450,play);
+    m.peakExposure=max(m.peakExposure,m.exposure);
     const inbound=f.pos.distanceTo(m.path[0]);
     if(safe)m.hold+=dt;
     m.text=!safe?'Radar  ·  Descend below 450 ft':m.hold<15?'Stay below 450 ft  ·  '+remaining(m.hold,15):'Fly low to the marker  ·  '+nm(inbound);
-    m.ratio=.3*clamp(m.hold/15);
+    m.ratio=.1*clamp(m.hold/15)+.1*clamp(1-inbound/7000);
+    if(m.hold>=15&&!m.approachCue){
+      m.approachCue=true;
+      transmit(m,f,'Follow the amber diamond. The dish is behind the headland.');
+    }
     if(m.hold>=15&&safe&&inbound<.42*NM){
-      m.phase=1;m.index=1;m.target=site;m.exposure=0;play('gate');
-      transmit(m,f,'Pop up now. Frame the dish and start the camera.');
+      m.phase=1;m.index=1;m.target=site;m.exposure=0;m.radar=false;play('gate');
+      m.code='CAM';m.text='Climb to 1,400–2,100 ft MSL';
+      transmit(m,f,'Climb now. Turn left to the dish and press Record.');
     }
   }else if(m.phase===1){
     m.sensor=site;
@@ -358,34 +412,76 @@ function recon(f,m,dt,play,toast,ground){
     const extended=survey(f);
     const clear=heading>.966&&d<(extended?5600:4300)&&visible(f.pos,site,ground);
     m.ready=correct&&clear&&Math.abs(f.bank)<26*RAD;m.button=m.active?'Recording':'Record';
+    if(m.action&&!m.active){m.active=true;m.button='Recording';play('select')}
     m.code=m.active?(m.ready?'REC':'HOLD'):'CAM';
-    if(m.action){m.active=true;m.button='Recording';play('select')}
+    if(m.data>0&&!m.ready){
+      m.frameLosses++;
+      toast('Frame lost  ·  Steady the camera');
+    }
     m.data=m.active&&m.ready?m.data+dt:0;
-    m.aim=clamp(m.data/3);m.ratio=.3+.34*m.aim;
-    m.text=!correct?(alt<1400?'Climb':'Descend')+' to 1,400–2,100 ft':!clear?'Face the dish within '+(extended?'3.0':'2.3')+' NM':!m.ready?'Level the wings':!m.active?'Start camera  ·  Keep site ahead':'Hold steady  ·  '+remaining(m.data,3);
+    m.aim=clamp(m.data/3);m.ratio=.2+.23*m.aim;
+    m.text=!correct?(alt<1400?'Climb':'Descend')+' to 1,400–2,100 ft MSL':
+      !clear?'Face the dish within '+(extended?'3.0':'2.3')+' NM':!m.ready?'Level the wings':
+      !m.active?'Press Record  ·  Keep dish ahead':'Hold steady  ·  '+remaining(m.data,3);
     if(m.data>=3){
       m.phase=2;m.button='';m.index=2;m.target=m.path[2];m.checkpoint=f.time;
-      m.code='SAVED';m.sensor=null;m.active=false;play('gate');
-      transmit(m,f,'Images received. Cross the ridge, then get low over the water.');
+      m.code='SAVED';m.sensor=null;m.active=false;m.ready=false;m.aim=0;play('gate');
+      m.text='Photo saved  ·  Cross the ridge';
+      transmit(m,f,'Photo saved. Clear the ridge to reach the two relay stations.');
     }else if(d<800&&heading<0){
       m.text='Turn back for another photo pass';
     }
   }else{
-    m.sensor=null;
-    const overSea=ground(f.pos.x,f.pos.z)<=0;
     const left=m.target.distanceTo(f.pos);
-    if(m.index===2&&left<1070){m.index=3;m.target=m.path[3];m.checkpoint=f.time;play('gate')}
-    if(m.index>2){
-      if(overSea&&f.agl*FT<650)m.track+=dt;
-      if(f.time-m.checkpoint>9)radar(f,m,dt,650,play);
-      if(f.pos.distanceTo(m.target)<1100&&m.index<m.path.length-1){m.target=m.path[++m.index];play('gate')}
-      m.text=overSea&&f.agl*FT<650?'Transmit low  ·  '+remaining(m.track,9):'Descend below 650 ft over water';
-      if(m.track>=9&&m.index>=4){m.done=true;return}
-      if(m.track>=9)m.text='Reach the next coastal marker';
-    }else{
-      m.code='EXIT';m.text='Cross the ridge above 1,300 ft';
+    if(m.index===2){
+      m.code='RIDGE';m.text='Cross ridge above 1,300 ft MSL';
+      m.ratio=.43+.09*clamp(1-left/6000);
+      if(left<1000&&alt>=1300){
+        m.target=m.path[++m.index];m.checkpoint=f.time;play('gate');
+        transmit(m,f,'Descend over the inlet. Keep below 650 feet to stay hidden.');
+      }
+      return;
     }
-    m.ratio=.64+.36*clamp(m.track/9);
+    // Allow the dive off the ridge before reintroducing radar. Remaining
+    // high after the dive blocks each handoff, including the final exit.
+    const overSea=ground(f.pos.x,f.pos.z)<=0;
+    const low=f.agl*FT<650;
+    if(f.time-m.checkpoint>11)radar(f,m,dt,650,play);
+    m.peakExposure=max(m.peakExposure,m.exposure);
+    if(m.index===3){
+      m.text='Descend below 650 ft over water';m.ratio=.52;
+      if(left<1050){
+        m.target=m.path[++m.index];play('gate');
+        transmit(m,f,'Point at relay A with wings level. Upload starts automatically.',5);
+      }
+      return;
+    }
+    if(m.index===6){
+      m.text=low?'Fly low to exit  ·  '+nm(left):'Exit below 650 ft';
+      m.ratio=.9+.1*clamp(1-left/3000);
+      if(left<790&&low&&overSea){
+        m.done=true;m.ratio=1;m.text='Both transmissions confirmed';play('gate');
+      }
+      return;
+    }
+    // Relay A and B carry separate halves. Valid packets survive a poor
+    // turn, but the second half cannot be sent in the first footprint.
+    const second=m.index===5,relay=second?'B':'A';
+    const facing=ray.subVectors(m.target,f.pos).normalize().dot(f.forward)>.89;
+    const stable=Math.abs(f.bank)<35*RAD;
+    const inRange=left<1.24*NM;
+    const end=second?10:5;
+    if(low&&overSea&&inRange&&facing&&stable)m.track=min(end,m.track+dt);
+    m.code='TX '+relay;
+    m.ratio=.52+.38*m.track/10;
+    m.text=!low||!overSea?'Stay below 650 ft over water':
+      m.track>=end?'Cross relay '+relay+'  ·  '+nm(left):
+      !facing?'Turn toward relay '+relay:!inRange?'Close to relay '+relay+'  ·  '+nm(left):
+      !stable?'Level wings for relay '+relay:'Uploading '+relay+'  ·  '+remaining(m.track,end);
+    if(m.track>=end&&left<850&&low&&overSea){
+      m.target=m.path[++m.index];play('gate');
+      transmit(m,f,second?'Transmission complete. Leave the inlet below radar.':'First half received. Turn northeast for relay B.');
+    }
   }
 }
 function offshore(f,m,dt,play,toast,ground){
@@ -406,35 +502,68 @@ function offshore(f,m,dt,play,toast,ground){
     if(m.burstAge>3.5)f.failure=m.failedDrop;
     return;
   }
+  // The deadline is shared with the failure check in tick. Warn before
+  // the turn becomes urgent, then leave the release countdown readable.
+  const left=Math.ceil(m.deadline-f.time);
+  if(m.nextWarning&&left<=m.nextWarning&&left>0){
+    toast('Convoy reaches the strait in '+left+' s',3);
+    m.nextWarning=left>30?30:left>15?15:0;
+  }
   const d=m.target.distanceTo(f.pos),alt=f.agl*FT;
   const agreement=ray.subVectors(m.target,f.pos).setY(0).normalize().dot(f.forward);
-  const aligned=agreement>.83;
+  const aligned=agreement>.83,second=m.index===1;
+  const base=second?.5:0;
+  const band=second?'1,650–2,300':'900–1,600';
   m.sensor=m.blastAge<2.8?m.blast:m.target;
-  m.button=m.armed?'Release':'Arm';
+  m.button=m.armed?(m.phase?'Release':''):'Arm';
   if(!m.armed)m.ready=true;
-  if(!m.armed&&m.action){m.armed=true;m.ready=false;play('select');toast('Guided bombs armed');m.action=false}
+  if(!m.armed&&m.action){
+    m.armed=true;m.ready=false;m.action=false;
+    m.button=m.phase?'Release':'';
+    play('select');toast(second?'Second bomb armed':'Guided bomb armed');
+  }
   if(!m.phase){
-    const safe=radar(f,m,dt,400,play);
-    if(safe&&aligned)m.hold+=dt;
-    m.text=!safe?'Descend below 400 ft':!aligned?'Turn toward the convoy':m.hold<12?'Stay low  ·  '+remaining(m.hold,12):'Stay low until climb cue  ·  '+nm(max(0,d-6900));
-    m.ratio=.2*clamp(m.hold/12);
-    if(d<6900&&safe&&m.hold>=12){
-      m.phase=1;play('gate');transmit(m,f,'Climb for release. Keep the marked ship ahead until impact.');
+    // Allow a full weapon-camera replay, roll-out and descent after the
+    // strike. The second ship has its own search radar and a higher drop.
+    const ceiling=second?500:400,range=second?8600:6900;
+    const grace=second&&m.blastAge<15;
+    const safe=grace?alt<ceiling:radar(f,m,dt,ceiling,play);
+    m.peakExposure=max(m.peakExposure,m.exposure);
+    if(safe&&aligned){
+      if(second)m.secondHold+=dt;else m.hold+=dt;
+    }
+    const hold=second?m.secondHold:m.hold;
+    const need=second?10:12;
+    if(grace)m.code='BREAK';
+    m.text=!safe?'Descend below '+ceiling+' ft'+(grace?'  ·  Radar in '+remaining(m.blastAge,15):''):!aligned?'Turn toward the marked ship':
+      hold<need?'Stay under '+ceiling+' ft  ·  '+remaining(hold,need):
+      'Stay low until climb cue  ·  '+nm(max(0,d-range));
+    m.ratio=base+.14*clamp(hold/need);
+    if(d<range&&safe&&aligned&&hold>=need){
+      m.phase=1;m.radar=false;m.exposure=0;m.code='CLIMB';play('gate');
+      m.button=m.armed?'Release':'Arm';
+      m.text='Climb to '+band+' ft';
+      transmit(m,f,'Climb to '+band+' feet. '+(m.armed?'Keep the steering mark centered.':'Press Arm to enable release.'),5);
     }
     return;
   }
-  const band=alt>=900&&alt<=1600;
+  const lower=second?1650:900,upper=second?2300:1600;
   if(!m.bomb){
-    if(!m.armed){m.text='Arm guided bombs';m.code='SAFE';return}
-    releaseCue(f,m,play,band?'':(alt<900?'Climb':'Descend')+' to 900–1,600 ft');
-    m.ratio=.2+m.index*.4+.12*m.aim;
+    if(!m.armed){m.text='Press Arm  ·  '+band+' ft';m.code='SAFE';return}
+    releaseCue(f,m,play,alt>=lower&&alt<=upper?'':(alt<lower?'Climb':'Descend')+' to '+band+' ft');
+    m.ratio=base+.14+.14*m.aim;
+    if(!m.announced&&m.drop.aligned&&m.drop.seconds<10&&m.drop.seconds>4){
+      m.announced=true;
+      transmit(m,f,'Release on green. Keep the ship ahead until impact.');
+    }
     if(m.ready&&m.action)launch(f,m,false,play);
     else if(m.action)toast('Wait for the green release cue');
   }else{
     const b=m.bomb;
     const result=flyBomb(f,m,dt,ground);
+    m.guidanceLoss=max(m.guidanceLoss,b.lost);
     m.ready=false;m.button='';m.code=b.blind||b.lost>.3?'LOST':'GUIDE';
-    m.ratio=.2+.4*m.index+.12+.28*clamp(b.age/b.time);
+    m.ratio=base+.28+.22*clamp(b.age/b.time);
     m.text=b.blind?'Guidance lost':b.lost>.3?'Turn back to restore guidance':
       (b.time-b.age<2?'Bomb away':'Keep ship ahead')+'  ·  '+remaining(b.age,b.time);
     if(result==='miss'){
@@ -445,7 +574,10 @@ function offshore(f,m,dt,play,toast,ground){
       damageReporter(m)?.('ship');
       m.blast=b.pos.clone();m.groundBlast=true;m.blastAge=0;m.bomb=null;m.aim=0;
       m.sensor=m.blast;m.target=m.path[++m.index]||null;
-      transmit(m,f,m.index===1?'First jammer is dark. Second ship marked.':'North Coast is back on the air. Bring it home.');
+      if(m.index===1){
+        m.phase=0;m.armed=false;m.announced=false;m.ratio=.5;
+        transmit(m,f,'First jammer dark. Bank left, descend below 500 feet and re-arm.',11);
+      }else transmit(m,f,'North Coast is back on the air. Bring it home.');
     }
   }
 }

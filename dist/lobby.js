@@ -1,11 +1,14 @@
 import {createMultiplayer,scenarios,separations,defaultSeparation,defaultAI,respawnTimes} from './multiplayer-client.js';
+import {difficultyNames,difficultyTier} from './difficulty.js';
 import {roomChat} from './room-chat.js';
 import {track} from './analytics.js';
 import {roomEvents} from './room-events.js';
+import {battleBrief,battleResult} from './battle-hud.js';
 
 const $=id=>document.getElementById(id);
 const escapeHtml=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const modes={coop:'Co-op vs AI',teams:'Red vs Blue'};
+const modeLabel=r=>r.mode==='coop'?modes.coop+' · '+difficultyNames[difficultyTier(r.difficulty)]:modes[r.mode];
 const vacant=r=>r.phase==='lobby'&&r.count===0;
 const button=(action,label,primary=false)=>'<button type="button" data-mp="'+action+'" class="'+(primary?'mpPrimary':'')+'">'+label+'</button>';
 const pilotKey='falcon-callsign';
@@ -20,15 +23,23 @@ function options(key,title,choices,selected,disabled){
 }
 const aiCounts=Object.fromEntries(Array.from({length:26},(_,i)=>[i,i||'Auto']));
 const aiDelays=Object.fromEntries(respawnTimes.map(s=>[s,s?s+' s':'Off']));
-const settingValue=(key,value)=>['aiCount','aiRespawn','separation'].includes(key)?Number(value):value;
-function aiRule({aiCount=defaultAI.aiCount,aiRespawn=defaultAI.aiRespawn}){
+const settingValue=(key,value)=>['aiCount','aiRespawn','separation','difficulty'].includes(key)?Number(value):value;
+const aiBehavior=[
+  'AI pilots react slowly and give you time to evade.',
+  'AI pilots react at standard speed.',
+  'AI pilots react quickly and turn harder.',
+  'AI pilots react fastest and evade aggressively.'
+];
+function aiRule({aiCount=defaultAI.aiCount,aiRespawn=defaultAI.aiRespawn,difficulty}){
   const opponents=aiCount?Number(aiCount)+' AI '+(aiCount===1?'opponent.':'opponents.'):'One AI opponent per pilot.';
-  return opponents+' '+(aiRespawn?'AI jets return after '+Number(aiRespawn)+' seconds.':'Defeat all AI opponents to win.');
+  return opponents+' '+(aiRespawn?'AI jets return after '+Number(aiRespawn)+' seconds.':'Defeat all AI opponents to win.')+
+    ' '+aiBehavior[difficultyTier(difficulty)];
 }
 function aiOptions(room,disabled=false){
   return '<div class="mpAI" id="coopOptions"'+(room.mode==='teams'?' hidden':'')+'>'+
     options('aiCount','AI opponents',aiCounts,room.aiCount??defaultAI.aiCount,disabled)+
     options('aiRespawn','AI respawn',aiDelays,room.aiRespawn??defaultAI.aiRespawn,disabled)+
+    options('difficulty','AI difficulty',difficultyNames,difficultyTier(room.difficulty),disabled)+
     '<p id="coopHint" aria-live="polite">'+aiRule(room)+'</p></div>';
 }
 function selectedSettings(){
@@ -44,7 +55,7 @@ export function inviteUrl(url,code,pin){
   u.hash=new URLSearchParams(pin?{join:code,pin}:{join:code});
   return u.href;
 }
-export function createLobby({modal,hide,launch,returnToMenu,notify=()=>{},activity=()=>{}}){
+export function createLobby({updates,modal,hide,launch,returnToMenu,notify=()=>{},activity=()=>{}}){
   let flying=null;
   function population(count){
     flying=count;
@@ -56,7 +67,15 @@ export function createLobby({modal,hide,launch,returnToMenu,notify=()=>{},activi
   try{name=localStorage.getItem(pilotKey)||''}catch{}
   let chat;
   const events=roomEvents(track);
-  const net=createMultiplayer({onRoom:roomChanged,onFrame:events.frame,onExit:events.exit,
+  let outcome=null;
+  function frame(snapshot){
+    events.frame(snapshot);
+    if(snapshot.battle?.winner){
+      const player=snapshot.actors.find(a=>a.id===net.id);
+      outcome=battleResult(snapshot.battle,snapshot.scores,player?.team);
+    }
+  }
+  const net=createMultiplayer({updates,onRoom:roomChanged,onFrame:frame,onExit:events.exit,
     onError:disconnected,onChat:(messages,m)=>chat?.update(messages,m)});
   function stopChat(){chat?.destroy();chat=null}
   const identify=()=>input('Pilot name','callSign',name,20);
@@ -91,14 +110,20 @@ export function createLobby({modal,hide,launch,returnToMenu,notify=()=>{},activi
     $('shade').className='settingsMode multiplayerMode';
     const root=$('roomPanel');
     root.onclick=onClick;
-    root.onchange=event=>{
+    root.onchange=async event=>{
       const k=event.target.dataset.option;
       if(!k)return;
       if(page==='create'){
-        if(k==='mode')$('coopOptions').hidden=event.target.value==='teams';
-        if(k==='aiCount'||k==='aiRespawn')$('coopHint').textContent=aiRule(selectedSettings());
+        if(k==='mode'){
+          $('coopOptions').hidden=event.target.value==='teams';
+          $('battleRules').hidden=event.target.value!=='teams';
+        }
+        if(k==='aiCount'||k==='aiRespawn'||k==='difficulty')$('coopHint').textContent=aiRule(selectedSettings());
       }else if(page==='room'&&net.id===net.room.admin){
-        task('configure',()=>net.configure({[k]:settingValue(k,event.target.value)}));
+        await task('configure',()=>net.configure({[k]:settingValue(k,event.target.value)}));
+        // Successful changes render a new panel. If the server rejected
+        // the edit, keep the host's selection in sync with the other pilots.
+        if(root===$('roomPanel')&&net.room)event.target.value=String(net.room[k]??defaultAI[k]??event.target.value);
       }
     };
     root.onsubmit=event=>{event.preventDefault();submit()};
@@ -122,7 +147,7 @@ export function createLobby({modal,hide,launch,returnToMenu,notify=()=>{},activi
     const live=r.phase==='playing',full=r.count>=10;
     return '<button class="mpList" data-room="'+escapeHtml(r.code)+'" '+(live||full?'disabled':'')+'>'+
       '<span><strong>'+escapeHtml(r.title)+'</strong><small>'+(r.private?'Private · PIN required':'Public')+'</small></span>'+
-      '<span>'+modes[r.mode]+'<small>'+scenarios[r.scenario]+' · '+r.separation/1000+' km</small></span>'+
+      '<span>'+modeLabel(r)+'<small>'+scenarios[r.scenario]+' · '+r.separation/1000+' km</small></span>'+
       '<span>'+r.count+' / 10</span><b>'+(live?'In flight':full?'Full':vacant(r)?'Take over':'Join →')+'</b></button>';
   }
   let rooms=[];
@@ -153,6 +178,7 @@ export function createLobby({modal,hide,launch,returnToMenu,notify=()=>{},activi
       if(rendered!==html){
         const list=$('rooms'),code=document.activeElement?.dataset?.room;
         list.innerHTML=rendered=html;
+        updates?.refresh();
         if(code){
           const current=Array.from(list.querySelectorAll('[data-room]')).find(b=>b.dataset.room===code&&!b.disabled);
           (current||$('refreshServers')).focus({preventScroll:true});
@@ -173,7 +199,7 @@ export function createLobby({modal,hide,launch,returnToMenu,notify=()=>{},activi
     }
   }
   function list(notice=''){
-    selected=invite=null;rooms=[];rendered='';
+    selected=invite=outcome=null;rooms=[];rendered='';
     screen('list','Multiplayer','<div class="mpTools">'+identify()+
       '<button type="button" data-mp="refresh" id="refreshServers">Refresh</button>'+button('create','Create server',true)+'</div>'+
       '<div class="mpSummary"><h3>Servers</h3><span id="mpActivity"></span><small>Updates every 10 seconds</small></div><div id="rooms">Looking for servers…</div>');
@@ -184,14 +210,15 @@ export function createLobby({modal,hide,launch,returnToMenu,notify=()=>{},activi
     selected=r;
     const takeover=vacant(r);
     screen('join',takeover?'Take over server':'Join server','<form><h3>'+escapeHtml(r.title)+'</h3><p>'+
-      (r.mode?modes[r.mode]+' · '+scenarios[r.scenario]+' · '+r.separation/1000+' km':'Invite · '+escapeHtml(r.code))+
+      (r.mode?modeLabel(r)+' · '+scenarios[r.scenario]+' · '+r.separation/1000+' km':'Invite · '+escapeHtml(r.code))+
       '</p>'+(r.mode==='coop'&&r.aiCount!=null&&r.aiRespawn!=null?'<p>'+aiRule(r)+'</p>':'')+
+      (r.mode==='teams'?battleBrief():'')+
       (takeover?'<p>The first pilot to join this empty server becomes its admin.</p>':'')+
       identify()+(r.private?input('Four-digit code','roomPin',pin,4,'type="password" inputmode="numeric" pattern="[0-9]{4}"'):'')+
       moderation+'<button class="mpPrimary">'+(takeover?'Take over':'Join server')+'</button></form>');
   }
   function create(){
-    screen('create','Create server','<form>'+identify()+input('Server name','roomName',draft.title||'',32)+settings(draft)+aiOptions(draft)+
+    screen('create','Create server','<form>'+identify()+input('Server name','roomName',draft.title||'',32)+settings(draft)+aiOptions(draft)+battleBrief(draft.mode==='teams')+
       radio('Private server','roomPrivate',draft.private)+'<p>Private servers stay listed. Pilots need your four-digit code or invite link to join.</p>'+moderation+'<button class="mpPrimary">Create server</button></form>');
   }
   function saveDraft(){
@@ -215,7 +242,7 @@ export function createLobby({modal,hide,launch,returnToMenu,notify=()=>{},activi
     screen('queue','Server queue','<div class="mpQueue">'+
       '<div class="mpTicket"><span id="queueLabel">Queue position</span><strong id="queueValue" aria-live="polite"></strong></div>'+
       '<div class="mpQueueCopy"><h3 id="queueTitle" role="status"></h3><p id="queueHelp"></p>'+
-      '<small>'+escapeHtml(draft.title)+' · '+modes[draft.mode]+' · '+scenarios[draft.scenario]+'</small></div>'+
+      '<small>'+escapeHtml(draft.title)+' · '+modeLabel(draft)+' · '+scenarios[draft.scenario]+'</small></div>'+
       '<div class="mpQueueActions">'+button('cancel','Cancel')+
       '<button type="button" data-mp="claim" class="mpPrimary" id="claimServer" hidden>Claim server</button></div></div>');
     notified=false;
@@ -311,18 +338,18 @@ export function createLobby({modal,hide,launch,returnToMenu,notify=()=>{},activi
     clearTimer();
     if(room.phase==='playing'){
       if(!playing){
-        playing=true;page='flight';serial++;
+        outcome=null;playing=true;page='flight';serial++;
         chat?.mount($('flight'),true);
         launch(net);
       }else chat?.update();
       return;
     }
-    if(playing){playing=false;returnToMenu()}
+    if(playing){playing=false;returnToMenu();updates?.check()}
     const admin=net.id===room.admin,teams=room.mode==='teams',n=room.players.length;
     const side=team=>{
       const pilots=room.players.filter(p=>p.team===team);
       return '<section class="mpSquad '+team+'" data-team="'+team+'"><h3>'+
-        (teams?(team==='blue'?'Blue team':'Red team'):'Allied pilots')+' · '+pilots.length+'</h3>'+
+        (teams?(team==='blue'?'Blue team · North Coast':'Red team · Carrier'):'Allied pilots')+' · '+pilots.length+'</h3>'+
         (pilots.map(p=>'<div class="mpPilot" data-id="'+escapeHtml(p.id)+'" draggable="'+(admin&&teams)+'"><strong>'+escapeHtml(p.name)+'</strong>'+
            (p.id===net.id?'<i>You</i>':'')+(p.id===room.admin?'<i>Admin</i>':'')+
            (admin&&teams?button('move',team==='red'?'Move to blue':'Move to red'):'')+'</div>').join('')||
@@ -332,7 +359,9 @@ export function createLobby({modal,hide,launch,returnToMenu,notify=()=>{},activi
     const typing=chat?.editing(),selectedOption=document.activeElement?.dataset?.option;
     screen('room','Server lobby','<div class="mpSummary"><h3>'+escapeHtml(room.title)+'</h3><span>'+n+' / 10 pilots</span>'+
       (room.private?'<span class="mpPin">'+(admin?'PIN · '+escapeHtml(net.pin):'Private')+'</span>':'<span>Public</span>')+
-      (admin?button('invite','Copy invite link'):'')+'</div>'+settings(room,!admin)+
+      (admin?button('invite','Copy invite link'):'')+'</div>'+
+      (teams&&outcome?'<div class="lastBattle" role="status"><b>'+outcome.title+'</b> '+escapeHtml(outcome.detail)+' · '+escapeHtml(outcome.score)+'</div>':'')+
+      settings(room,!admin)+(teams?battleBrief():'')+
       '<div class="mpTeams">'+side('blue')+(teams?side('red'):'<section class="mpSquad red"><h3>AI interceptors · '+(Number(room.aiCount)||n)+'</h3>'+aiOptions(room,!admin)+'</section>')+'</div>'+
       '<div class="mpFooter">'+button('leave','Leave server')+'<p>'+
       (admin?(teams?'Drag pilots or use Move. Each team needs a pilot.':'Share an invite or start a solo sortie.'):'Waiting for the admin to launch.')+'</p>'+
@@ -393,7 +422,8 @@ export function createLobby({modal,hide,launch,returnToMenu,notify=()=>{},activi
     if(net.room){events.error('state',error.status);return}
     stopChat();
     if(playing){playing=false;returnToMenu()}
-    list(error.message);
+    list(updates?.blocked?'':error.message);
+    updates?.check();
   }
   // The client releases its seat on pagehide. A restored page must not
   // display a stale reservation or let a pilot click into a closed room.
@@ -402,7 +432,7 @@ export function createLobby({modal,hide,launch,returnToMenu,notify=()=>{},activi
     if(page==='queue'&&!net.queue){close();message('You left the queue. Create the server again to rejoin.')}
     if((page==='room'||playing)&&!net.room)disconnected(new Error('Disconnected from the room. Join again.'));
   });
-  function leave(){clearTimer();stopChat();playing=false;page='';serial++;net.leave()}
+  function leave(){clearTimer();stopChat();playing=false;outcome=null;page='';serial++;net.leave()}
   return {open(hash){
     invite=hash?invitation(hash):null;
     if(invite){

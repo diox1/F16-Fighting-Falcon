@@ -1,8 +1,24 @@
 import * as T from './three.module.js';
 import {along,direction,passFloor} from './pass.js';
+import {fronts} from './atmosphere.js';
 const {sin,cos,max,min,hypot,atan,sqrt,ceil}=Math;
 const sites=[[10800,1,12],[24470,-1,11]];
 const clamp=x=>max(0,min(1,x));
+// Match the terrain's sunlight probes at the four different sun positions.
+// One sample per row is enough for the narrow ribbon. Blend those values
+// as weather fronts move so no ray queries run during flight.
+const suns=[fronts[0].sun,fronts[1].sun,fronts[2].sun,fronts[4].sun];
+function exposure(ground,x,y,z){
+  return suns.map(sun=>{
+    let rise=-1;
+    for(let d=24;d<9000;d*=1.625){
+      rise=max(rise,(ground(x+sun.x*d,z+sun.z*d)-y-5)/d);
+      if(rise>sun.y+.066||y+(sun.y-.066)*d>3900)break;
+    }
+    const u=clamp(.5+(sun.y-rise)/.132);
+    return Math.round(255*u*u*(3-2*u));
+  });
+}
 
 // The same path samples drive both the mesh and the wet zone. Keep the
 // dense falling sheet local, but let finer drops spread across the pool.
@@ -61,7 +77,7 @@ function cascade(station,side,span,ground){
   for(let i=0;i<=n;i++){
     const d=lip-step*i;
     const k=span*(.23*sin(d*.054+seed)+.12*cos(d*.093)+.071*sin(d*.164+seed));
-    const y=ground(...point(d,k)),prev=path.at(-1);
+    const [x,z]=point(d,k),y=ground(x,z),prev=path.at(-1);
     const slope=max(0,(height(d+6)-height(d-6))/12);
     const turn=atan((height(d+15)-height(d))/15)-atan((height(d)-height(d-15))/15);
     const impact=clamp(turn*2.6+.55*clamp((34-y+pool)/30));
@@ -70,13 +86,13 @@ function cascade(station,side,span,ground){
       const next=min(48,sqrt(max(18,speed*speed*(1-ds*(.009+.023*impact))+19.62*(prev.y-y))));
       length+=ds;elapsed+=2*ds/(speed+next);speed=next;
     }
-    path.push({d,k,y,slope,impact,s:length,t:elapsed});
+    path.push({d,k,y,slope,impact,s:length,t:elapsed,sky:exposure(ground,x,y,z)});
   }
 
   // A rock-hugging wet bed and a second veil thrown out over the ledges.
   // Both use the same time coordinate. Only the bed has exact 0/1 banks,
   // which are also used by forest.js for the clearing beside the water.
-  const pos=[],flow=[],bed=[],index=[];
+  const pos=[],flow=[],bed=[],index=[],light=[];
   function grid(rows,cols,vertex){
     for(let i=0;i<=rows;i++)for(let j=0;j<=cols;j++){
       const m=pos.length/3;
@@ -95,33 +111,39 @@ function cascade(station,side,span,ground){
     pos.push(px,y+.24+slope*.44+jump*.48,pz);
     flow.push(layer?.001+.998*u:u,a,t);
     bed.push(s+seed,offset,impact,layer);
+    light.push(...path[i].sky);
   });
 
   // Whitecaps at the hydraulic jump fan out across the actual river mesh.
   // The flow drifts downstream as the eddies leave the point of impact.
-  const width=span*2.9;
+  const width=span*2.9,down=v.y>0?-1:1,footLight=path.at(-1).sky;
   grid(18,20,(i,u)=>{
     const r=i/18*1.9-.38,b=(u-.5)*2;
-    const [x,z]=point(foot-5-r*width,b*width-.24*r*width);
-    const h=ground(x,z);
-    pos.push(x,h+.24,z);flow.push(.001+.998*u,1,0);
-    bed.push(r,b,clamp((pool+7-h)/5),2);
+    const k=(b-.24*r)*width,[x,z]=point(foot-5-r*width,k);
+    const h=ground(x,z),datum=passFloor(station+k);
+    // Use river-relative metres, including the sign of the current on
+    // this side of the divide. Clip the foam once the bed rises inland.
+    pos.push(x,h+.24,z);flow.push(.001+.998*u,1,seed);
+    bed.push(r,down*k/width,clamp((datum+2.1-h)/1.6),2);
+    light.push(...footLight);
   });
   const sheet=geometry(index,{position:[pos,3],flow:[flow,3],bed:[bed,4]});
+  sheet.setAttribute('skyline',new T.Uint8BufferAttribute(light,4,true));
 
   // Spray is emitted all the way down the wall, denser at ledges, then
   // rises in an expanding arc from the pool. Motion is evaluated from the
   // simulation clock so replay, restart and frame rate never change it.
-  const verts=[],plume=[],arc=[],uv=[],faces=[];
+  const verts=[],plume=[],arc=[],uv=[],faces=[],daylight=[];
   let state=station;
   const rand=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
-  function puff(d,k,y,size,drift,spread,drop,rise,rate,alpha){
+  function puff(d,k,y,size,drift,spread,drop,rise,rate,alpha,sky){
     const [x,z]=point(d,k),[tx,tz]=point(d-drift,k+spread);
     const id=rand()*64,m=verts.length/3;
     for(let i=0;i<4;i++){
       verts.push(x,y,z);arc.push(tx-x,-drop,tz-z,rise);
       plume.push(id,size,rate,alpha);
       uv.push(i%2?1:-1,i<2?-1:1);
+      daylight.push(...sky);
     }
     faces.push(m,m+1,m+2,m+1,m+3,m+2);
   }
@@ -132,16 +154,17 @@ function cascade(station,side,span,ground){
     const h=ground(...point(d,offset)),size=(.22+.42*rand()+.29*impact)*span;
     const drift=5+rand()*7;
     puff(d-1.35,offset,h+1.3,size,drift,(rand()-.5)*size*1.44,
-      max(1,h-ground(...point(d-drift,offset))),impact*size*.6,.65+rand()*.6,.37+.32*impact);
+      max(1,h-ground(...point(d-drift,offset))),impact*size*.6,.65+rand()*.6,.37+.32*impact,path[i].sky);
   }
   for(let j=0;j<49;j++){
     const fine=j<15,sideways=rand()-.5;
     const size=(fine?.53+.51*rand():.17+.36*rand())*span;
     puff(foot-2-rand()*span*.72,span*sideways*1.7,pool+1.7,size,
-      (.54+1.22*rand())*span,sideways*span,0,span*(fine?.8+rand()*.63:.2+rand()*.42),
-      fine?.24+rand()*.2:.63+rand()*.41,fine?.31:.59);
+      (.54+1.22*rand())*span,(sideways+down*(fine?.57:.22))*span,0,span*(fine?.8+rand()*.63:.2+rand()*.42),
+      fine?.24+rand()*.2:.63+rand()*.41,fine?.31:.59,footLight);
   }
   const spray=geometry(faces,{position:[verts,3],arc:[arc,4],plume:[plume,4],uv:[uv,2]});
+  spray.setAttribute('skyline',new T.Uint8BufferAttribute(daylight,4,true));
   spray.computeBoundingSphere();spray.boundingSphere.radius+=span*4;
   return {sheet,spray,zone:{base,v,side,span,pool,path}};
 }
@@ -149,23 +172,30 @@ function cascade(station,side,span,ground){
 const lighting=`
   precision highp sampler3D;
   uniform sampler3D noise;
-  uniform float time,mist,gold;
+  uniform float time;
+  uniform vec3 diffuse,direct;
+  varying float irradiance;
   vec3 foamLight(float light){
-    return mix(vec3(.53,.67,.78),vec3(.46,.48,.56),gold)*light*(1.-mist*.48);
+    return (diffuse+direct*irradiance)*light;
   }
 `;
 export function cascades(scene,ground,noiseTex){
-  const uniforms={noise:{value:noiseTex},time:{value:0},mist:{value:0},gold:{value:0}};
+  const weights=new T.Vector4(1,0,0,0);
+  const uniforms={noise:{value:noiseTex},time:{value:0},skyWeights:{value:weights},
+    diffuse:{value:new T.Color()},direct:{value:new T.Color()},
+    wind:{value:0},sunDir:{value:fronts[0].sun}};
   const mat=new T.ShaderMaterial({uniforms,transparent:true,side:T.DoubleSide,
     forceSinglePass:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-.65,
     vertexShader:`
       attribute vec3 flow;
-      attribute vec4 bed;
+      attribute vec4 bed,skyline;
+      uniform vec4 skyWeights;
       varying vec3 v;
       varying vec4 bank;
-      varying float d;
+      varying float d,irradiance;
       void main(){
         v=flow;bank=bed;
+        irradiance=dot(skyline,skyWeights);
         vec4 p=modelViewMatrix*vec4(position,1.);
         d=-p.z;
         gl_Position=projectionMatrix*p;
@@ -176,17 +206,31 @@ export function cascades(scene,ground,noiseTex){
       varying float d;
       vec4 pool(){
         vec2 p=bank.xy;
-        float r=length(p*vec2(.81,1.22));
-        vec4 eddy=texture(noise,vec3(p*.84,time*.055));
-        vec2 q=vec2(mix(p.x,r,.52)-time*.137,p.y)+.59*(eddy.rg-.5);
-        vec4 bubbles=texture(noise,vec3(q*1.84,time*.046));
-        vec4 ripples=texture(noise,vec3(q*4.6,time*.072));
-        float cap=.48*eddy.g+.53*bubbles.a+.28*ripples.b+.18*bubbles.r;
-        float white=smoothstep(.47,.91,cap-.26*r+.12);
-        float edge=smoothstep(-.38,-.04,p.x)*(1.-smoothstep(.54,1.13,r+.48*(eddy.r-.5)));
-        float skirt=1.-smoothstep(.79,1.,abs(p.y));
-        vec3 tint=mix(vec3(.057,.25,.29),foamLight(1.09),white);
-        return vec4(tint,edge*skirt*bank.z*(.38+.53*white));
+        float phase=v.z*.0193;
+        vec4 eddy=texture(noise,vec3(p*.69,time*.038+phase));
+        // The fresh jet fans out, then the river bends it downstream.
+        // An unequal pair of return currents winds the sides into curls.
+        vec2 e=p-vec2(.12,.31*p.x*p.x);
+        vec2 a=e-vec2(.36,.36),b=e-vec2(.21,-.34);
+        vec2 curl=vec2(-a.y,a.x)*(.09/(.053+dot(a,a)))
+                 -vec2(-b.y,b.x)*(.059/(.038+dot(b,b)));
+        vec2 twist=e+.28*(eddy.rg-.5)+curl;
+        float r=length(e*vec2(.92,1.25));
+        vec2 q=vec2(mix(twist.x,r,.44)-time*.147,twist.y-time*.048);
+        vec4 bubbles=texture(noise,vec3(q*1.64,time*.059+phase));
+        vec4 ripples=texture(noise,vec3((.64*q+.36*p)*3.87+.36*bubbles.rb,time*.094-phase));
+        float jump=r+.30*(eddy.g-.5)+.15*(bubbles.r-.5);
+        float lip=1.-smoothstep(.02,.125,abs(jump-.48-.042*(eddy.r-.5)));
+        float cap=.32*eddy.g+.49*bubbles.a+.41*ripples.b+.19*bubbles.r;
+        float white=smoothstep(.47,.91,cap-.31*r+.13+.14*lip);
+        float edge=smoothstep(-.35,.07,p.x)*(1.-smoothstep(.41,1.13,jump));
+        // Keep thin tongues of foam on the wetted margin, without laying
+        // the blue pool colour across exposed stones on the bank.
+        float wet=smoothstep(.13,.86,bank.z);
+        float wash=(1.-wet)*white*smoothstep(.07,.56,bank.z);
+        float skirt=(1.-smoothstep(.77,.995,abs(v.x*2.-1.)))*(1.-smoothstep(1.17,1.51,p.x));
+        vec3 tint=mix(vec3(.039,.27,.31)*foamLight(1.33),foamLight(.96+.34*ripples.g),white);
+        return vec4(tint,edge*skirt*(wet*(.21+.74*white)+.64*wash));
       }
       vec4 falling(){
         float s=bank.x,impact=bank.z,layer=bank.w;
@@ -200,14 +244,18 @@ export function cascades(scene,ground,noiseTex){
         vec4 plume=texture(noise,q+.16*(boil.gba-.5));
         float dx=bend+.11*(plume.g-.5);
         vec4 fleck=texture(noise,vec3(dx*5.7,travel*.87,boil.b*.3+time*.032));
-        vec4 veins=texture(noise,vec3(dx*4.23,s*.018+rock.r*.18,time*.026));
+        vec4 veins=texture(noise,vec3(dx*3.75+.16*fleck.b,s*.011+travel*.49+rock.r*.18,time*.026));
         // Narrow strands dissolve into broader plumes rather than
         // turning into sparkling pixels at oblique or distant views.
         float detail=1.-smoothstep(.027,.21,fwidth(dx));
         float wisps=detail*(.58*(veins.g-.5)+.51*(fleck.r-.5)+.41*(fleck.b-.5));
         float froth=.52*plume.g+.34*plume.b+.48*boil.g+.23*rock.r+wisps;
-        float foam=smoothstep(.37,1.05,froth);
-        float obstacle=.68*sin(s*.043)+.48*cos(s*.061)+.21*sin(s*.109);
+        // Lobes are torn into strands between impacts and turn milky
+        // again at the next ledge. The time of flight accelerates below
+        // each ledge, carrying foam with it instead of sliding up the wall.
+        float line=detail*(1.-smoothstep(.015,.13,abs(veins.b-.44+.25*(plume.r-.5))));
+        float foam=smoothstep(.5,1.08,froth+.14*impact+.08*line);
+        float obstacle=.61*sin(s*.043+1.8*rock.r)+.46*cos(s*.061)+.9*(rock.b-.5);
         float split=smoothstep(.19,1.12,abs(obstacle));
         float grit=.52*(rock.r-.5)-.44*(boil.g-.5)-.44*(plume.r-.5);
         float core=abs(dx-.16*obstacle);
@@ -216,11 +264,12 @@ export function cascades(scene,ground,noiseTex){
         float coverage=max(.73*fringeJet,1.-smoothstep(.015,.66+.16*impact-.17*split,core+grit));
         float fringe=1.-smoothstep(.69,1.,abs(x));
         float broken=smoothstep(.34,.91,froth+.34*impact);
-        float air=coverage*(.12+.57*broken);
-        float wet=coverage*(.34+.47*foam)+.15*(1.-smoothstep(.4,.86,core+grit));
-        float alpha=mix(wet,air,layer)*fringe*smoothstep(0.,.064,a)*(1.-smoothstep(.92,1.,a));
-        float light=.46+.42*foam+.16*layer+.14*impact+.37*(boil.b-.5);
-        vec3 tint=mix(vec3(.042,.124,.19),foamLight(light),min(1.,.36+.68*foam+.25*layer));
+        float air=coverage*(.08+.61*broken+.11*line);
+        float stain=.25*(1.-smoothstep(.33,.94,core+grit+.15*(rock.b-.5)));
+        float wet=coverage*(.26+.51*foam)+stain;
+        float alpha=mix(wet,air,layer)*fringe*smoothstep(0.,.064,a)*(1.-smoothstep(.945,1.,a));
+        float light=.44+.46*foam+.16*layer+.13*impact+.37*(boil.b-.5)+.15*line;
+        vec3 tint=mix(vec3(.028,.084,.116),foamLight(light),min(1.,.22+.79*foam+.23*layer));
         return vec4(tint,alpha);
       }
       void main(){
@@ -234,30 +283,46 @@ export function cascades(scene,ground,noiseTex){
   });
   const air=new T.ShaderMaterial({uniforms,transparent:true,depthWrite:false,
     vertexShader:`
-      attribute vec4 plume,arc;
+      attribute vec4 plume,arc,skyline;
       varying vec4 vapor;
-      uniform float time;
+      varying float irradiance;
+      varying vec2 rim;
+      uniform vec4 skyWeights;
+      uniform vec3 sunDir;
+      uniform float time,wind;
       void main(){
         float age=fract(plume.x+time*plume.z);
         vec3 p=position+arc.xyz*age;
         p.y+=arc.w*4.*age*(1.-age);
+        // The longer-lived, finer spray has time to pick up the valley
+        // wind. Use the same crosswind as the windshield wetness field.
+        p.xz-=vec2(1.,.29)*wind*age*age*min(.94,.31/plume.z);
         vec4 pos=modelViewMatrix*vec4(p,1.);
-        pos.xy+=uv*plume.y*(.49+age*1.28);
+        vec2 drift=(viewMatrix*vec4(arc.xyz,0.)).xy;
+        float size=plume.y*(.48+age*1.31);
+        vec2 axis=drift/max(1.,length(drift));
+        pos.xy+=(uv+axis*dot(uv,axis)*(.14+.39*age))*size;
         float fade=smoothstep(0.,.19,age)*(1.-smoothstep(.48,1.,age));
-        fade*=1.-smoothstep(1220.,3040.,-pos.z);
-        vapor=vec4(uv,plume.x+age*.22,plume.w*fade);
+        fade*=smoothstep(.24,1.5,-pos.z/size)*(1.-smoothstep(1220.,3040.,-pos.z));
+        irradiance=dot(skyline,skyWeights);
+        rim=(viewMatrix*vec4(sunDir,0.)).xy;
+        vapor=vec4(uv,plume.x+age*.34,plume.w*fade);
         gl_Position=projectionMatrix*pos;
       }`,
     fragmentShader:lighting+`
       varying vec4 vapor;
+      varying vec2 rim;
       void main(){
         if(vapor.w<.004)discard;
         vec4 roll=texture(noise,vec3(vapor.xy*.38,vapor.z));
         vec4 spray=texture(noise,vec3(vapor.xy*1.21+.24*roll.rg,vapor.z+.23));
-        float veil=dot(vapor.xy,vapor.xy);
+        vec2 ragged=vapor.xy+.37*(roll.rb-.5)+.14*(spray.gb-.5);
+        float veil=dot(ragged,ragged);
         float density=.57*roll.g+.42*roll.b+.42*spray.r+.20*spray.b;
-        float alpha=smoothstep(.24,.92,density-.77*veil)*(1.-smoothstep(.56,1.,veil));
-        gl_FragColor=vec4(foamLight(.53+.42*roll.g+.24*spray.r),vapor.w*alpha);
+        float alpha=smoothstep(.26,.92,density-.71*veil)
+          *(1.-smoothstep(.59,1.,dot(vapor.xy,vapor.xy)));
+        float glow=max(0.,dot(ragged,rim))*irradiance;
+        gl_FragColor=vec4(foamLight(.56+.42*roll.g+.25*spray.r+.48*glow),vapor.w*alpha);
         #include <colorspace_fragment>
       }`
   });
@@ -272,6 +337,18 @@ export function cascades(scene,ground,noiseTex){
   }
   return (t,w)=>{
     wind=6+9*(w.storm||0)+3*sin(t*.71);
-    uniforms.time.value=t;uniforms.mist.value=w.storm;uniforms.gold.value=w.gold||0;
+    uniforms.time.value=t;uniforms.wind.value=wind;
+    const fallback=fronts[w.storm>.5?2:w.gold>.5?1:0];
+    const sun=w.sun||fallback.sun;
+    uniforms.sunDir.value=sun;
+    uniforms.diffuse.value.copy(w.ambient||fallback.ambient).multiplyScalar(1.09-.15*(w.storm||0));
+    uniforms.direct.value.copy(w.sunlight||fallback.sunlight).multiplyScalar(.36);
+    let sum=0;
+    for(let i=0;i<4;i++){
+      const d=max(0,1-suns[i].dot(sun))+.002;
+      const weight=1/(d*d);
+      weights.setComponent(i,weight);sum+=weight;
+    }
+    weights.multiplyScalar(1/sum);
   };
 }

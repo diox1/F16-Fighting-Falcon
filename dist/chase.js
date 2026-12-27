@@ -1,12 +1,27 @@
 import {Quaternion,Vector3} from './three.module.js';
 import {clamp,damp,KTS} from './flight.js';
+import {carrier,gearY,onDeck} from './airfields.js';
 
 const {abs,atan2,cos,exp,hypot,max,min,PI,sin,sqrt}=Math;
 const X=new Vector3(1,0,0),Y=new Vector3(0,1,0),Z=new Vector3(0,0,1);
+const deckTurn=new Quaternion();
 const smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
 const wrap=a=>atan2(sin(a),cos(a));
 // Ease into contact over the last metre instead of switching camera modes.
 const shoulder=h=>h>=1?h:h<=-1?0:(h+1)*(h+1)*.25;
+
+// Orbit out over the sea before a slow roll-off takes the chase camera
+// through the hull. A fast departure clears the bow before the jet sinks.
+export function clearDeck(camera,f){
+  const lip=f.deckDeparture,eye=camera.position;
+  const swing=smooth((carrier.y+gearY-f.pos.y)/6)*
+    (1-smooth((hypot(f.pos.x-lip.x,f.pos.z-lip.z)-10)/24));
+  if(!swing)return;
+  const angle=wrap(lip.angle-atan2(eye.x-f.pos.x,eye.z-f.pos.z))*swing;
+  const turn=deckTurn.setFromAxisAngle(Y,angle);
+  eye.sub(f.pos).applyQuaternion(turn).add(f.pos);
+  camera.quaternion.premultiply(turn);
+}
 
 // Optical flow follows true airspeed even when the jet is coasting or
 // diving. Reheat advances the onset, without a gear or altitude switch.
@@ -79,7 +94,7 @@ export function createChase(camera,ground){
   let engineLag=0,previousBurner=0,lens=0;
   function protect(f,dt,reset){
     const eye=camera.position;
-    const floor=(x,z)=>max(0,ground(x,z))+1.55;
+    const floor=(x,z)=>(f.deckDeparture&&onDeck(x,z)?carrier.y:max(0,ground(x,z)))+1.55;
     const required=floor(eye.x,eye.z)-eye.y;
     let demand=shoulder(required);
     // Sweep the eye along the flight path. A shelf starts lifting the
@@ -200,6 +215,7 @@ export function createChase(camera,ground){
       camera.rotateX(-.55*bump/distance);
       camera.rotateZ(twist);
     }
+    if(f.deckDeparture)clearDeck(camera,f);
     protect(f,dt,snap);
     return clamp(abs(yaw)*2.8+abs(pitch)*2.5);
   };

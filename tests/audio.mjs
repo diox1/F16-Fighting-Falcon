@@ -117,6 +117,29 @@ test('a missing Mach recording leaves the engine mix alone and never substitutes
   assert.ok(!nodes.some(n=>n.gain.targets.some(([level])=>level<.1)));
 });
 
+test('mission flyby sweeps right to left on the flight bus with pitch and level synchronized',async t=>{
+  const {sound,nodes,context}=await graph(t);
+  sound.update(.04,{engine:1,throttle:.91,speed:326});
+  const first=nodes.length;
+  sound.play('flyby',0);
+  assert.equal(nodes.length,first);
+  sound.play('flyby',1);
+  const starts=nodes.slice(first).filter(n=>n.buffer);
+  assert.equal(starts.length,1);
+  const [head]=starts,bus=head.to.to,stereo=bus.to,flight=stereo.to;
+  assert.ok(nodes.slice(0,first).some(n=>n.loop&&n.buffer===head.buffer));
+  assert.ok(head.playbackRate.value>1&&head.playbackRate.ramps.at(-1)[0]<1);
+  assert.ok(stereo.pan.value>0&&stereo.pan.ramps.at(-1)[0]<0);
+  const abeam=head.startTime+.33;
+  assert.deepEqual(stereo.pan.ramps[0],[0,abeam]);
+  assert.deepEqual(head.playbackRate.ramps[0],[1,abeam]);
+  assert.equal(bus.gain.ramps.at(-1)[1],abeam);
+  assert.ok(head.stopTime-abeam>.79&&head.stopTime-abeam<.9);
+  context.currentTime+=.35;
+  sound.update(.04,{paused:true});
+  assert.equal(flight.gain.targets.at(-1)[0],0);
+});
+
 test('a parked engine starts once on first throttle input and ramps through idle',async t=>{
   const {sound,nodes,context}=await graph(t);
   const frame=(time,throttle)=>{
@@ -230,6 +253,41 @@ test('world-space blast starts on arrival and attenuates with distance and yield
   assert.equal(nodes.length,count);
   assert.ok(strike(4,1900,1)<near*.6);
   assert.ok(strike(8,100,.36)<near*.4);
+});
+
+test('follow-camera blast retains its open-air transient and the distant arrival is filtered',async t=>{
+  const {sound,nodes,context}=await graph(t);
+  sound.update(.05,{cockpit:true});
+  const shot=(...args)=>{
+    const offset=nodes.length;
+    sound.play(...args);
+    const transient=nodes.slice(offset).find(n=>n.buffer&&!n.loop);
+    return transient.to.to;
+  };
+  const close=shot('cameraImpact',.6);
+  assert.ok(close.to.frequency.value>11000);
+  context.currentTime=4;
+  const distant=shot('blastWave',1360,.6);
+  assert.ok(distant.to.frequency.value<1800);
+  assert.ok(distant.gain.value<close.gain.value*.4);
+});
+
+test('rescue effects play after the aircraft bus is muted, with finite one-shot envelopes',async t=>{
+  const {sound,nodes,context}=await graph(t);
+  sound.update(.05,{paused:true});
+  for(const [name,param] of [['seatRelease'],['canopyOpen'],['canopyAir',1],['pilotLanding',true],['rescueBeacon']]){
+    const offset=nodes.length;
+    sound.play(name,param,-.25);
+    const starts=nodes.slice(offset).filter(n=>n.startTime!==undefined);
+    assert.ok(starts.length);
+    for(const n of starts){
+      assert.ok(n.startTime>=context.currentTime&&n.stopTime>n.startTime&&n.stopTime-n.startTime<2);
+      let bus=n;
+      while(bus.to)bus=bus.to;
+      assert.equal(bus,context.destination);
+    }
+    context.currentTime+=1;
+  }
 });
 
 test('music is opt-in per scene, fades through the radio and master mix and never stacks',async t=>{

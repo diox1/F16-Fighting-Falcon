@@ -7,7 +7,8 @@ import {spendWeapon} from './reload.js';
 import {weaponReleased,weaponResolved} from './ga-combat.js';
 import {freeStore,freeBomb,ballistic} from './drops.js';
 import {traceScenery} from './settlements.js';
-import {strikeVessels} from './vessels.js';
+import {baseContact,strikeVessels} from './vessels.js';
+import {disableBase} from './practice-bases.js';
 import {traceWorld} from './worldDamage.js';
 import {blastSite} from './pressure.js';
 import {damageReporter} from './ga-damage.js';
@@ -93,7 +94,13 @@ export function registerImpact(f,m,b,ground,toast){
   if(kind==='shop'||kind==='apartment'||kind==='ship')scale*=1.26;
   if(kind==='air')scale=.36;
   scale*=damageScale(b.store);
-  const count=kind==='air'?0:blastSite(p,isBomb?43:16,f.time,b.store,m);
+  const radius=isBomb?43:16;
+  const count=kind==='air'?0:blastSite(p,radius,f.time,b.store,m);
+  // A strike on a neighbouring fixture can still collapse the designated
+  // hangar. Match the airfield's blast radius without changing the actual
+  // impact point, object type, or its destruction report.
+  if(kind!=='air'&&!m.online&&m.site?.base==='blue'&&baseContact(m.site,p,p,radius*damageScale(b.store))<=1)
+    disableBase(m,f.time,p);
   const entry={pos:p,time:f.time,sea,scale,kind};
   (m.impacts??=[]).push(entry);
   if(count)toast((kind?kind[0].toUpperCase()+kind.slice(1)+' hit':'Direct hit')+'  ·  '+count+' destroyed');
@@ -109,10 +116,12 @@ function advance(f,m,dt,ground,toast){
     if(wall){b.pos.copy(wall);b.object=wall.kind;hit=true}
     const jet=m.foe&&intercept(start,b.pos,m.foe.pos,9);
     const blast=!jet&&hit&&b.kind==='bomb'?20*damageScale(b.store):0;
+    const base=m.site?.base&&!m.site.disabled;
     const surface=strikeVessels(m,start,b.pos,blast,f.time,dt);
     if(surface){
       b.object=surface;hit=true;
-      toast(surface==='ship'?'Ship disabled':'Radar disabled');
+      if(base&&m.site.disabled)toast(surface==='ship'?'Carrier hit':'Hangar hit');
+      else toast(surface==='ship'?'Ship disabled':'Radar disabled');
     }else if(jet){
       b.object='air';m.kills++;m.nextJet=f.time+5;m.foe=null;m.threat=0;
       damageReporter(m)?.('air');
@@ -126,6 +135,23 @@ function advance(f,m,dt,ground,toast){
     }else continue;
     shots.splice(i,1);
   }
+}
+const roofMark={};
+function bombMark(f,m,ground){
+  const mark=ballistic(f,ground,m.prediction||{}),site=m.site;
+  if(m.online||!site?.base||site.disabled||site.friendly)return mark;
+  const height=site.pos.y+(site.bounds?.[2]??0);
+  if(mark.point.y>=height||f.pos.y<=height)return mark;
+  // Test the descending crossing of the actual deck or roof plane. Sampling
+  // a raised terrain patch would catch a bomb passing *under* the carrier
+  // rim, or skip an edge entirely between terrain probes at high speed.
+  ballistic(f,()=>height,roofMark);
+  if(roofMark.time>=0&&roofMark.time<mark.time&&baseContact(site,roofMark.point,roofMark.point)<=1){
+    mark.point.copy(roofMark.point);
+    mark.time=roofMark.time;
+    mark.range=roofMark.range;
+  }
+  return mark;
 }
 export function updateFree(f,m,dt,play,toast,ground){
   if(m.impacts)while(m.impacts.length&&f.time-m.impacts[0].time>6.25)m.impacts.shift();
@@ -145,5 +171,5 @@ export function updateFree(f,m,dt,play,toast,ground){
     const cue=m.prediction??={point:position()};
     cue.point.copy(nose).applyAxisAngle(up,f.aoa||0).applyQuaternion(f.rot).multiplyScalar(2300).add(f.pos);
     cue.time=cue.range=0;
-  }else m.prediction=ballistic(f,ground,m.prediction||{});
+  }else m.prediction=bombMark(f,m,ground);
 }

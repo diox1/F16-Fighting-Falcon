@@ -1,7 +1,7 @@
 import {ground} from './terrain.js';
-import {missions,sortie,route as signals} from './missions.js';
+import {missions,sortie,contactPath,route as signals} from './missions.js';
 import {along,gateStations,length as passLength,passFloor} from './pass.js';
-import {NM,FT,clamp,RAD} from './flight.js';
+import {NM,FT,clamp,RAD,position} from './flight.js';
 
 const {abs,cos,sin,sqrt,min,max,floor,round,PI}=Math;
 const W=1280,H=960,yellow='#ffba13',paper='#f3fbff',ink='#03121d',aqua='#a0fbfb';
@@ -10,7 +10,7 @@ const pair=v=>[v.x,v.z];
 const northField=[2000,-1600],southField=[2000,1600];
 const sample=(n,get)=>Array.from({length:n+1},(_,i)=>get(i/n));
 
-function plan(id){
+function plan(id,difficulty){
   const spec=missions[id],m=sortie(id);
   const [x,,z]=spec.start.pos,start=[x,z];
   let path=[start,...m.path.map(pair)],end=0;
@@ -20,7 +20,8 @@ function plan(id){
     path=sample(Math.ceil(end/40),t=>pair(along(t*end)));
     limits.push(...path);
   }else if(id===3){
-    path=[start,...sample(160,t=>[-18600-158*120*t,-10500-2050*sin(.06*120*t)])];
+    const pos=position();
+    path=[start,...sample(160,t=>pair(contactPath(120*t,difficulty,pos)))];
     limits.push(...path);
   }else if(id===1){
     path=[start,[2000,-11900]];
@@ -29,7 +30,7 @@ function plan(id){
     path=[start,[1840,6060],[1970,4810],[2000,4080],pair(m.target)];
     limits.push(northField);
   }else if(!id)limits.push([-9300,-14200],[12000,7800]);
-  const angle=[0,.56,.51,.32,.57,0,-.17,.21,0][id];
+  const angle=[0,.56,.51,.32,.57,0,-.17,.21,0][id]??0;
   const a=cos(angle),b=sin(angle);
   let l=Infinity,r=-Infinity,t=Infinity,d=-Infinity;
   for(const [x,z] of limits){
@@ -289,6 +290,15 @@ function route(c,p,peak){
     name('EXIT',last[0],last[1]-44);
   }else if(id===7){
     for(let i=1;i<=2;i++){target(c,trail[i]);name('JAMMER '+i,trail[i][0],trail[i][1]+(i===1?-57:58))}
+  }else if(id>=9){
+    const course=sortie(id);
+    for(const [i,wp] of course.path.entries()){
+      const point=trail[i+1],mark=i===course.path.length-2,exit=i===course.path.length-1;
+      if(mark)target(c,point);else if(exit)flag(c,point);else gate(c,point);
+      const caption=mark?course.strike.plan.label.toUpperCase():exit?'EXIT':fmt(wp.y*FT)+' FT';
+      const x=clamp(point[0],120,W-120),y=point[1]+(point[1]>H-130||i%2?-49:47);
+      name(caption,x,y,mark?aqua:paper);
+    }
   }else if(id===4){
     target(c,last);name('RWY 36',last[0]+107,last[1]+2);
   }else if(id===1){
@@ -316,8 +326,8 @@ function route(c,p,peak){
   compass(c,p);if(end)profile(c,p);
 }
 
-export function briefingMap(canvas,id){
-  const c=canvas.getContext('2d'),p=plan(id);
+export function briefingMap(canvas,id,difficulty){
+  const c=canvas.getContext('2d'),p=plan(id,difficulty);
   c.save();c.lineCap='round';c.lineJoin='round';
   const peak=relief(c,p);
   route(c,p,peak);c.restore();

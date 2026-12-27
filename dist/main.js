@@ -1,14 +1,20 @@
 import {createPresence} from './presence.js';
+import {patchNotice} from './patch-client.js';
+import {playerBuild} from './multiplayer-client.js';
 import {track} from './analytics.js';
 import {createLobby} from './lobby.js';
 import {installEscape} from './escape.js';
 import {fullscreenControl} from './fullscreen.js';
-import {configure,presets,presetName,capacity,loadBand,manifest} from './payload.js';
+import {configure,presets,presetName,capacity,loadBand} from './payload.js';
+import {targetType,targetTypes,strikeSelector,weatherStrip,departure} from './free-setup.js';
 import {stationDeck} from './bay-controls.js';
 import {frameCadence,menuFps,flightRates} from './instrumentation.js';
 import {motionBlurPreference} from './profile.js';
 import {watchDownloads,preparing,report} from './assets.js';
 import {icon} from './icons.js';
+import {careerHeader,sortieBadge,briefingReward,settleSortie} from './commendations.js';
+import {difficultyNames,difficultyTier} from './difficulty.js';
+import {missionSteps,firstMove,prepareTakeoff} from './briefing.js';
 import {missions,campaign,locations} from './missions.js';
 import {fronts} from './atmosphere.js';
 import {createSound} from './sound.js';
@@ -17,7 +23,7 @@ import {FT,NM} from './flight.js';
 const $=id=>document.getElementById(id),sound=createSound();
 const coarse=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
 const motion=matchMedia('(prefers-reduced-motion: reduce)');
-const settings={theme:0,menuSound:0,...motionBlurPreference({},motion.matches),loadout:configure(),enemies:false,targets:false,autoQuality:true,stats:false,nativeResolution:true,flightLimit:0,adaptiveScenery:true,adaptiveClouds:true,touch:coarse,location:0,weather:0,volume:.30,musicVolume:.10,lobbyMusic:true,flightMusic:true,mute:false,assist:false,invert:true,radio:true,shake:true,quality:coarse?0:1,view:0,hints:true,records:{}};
+const settings={theme:0,menuSound:0,...motionBlurPreference({},motion.matches),loadout:configure(),enemies:false,difficulty:1,targets:false,autoQuality:true,stats:false,nativeResolution:true,flightLimit:0,adaptiveScenery:true,adaptiveClouds:true,touch:coarse,location:0,weather:0,volume:.30,musicVolume:.10,lobbyMusic:true,flightMusic:true,mute:false,assist:false,invert:true,radio:true,shake:true,quality:coarse?0:1,view:0,hints:true,records:{}};
 const storage='f16-fighting-falcon-v1';
 try{
   // One-time migration keeps earned mission records and user choices.
@@ -31,6 +37,8 @@ try{
 // A flight cap is opt-in per browser. The former boolean default
 // was also stored by unrelated settings changes in the previous build.
 delete settings.limit60;
+settings.difficulty=difficultyTier(settings.difficulty);
+settings.targetType=targetType(settings.targetType);
 if(!Number.isInteger(settings.flightLimit)||settings.flightLimit<0||settings.flightLimit>=flightRates.length)settings.flightLimit=0;
 const looks=['Graphite','Field','Ice','Amber'];
 function applyLook(){
@@ -138,6 +146,7 @@ const fullscreen=fullscreenControl($('expand'),sheet=>{
 function goBack(){
   if(lobby.dismissChat())return;
   if($('resetKit')?.open){$('keepKit').click();return}
+  if($('confirmStrike')?.open){$('confirmStrike').close();return}
   if(!$('replay').hidden){$('closeTape').click();return}
   if(viewer){$('dismiss').click();return}
   if(dialog==='Loadout'&&$('choices')){$('parts').querySelector('[aria-expanded=true]').click();return}
@@ -180,6 +189,7 @@ const button=(name,txt,ico,primary=false)=>'<button data-go="'+name+'" class="'+
 const options=(field,names,auto='')=>'<select id="s-'+field+'" data-set="'+field+'">'+(auto?'<option value="-1">Auto · '+auto+'</option>':'')+names.map((n,i)=>'<option value="'+i+'" '+(i===settings[field]?'selected':'')+'>'+n+'</option>').join('')+'</select>';
 const row=(field,title,control,help='')=>'<div class="row"><label for="s-'+field+'">'+title+(help?'<small>'+help+'</small>':'')+'</label>'+control+'</div>';
 const toggle=(key,title,help)=>row(key,title,'<input type="checkbox" data-set="'+key+'" id="s-'+key+'" '+(settings[key]?'checked':'')+'>',help);
+const difficultyRow=()=>row('difficulty','NPC difficulty',options('difficulty',difficultyNames));
 const profiles=['Performance','Balanced','High detail'];
 const sections=['Graphics','Flight','Controls','Audio'];
 const desc={
@@ -191,6 +201,7 @@ const desc={
   adaptiveScenery:'Reduce scenery resolution in complex scenes to protect frame rate. The aircraft and instruments stay sharp.',
   adaptiveClouds:'Reconstruct clouds over successive frames and ease the workload during slow frames.',
   stats:'See frame rate, resolution, draw calls and GPU time when available. Press ~ to toggle the overlay.',
+  difficulty:'Changes how quickly opposing pilots react, aim and evade in your next solo flight. Multiplayer uses the host’s selection.',
   weather:'Choose sunlight, a thunderstorm or moving weather fronts. Changes also apply when you resume a flight.',
   view:'Chase follows slightly to the side. Cycle cameras in flight with C.',
   assist:'Limit bank angle and roll the wings level when you release the controls.',
@@ -209,8 +220,8 @@ const desc={
 // Only authored setting keys and bounded choices leave this module. Volume is
 // grouped in tens of percent and recorded on change, never while dragging.
 function settingChanged(key){
-  if(!Object.hasOwn(desc,key)&&!['enemies','targets','location'].includes(key))return;
-  const option=key==='quality'&&settings.autoQuality?-1:
+  if(!Object.hasOwn(desc,key)&&!['enemies','targets','targetType','location'].includes(key))return;
+  const option=key==='targetType'?Object.keys(targetTypes).indexOf(settings.targetType):key==='quality'&&settings.autoQuality?-1:
     key==='volume'||key==='musicVolume'?Math.round(settings[key]*10):Number(settings[key]);
   if(Number.isInteger(option)&&option>=-1&&option<=Math.max(10,locations.length-1)){
     track('setting_change',{setting:slug(key),option});
@@ -245,7 +256,7 @@ function preferences(tab='Graphics',device=settings.touch?'Mouse & touch':'Keybo
       row('motionBlur','Motion blur',options('motionBlur',['Off','Subtle','Cinematic']))+
       toggle('adaptiveScenery','Adaptive scenery')+toggle('adaptiveClouds','Adaptive clouds')+toggle('stats','Stats for nerds')+
       row('theme','Interface style',options('theme',looks)),
-    Flight:()=>row('weather','Weather',options('weather',fronts.map(w=>w.name)))+
+    Flight:()=>difficultyRow()+row('weather','Weather',options('weather',fronts.map(w=>w.name)))+
       row('view','Starting view',options('view',['Chase','Cockpit','Wide chase']))+
       toggle('assist','Bank assist')+toggle('shake','Camera vibration')+toggle('hints','Control hints'),
     Controls:()=>toggle('invert','Invert pitch')+toggle('touch','On-screen controls')+controlGuide(device),
@@ -280,6 +291,7 @@ $('content').addEventListener('input',e=>{
   if(!k)return;
   if(k==='volume'){settings.volume=+el.value/100;settings.mute=false;if($('s-mute'))$('s-mute').checked=false}
   else if(k==='musicVolume')settings.musicVolume=+el.value/100;
+  else if(k==='targetType')settings.targetType=targetType(el.value);
   else if(k==='quality'){
     // Read the recommendation before leaving manual mode. In Auto the
     // readout reports the active, potentially adapted quality instead.
@@ -309,9 +321,9 @@ $('content').addEventListener('change',e=>{
   settingChanged(key);
 });
 const controls={
-  Keyboard:[['Pitch up / down','↑','↓'],['Bank left / right','←','→'],['Throttle up / down','W','S'],['Yaw left / right','Q','E'],['Afterburner','Hold Shift'],['Airbrake / wheel brakes','Hold B'],['Level and recover','Hold Ctrl'],['Landing gear','G'],['Change view','C'],['Free look','Hold L + mouse'],['Fire or record · Hold to follow a weapon','Space'],['Cycle weapon in Free Flight','X'],['Map / HUD','M','H'],['Track or switch targets offline','T'],['Multiplayer chat','T'],['Switch multiplayer target','Y'],['Reload 5 s after firing','R'],['Drop fuel tanks','J'],['Stats for nerds','~'],['Pause / full screen','Esc','F']],
-  'Mouse & touch':[['Pitch and bank','Hold left + drag'],['Free look','Hold right + drag'],['Mission action','Arm / Fire / Record'],['Reload 5 s after firing','Reload'],['Phone motion control','Phone tilt'],['Recalibrate','Center'],['Adjust throttle','Scroll'],['Touch steering','Joystick'],['Touch throttle','+','−'],['Touch afterburner','A/B'],['Touch brakes','BRAKE'],['Touch recovery','LEVEL']],
-  Gamepad:[['Pitch and bank','Left stick'],['Look around','Right stick'],['Throttle up / down','D-pad ↑','D-pad ↓'],['Rudder','LB','RB'],['Afterburner','RT'],['Brakes','LT'],['Landing gear','B'],['Level and recover','Hold A'],['Change view','Y'],['Map','X'],['Switch target','R3'],['Reload weapons','D-pad →'],['Drop tanks','L3'],['Mission action','View'],['Pause','Start']]
+  Keyboard:[['Pitch up / down','↑','↓'],['Bank left / right','←','→'],['Throttle up / down','W','S'],['Yaw left / right','Q','E'],['Afterburner','Hold Shift'],['Airbrake / wheel brakes','Hold B'],['Line up when stopped on carrier','Hold B · 1.5 s'],['Level and recover','Hold Ctrl'],['Landing gear','G'],['Change view','C'],['Free look','Hold L + mouse'],['Fire or record · Hold to follow a weapon','Space'],['Cycle weapon in Free Flight','X'],['Map / HUD','M','H'],['Track or switch targets offline','T'],['Multiplayer chat','T'],['Switch multiplayer target','Y'],['Reload 5 s after firing','R'],['Drop fuel tanks','J'],['Stats for nerds','~'],['Pause / full screen','Esc','F']],
+  'Mouse & touch':[['Pitch and bank','Hold left + drag'],['Free look','Hold right + drag'],['Mission action','Arm / Fire / Record'],['Reload 5 s after firing','Reload'],['Phone motion control','Phone tilt'],['Recalibrate','Center'],['Adjust throttle','Scroll'],['Touch steering','Joystick'],['Touch throttle','+','−'],['Touch afterburner','A/B'],['Touch brakes','BRAKE'],['Line up when stopped on carrier','Hold BRAKE · 1.5 s'],['Touch recovery','LEVEL']],
+  Gamepad:[['Pitch and bank','Left stick'],['Look around','Right stick'],['Throttle up / down','D-pad ↑','D-pad ↓'],['Rudder','LB','RB'],['Afterburner','RT'],['Brakes','LT'],['Line up when stopped on carrier','Hold LT · 1.5 s'],['Landing gear','B'],['Level and recover','Hold A'],['Change view','Y'],['Map','X'],['Switch target','R3'],['Reload weapons','D-pad →'],['Drop tanks','L3'],['Mission action','View'],['Pause','Start']]
 };
 function controlPanel(tab){preferences('Controls',tab)}
 function controlGuide(tab){
@@ -321,31 +333,43 @@ function controlGuide(tab){
     '<p>'+(tab==='Gamepad'?'Use a standard gamepad. Pull back to climb.':tab==='Mouse & touch'?('Hold the left button. Drag '+(settings.invert?'down':'up')+' to climb or sideways to bank. Return to the starting point or release to center the stick. Hold Ctrl to level. Hold the right button and drag to look around. Turn your phone sideways and tap Phone tilt while holding it comfortably. Tap Center to recalibrate or Joystick to switch back. Lower an edge to bank or tip the top toward you to climb. Hold the eye button and drag to look around.'):('In supported fullscreen browsers tap Esc to go back or hold it to exit. You can also bank with A and D. '+(settings.invert?'Press ↓ to climb.':'Press ↑ to climb.')))+' Bank to turn. Add a little pitch up to tighten the turn.</p></section>';
 }
 function freeSummary(){
-  const kit=configure(settings.loadout),missing=[];
-  if(settings.enemies&&!kit.missiles)missing.push('missiles');
-  if(settings.targets&&!kit.bombs)missing.push('bombs');
-  $('manifest').textContent=manifest(kit);
-  $('freeHelp').textContent=missing.length?'Equip '+missing.join(' and ')+' in Loadout to engage. You can also fly unarmed.':
-    settings.enemies||settings.targets?'Lock onto aircraft or line up for a timed drop. '+(settings.touch?'Tap Fire or Release.':'Press Space to engage.')+
-    (settings.targets&&settings.enemies?(settings.touch?' Tap Switch target to change weapons.':' Press T to switch targets.'):''):kit.missiles||kit.bombs?(settings.touch?'Tap Weapon to cycle stores. Aim missiles with the nose sight or place the bomb impact marker over your target.':'X cycles weapons. Space fires along the nose sight or drops a bomb at the predicted impact point.'):'Explore the North Coast unarmed.';
-  if(!missing.length&&(kit.missiles||kit.bombs))$('freeHelp').textContent+=settings.touch?
-    ' Tap Reload 5 seconds after firing.':' Press R to reload 5 seconds after firing.';
+  for(const key of ['enemies','targets']){
+    const detail=$(key+'Detail');
+    detail.hidden=!settings[key];
+    detail.querySelector('select').disabled=detail.hidden;
+    $('s-'+key).setAttribute('aria-controls',detail.id);
+  }
+  $('skyName').textContent=fronts[settings.weather].name;
+  const plan=departure(settings);
+  $('manifest').textContent=plan.manifest;
+  $('freeHelp').textContent=plan.help;
+  $('freeDeparture').classList.toggle('missingStores',plan.missingBombs||plan.missingMissiles);
 }
 function freeFlight(){
   if(dialog!=='Loadout')menuOpen('free_flight');
-  modal('Free Flight',row('location','Start',options('location',locations.map(l=>l.name)))+
-    row('weather','Weather',options('weather',fronts.map(w=>w.name)))+
-    toggle('enemies','Enemy aircraft','Evade practice shots. Hard turns trigger automatic flares.')+
-    toggle('targets','Strike targets','Find radar sites over land and ships at sea.')+
-    '<div class="loadLink"><button data-go="kit">'+icon('loadout')+'Loadout</button><span id="manifest"></span></div>'+
-    '<p id="freeHelp"></p><button data-go="launch" data-launch="0" class="primary bevel">Start flight</button>');
+  modal('Free Flight','<div class="freeSetup">'+
+    row('location','Start',options('location',locations.map(l=>l.name)))+
+    weatherStrip(fronts,settings.weather,icon)+
+    toggle('enemies','Enemy aircraft')+
+    '<div class="freeDetail" id="enemiesDetail">'+difficultyRow()+'</div>'+
+    toggle('targets','Strike targets')+
+    '<div class="freeDetail" id="targetsDetail">'+row('targetType','Target type',strikeSelector(settings.targetType))+'</div></div>'+
+    '<div id="freeDeparture"><div aria-live="polite"><div id="manifest"></div><p id="freeHelp"></p></div>'+
+    '<div class="freeActions"><button data-go="kit">'+icon('loadout')+'Loadout</button>'+
+    '<button data-go="launch" data-launch="0" class="primary bevel">Start flight</button></div></div>'+
+    '<dialog id="confirmStrike" aria-labelledby="strikePrompt" aria-describedby="strikeWarning">'+
+    '<h3 id="strikePrompt">Fly without bombs?</h3>'+
+    '<p id="strikeWarning">Strike targets are on, but there are no bombs on your aircraft. Choose the Bombing run preset or add bombs to the outer wings.</p>'+
+    '<div><button data-go="kit" class="primary" autofocus>Open loadout</button>'+
+    '<button data-go="flyAnyway">Fly anyway</button></div>'+
+    '<button data-go="cancelStrike">Back to setup</button></dialog>');
   $('shade').className='freeMode';freeSummary();
 }
 let turntable=0;
 function loadout(backTo=null){
   menuOpen('loadout');
   modal('Loadout',
-    '<div id="bayLoad" role="status"><div class="baySpinner">'+icon('flight')+'</div><strong>Loading loadout</strong><span>Preparing aircraft and hangar</span></div>'+
+    '<div id="bayLoad" role="status"><svg class="loadFalcon" aria-hidden="true" viewBox="0 0 112 68"><use href="#loaderShape"/><use href="#loaderProfile"/></svg><strong>Loading loadout</strong></div>'+
     '<div class="bayStage" id="turntable" aria-label="Drag to rotate aircraft"></div>'+
     '<div id="bayControls" inert aria-busy="true">'+
       '<div class="baySpec">'+
@@ -477,21 +501,23 @@ function loadout(backTo=null){
     try{
       draw=await engine.hangar();
       if(!live())return;
-      loader.querySelector('span').textContent='Fitting selected equipment';
       refresh();
     }catch(error){ready(error)}
   }));
 }
-const modes=['','Scramble','Navigation','Identification','Recovery','Intercept','Reconnaissance','Maritime strike','Time trial'];
+const modes=['','Scramble','Navigation','Identification','Recovery','Intercept','Reconnaissance','Maritime strike','Time trial','Free-fall strike','Laser designation','Bunker strike'];
 const facts=[
-  [],[['Runway','36'],['Alt floor','10,000 FT'],['Hold','2 SEC']],
+  [],[['Runway','36'],['Alt floor','10,000 FT'],['Hold','8 SEC']],
   [['Signals','06'],['Ceiling','3,600 FT'],['Range','0.36 NM']],
-  [['Limit','02:00'],['Hold','5 SEC'],['Range','0.8 NM']],
+  [['Limit','02:00'],['Hold','3 + 5 SEC'],['Range','0.8 NM']],
   [['Runway','36'],['Approach','145–175 KT'],['Offset','420 M']],
-  [['Trace','80 SEC'],['Ceiling','1,000 FT'],['Missiles','04']],
+  [['Fire','AT WILL'],['Ceiling','1,000 FT'],['Missiles','04']],
   [['Ingress','450 FT'],['Capture','3 SEC'],['Exit','650 FT']],
-  [['Ingress','400 FT'],['Jammers','02'],['Bombs','02']],
-  [['Limit','03:55'],['Ceiling','650 FT'],['Distance','18.9 NM']]
+  [['Limit','03:35'],['Jammers','02'],['Bombs','02']],
+  [['Limit','03:55'],['Ceiling','650 FT'],['Distance','19.7 NM']],
+  [['Store','B-125'],['Release','4,000 FT'],['Aim','ANTENNA']],
+  [['Store','T-47'],['Release','12,000 FT'],['Aim','BRIDGE']],
+  [['Store','B-910'],['Release','28,000 FT'],['Aim','HATCH']]
 ];
 const wingmark='<div class="badge"><img src="mark.svg" alt="">F-16</div>';
 let selection=0;
@@ -501,14 +527,15 @@ function selectSortie(id){
   selection=id;
   const m=missions[id];
   for(const b of $('content').querySelectorAll('.sortie'))b.setAttribute('aria-pressed',String(+b.dataset.id===id));
-  panel.innerHTML='<div class="eyebrow">'+modes[id]+' &nbsp; / &nbsp; '+m.duration+'</div><h3>'+m.name+'</h3><p>'+m.brief+'</p>';
+  panel.innerHTML='<div class="eyebrow">'+modes[id]+' &nbsp; / &nbsp; '+m.duration+'</div><h3>'+m.name+'</h3><p>'+m.brief+'</p>'+briefingReward(id,settings);
   $('openBrief').dataset.id=id;
 }
 function listMissions(){
-  const render=id=>'<button class="sortie" data-id="'+id+'">'+missions[id].name+(settings.records[id]?'<span class="completed" aria-label="Completed">'+icon('check')+'</span>':'')+'</button>';
+  const render=id=>'<button class="sortie" data-id="'+id+'">'+icon(missions[id].icon)+missions[id].name+
+    (sortieBadge(id,settings)||(settings.records[id]?'<span class="completed" aria-label="Completed">'+icon('check')+'</span>':''))+'</button>';
   const complete=campaign.filter(i=>settings.records[i]).length;
-  modal('Missions',wingmark+'<div class="operationGrid"><div class="roster"><h3>Operation <br>Northstar</h3><div class="eyebrow">'+complete+' / '+campaign.length+' complete</div>'+
-    campaign.map(render).join('')+'<div class="eyebrow training">Training</div>'+render(8)+'</div>'+
+  modal('Missions',wingmark+'<div class="operationGrid"><div class="roster"><h3>Operation Northstar</h3><div class="eyebrow">'+complete+' / '+campaign.length+' complete</div>'+
+    careerHeader(settings,campaign)+'<div class="missionScroll">'+campaign.map(render).join('')+'<div class="eyebrow training">Training</div>'+render(8)+'</div></div>'+
     '<div class="highlight"><div id="preview"></div><button class="primary bevel" id="openBrief">Briefing</button></div></div>');
   $('shade').className='dispatch';
   const roster=$('content').querySelector('.roster');
@@ -525,6 +552,7 @@ function listMissions(){
     };
   }
   selectSortie(selection||campaign.find(id=>!settings.records[id])||1);
+  roster.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'});
 }
 function selectBriefing(id){
   if(!missions[id])return;
@@ -532,6 +560,7 @@ function selectBriefing(id){
   briefing(id);
 }
 function briefing(id){
+  selection=id;
   const m=missions[id];
   const coarse=settings.touch;
   const lessons=[
@@ -543,26 +572,41 @@ function briefing(id){
     coarse?'A/B on straights, BRAKE before bends. Tap Fire on lock. Wait 4 s between shots or 5 s to tap Reload.':'Hold Shift on straights and B before bends. Press Space on lock. Wait 4 s between shots or 5 s to reload with R.',
     coarse?'Tap Record to start the camera. Use LEVEL for a steady shot.':'Press Space to start the camera. Hold Ctrl for a steady shot.',
     coarse?'Tap Arm, then tap Release when the drop cue turns green.':'Press Space to arm. Press it again when the drop cue turns green.',
-    coarse?'Start each turn before you reach the bend.':'Use ← and → to bank. Pull back to tighten your turn.'
+    coarse?'Start each turn before you reach the bend.':'Use ← and → to bank. Pull back to tighten your turn.',
+    ...Array(3).fill(coarse?'Move the sight with the stick. Hold Level for fine aim. Tap Release on green. Tap Pilot view to check the jet.':
+      'Arrows or mouse drag move the sight. Hold Ctrl for fine aim. Space releases on green. X switches views.')
   ];
   const plan=configure(settings.loadout,id);
-  const record=settings.records[timeKey(id)],step=campaign.indexOf(id);
+  const step=campaign.indexOf(id);
   const summary=facts[id].map(([label,value])=>'<div>'+label+'<strong>'+(label==='Missiles'?'0'+plan.missiles:value)+'</strong></div>').join('');
   modal(m.name,wingmark+
-    '<div class="sortieBrief"><div class="eyebrow">'+(step<0?'Training':'Northstar')+' &nbsp; / &nbsp; '+modes[id]+'</div>'+
+    '<div class="sortieBrief"><div class="briefCopy"><div class="eyebrow">'+(step<0?'Training':'Northstar')+' &nbsp; / &nbsp; '+modes[id]+'</div>'+
     '<h3>'+m.name+'</h3><p class="story">'+m.story+'</p><div class="flightFacts">'+summary+'</div>'+
-    '<p class="briefInstructions">'+m.detail+'</p><p class="flightLesson">'+lessons[id]+'</p>'+
-    (record?'<p class="best">Best time  ·  '+formatTime(record)+'</p>':'')+
+    missionSteps(id)+'<p class="flightLesson">'+lessons[id]+'</p>'+briefingReward(id,settings)+
+    '<p class="best" id="missionBest" hidden></p></div><div class="briefSetup">'+
     row('weather','Weather',options('weather',fronts.map(w=>w.name)))+
+    (id===3||id===5?difficultyRow():'')+
     '<button class="missionKit" data-go="kit" data-mission="'+id+'">'+icon('loadout')+
-      ((plan.tip!==settings.loadout.tip||plan.outer!==settings.loadout.outer)?'Loadout · Required stores added':'Loadout')+'</button>'+
-    '<button data-go="launch" data-launch="'+id+'" class="primary bevel">Start mission</button></div>'+
+      ((plan.tip!==settings.loadout.tip||plan.outer!==settings.loadout.outer||plan.inner!==settings.loadout.inner)?'Loadout · Required stores added':'Loadout')+'</button>'+
+    '<button data-go="launch" data-launch="'+id+'" class="primary bevel">Prepare flight</button></div></div>'+
     '<div class="missionAtlas"><canvas id="briefMap" aria-label="Route for '+m.name+'" width="1280" height="960"></canvas><span>Preparing terrain…</span></div>',listMissions);
   $('shade').className='dispatch plan';
   const map=$('briefMap');
+  const record=$('missionBest'),tier=$('s-difficulty');
+  const showBest=()=>{
+    const time=settings.records[timeKey(id)];
+    record.hidden=!time;
+    record.textContent=time?'Best time  ·  '+formatTime(time)+(tier?'  ·  '+difficultyNames[settings.difficulty]:''):'';
+  };
+  showBest();
   Promise.all([getGame(),import('./briefmap.js')]).then(([,module])=>{
     if(!map.isConnected||dialog!==m.name)return;
-    module.briefingMap(map,id);
+    const draw=()=>module.briefingMap(map,id,settings.difficulty);
+    draw();
+    if(tier)tier.addEventListener('change',()=>{
+      showBest();
+      if(id===3)draw();
+    });
     map.parentElement.classList.add('plotted');
   }).catch(error=>{
     loadError('briefing',error);
@@ -578,10 +622,14 @@ const presence=createPresence(({total,single,multi})=>{
   }
   lobby.population(multi);
 });
+const updates=patchNotice(playerBuild);
 function activity(){
+  const online=lobby.net.room?.phase==='playing';
+  const patchScreen=dialog==='Game update';
+  updates.show({online,flight:!patchScreen&&(online||loading||active&&!finished),result:patchScreen||finished});
   presence.setMode(lobby.net.room?'multi':active&&!finished?'single':'menu',active&&!finished&&!dialog&&!loading);
 }
-const lobby=createLobby({modal,hide,activity,notify:()=>sound.play('roomReady'),launch:net=>launch(0,net),returnToMenu:()=>menu(true)});
+const lobby=createLobby({updates,modal,hide,activity,notify:()=>sound.play('roomReady'),launch:net=>launch(0,net),returnToMenu:()=>menu(true)});
 // Keep the draft in memory across Back and network failures. These unnamed
 // fields have no form action or submit event for automatic form tracking.
 const draft={title:'',description:'',pending:false,error:'',sent:false};
@@ -707,6 +755,8 @@ function pauseMenu(){
     button('restart','Restart flight','restart')+button('menu','Main menu','home')+'</div>',resume);
 }
 function pause(manual=true){
+  // Fullscreen Escape and a backgrounded tab must settle the victory once.
+  if($('missionSkip'))return $('missionSkip').click();
   if(!active||finished||loading||dialog)return;
   if(manual)menuOpen('pause');
   engine.pause();pauseMenu();
@@ -735,29 +785,40 @@ function showMap(){
 }
 // Old mission times belong to a different course. Retain their campaign
 // completion checks and keep them separate from the revised records.
-const timeKey=id=>([5,7,8].includes(id)?'northstar3-':'northstar2-')+id;
+function timeKey(id,tier=settings.difficulty){
+  const version=[1,3,5,6,7].includes(id)?4:id===8?3:2;
+  const group=(id===3||id===5)&&tier!==1?'-skill'+tier:'';
+  return 'northstar'+version+'-'+id+group;
+}
 function formatTime(t){return Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')}
 function result(f,m){
   finished=true;
   const won=m.done&&!f.failure;
-  const record=settings.records[timeKey(currentId)];
+  const awards=settleSortie(f,m,settings);
+  const recordKey=timeKey(currentId,m.difficulty),record=settings.records[recordKey];
   const best=won&&(!record||f.time<record);
   track('flight_result',{mission_id:currentId,won:won?1:0});
   if(best){
-    settings.records[timeKey(currentId)]=f.time;settings.records[currentId]??=f.time;save();
+    settings.records[recordKey]=f.time;settings.records[currentId]??=f.time;
     track('personal_best',{mission_id:currentId,seconds:Math.round(f.time)});
   }
+  if(won)save();
   const stats=[['Flight time',formatTime(f.time)],['Distance',(f.distance/NM).toFixed(1)+' NM'],['Top speed','Mach '+f.maxMach.toFixed(2)],['Peak altitude',Math.round(f.maxAlt*FT).toLocaleString('en-US')+' ft']];
   if(currentId===8)stats[3]=['Gates cleared',m.index+' / '+m.path.length];
-  if(currentId===5)stats[3]=['Uplink trace',Math.min(100,Math.floor(m.tracking*100/80))+'%'];
+  if(currentId===5)stats[3]=['Missiles fired',m.shots];
+  if(m.strike)stats[3]=['Bombs released',m.shots+' / 2'];
   if(won&&currentId===4)stats[3]=['Touchdown',Math.round(f.landSpeed*1.944)+' kt'];
   const next=won&&campaign.includes(currentId)&&campaign[campaign.indexOf(currentId)+1];
-  modal(won?'Mission complete':'Flight ended',
-    '<p>'+(won?missions[currentId].outcome+(best?' Personal best.':''):f.failure)+'</p>'+
+  const recovery=m.rescue?.status==='safe'?'Pilot recovered':m.rescue?'Recovery failed':'Flight ended';
+  const report=m.rescue?m.rescue.status==='safe'?'Rescue beacon received. Your pilot survived, but the aircraft was lost.':
+    m.rescue.reason+' Aim for open, level ground and flare just before touchdown.':f.failure;
+  if(m.rescue)stats[3]=['Descent',formatTime(m.rescue.time)];
+  modal(won?'Mission complete':recovery,
+    '<p>'+(won?missions[currentId].outcome+(best?' Personal best.':''):report)+'</p>'+awards+
     '<div class="stats">'+stats.map(([n,v])=>'<div>'+n+'<strong>'+v+'</strong></div>').join('')+'</div>'+
     (next?button('next','Next  ·  '+missions[next].name,'target',true):'')+
     (won?button('continue','Continue in free flight','flight',!next):'')+
-    button('restart',won?'Fly again':'Try again','restart',!won)+button('review','Flight recorder','film')+button('menu','Main menu','home'),menu);
+    button('restart',won?'Fly again':'Try again','restart',!won)+(currentId?button('rebrief','Review briefing','map'):'')+button('review','Flight recorder','film')+button('menu','Main menu','home'),menu);
 }
 function menu(stay=false){
   if(active&&!finished)engine.endFlight(stay===true?(lobby.net.room?'lobby':'disconnect'):'quit');
@@ -766,17 +827,13 @@ function menu(stay=false){
   $('menu').hidden=false;$('flight').hidden=true;$('loading').hidden=true;
   engine?.pause();engine?.disableTilt();hide();weather();showTitle();$('fly').focus({preventScroll:true});$('fly').blur();
 }
-watchDownloads((loaded,total,stage,rate)=>{
+watchDownloads((loaded,total)=>{
   const mb=n=>(n/1e6).toFixed(1);
   $('loadBytes').textContent=mb(loaded)+' / '+mb(total)+' MB';
   $('loadProgress').value=loaded/Math.max(1,total);
-  if(loading)$('loadStatus').textContent=stage;
   if(!$('menu').classList.contains('live')&&$('retryView').hidden){
     $('startSize').textContent=$('loadBytes').textContent;
-    $('startRate').textContent=(rate>0?mb(rate):'0.0')+' MB/s';
     $('startProgress').value=$('loadProgress').value;
-    $('arc').style.strokeDashoffset=100-100*$('startProgress').value;
-    $('startStatus').textContent=stage;
   }
 });
 function getGame(){
@@ -784,21 +841,38 @@ function getGame(){
   if(!gamePromise)gamePromise=import('./game.js').then(({createGame})=>createGame({settings,sound,pause,result,showMap})).then(e=>engine=e);
   return gamePromise;
 }
+function requireNewBuild(){
+  if(!updates.stale)return false;
+  if(loading){loading=false;$('loading').hidden=true}
+  modal('Game update',button('menu','Main menu','home'),menu);
+  return true;
+}
 async function launch(id,net=null){
-  if(loading)return;
+  if(loading||!net&&requireNewBuild())return;
   select();sound.play('silence');
   const g=++generation;
   loading=true;hide();currentId=id;finished=false;
-  $('loading').hidden=false;$('loadTitle').textContent=net?.room?.title||missions[id].name;
-  $('loadStatus').textContent='Preparing aircraft and scenery';
+  $('loading').hidden=false;$('loadTitle').textContent=$('loadStatus').textContent='';
   try{
     const game=await getGame();
     if(g!==generation)return;
     await preparing('Starting flight systems');
-    if(g!==generation)return;
+    if(g!==generation||!net&&requireNewBuild())return;
     game.start(id,net);
     active=true;loading=false;score();activity();
     $('menu').hidden=true;$('flight').hidden=false;$('loading').hidden=true;
+    if(id&&!net){
+      // A staged flight renders its actual starting pose with no timer,
+      // input or analytics running until the pilot accepts control.
+      const spec=missions[id];
+      modal('Ready to fly',firstMove(id,spec,modes[id],settings),()=>{menu();briefing(id)});
+      $('shade').className='handoff';
+      const pane=$('readyFlight');
+      prepareTakeoff(pane,()=>{
+        if(g!==generation||dialog!=='Ready to fly'||!pane.isConnected||requireNewBuild())return;
+        hide();sound.start();game.flyMission();
+      },select);
+    }
   }catch(err){
     console.error(err);gamePromise=null;
     if(g!==generation)return;
@@ -854,6 +928,17 @@ $('replay').addEventListener('click',e=>{
 $('playhead').addEventListener('change',()=>track('replay_action',{action:'seek'}));
 $('content').addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
+  if(dialog==='Free Flight'){
+    const prompt=$('confirmStrike');
+    if(b.dataset.go==='launch'&&departure(settings).missingBombs){
+      select();prompt.showModal();return;
+    }
+    if(prompt.contains(b)){
+      prompt.close();
+      if(b.dataset.go==='flyAnyway')return launch(0);
+      if(b.dataset.go==='cancelStrike')return select();
+    }
+  }
   if(b.dataset.go==='back'){back();return}
   if(b.dataset.go!=='launch'&&b.dataset.go!=='restart')select();
   if(b.dataset.go==='kit')return loadout(dialog==='Free Flight'?freeFlight:()=>briefing(+b.dataset.mission));
@@ -876,7 +961,7 @@ $('content').addEventListener('click',e=>{
   };
   const actions={
     feedback,sendFeedback,review,lobby:()=>lobby.net.lobby().catch(()=>{if(lobby.net.room)pauseMenu()}),
-    launch:()=>launch(+b.dataset.launch),resume,map:showMap,settings:preferences,controls:()=>controlPanel(),menu,
+    rebrief:()=>{menu();briefing(currentId)},launch:()=>launch(+b.dataset.launch),resume,map:showMap,settings:preferences,controls:()=>controlPanel(),menu,
     restart:()=>{
       track('flight_restart',{mission_id:currentId,from_result:Number(finished)});
       launch(currentId);
@@ -887,6 +972,7 @@ $('content').addEventListener('click',e=>{
       menu();briefing(n);
     },
     continue:()=>{
+      if(requireNewBuild())return;
       track('mission_continue',{mission_id:currentId});
       currentId=0;finished=false;hide();engine.continueFlight();
     }
@@ -901,7 +987,7 @@ window.addEventListener('keydown',e=>{
     e.preventDefault();settings.stats=!settings.stats;showStats();save();settingChanged('stats');return;
   }
   if(!$('replay').hidden)return;
-  if($('resetKit')?.open){
+  if($('resetKit')?.open||$('confirmStrike')?.open){
     if(e.code==='Escape'){e.preventDefault();goBack()}
     return;
   }
@@ -939,7 +1025,7 @@ function inspectDraw(){
 }
 async function inspect(){
   const g=++generation;
-  loading=true;$('loading').hidden=false;$('loadTitle').textContent='F-16C';$('loadStatus').textContent='Loading aircraft and scenery';
+  loading=true;$('loading').hidden=false;$('loadTitle').textContent=$('loadStatus').textContent='';
   try{
     const game=await getGame();if(g!==generation)return;
     pan=[0,0,1,0];showAngle(0);game.showcase(...pan);viewer=true;loading=false;
@@ -1019,7 +1105,6 @@ function titleError(error){
   $('menu').classList.remove('live');
   $('startStatus').textContent=error?.message?.includes('WebGL')?'WebGL 2 unavailable. Enable graphics acceleration and reload.':'The 3D view could not load. Check your connection and reload.';
   $('startSize').textContent='';
-  $('startRate').textContent='';
   $('startProgress').hidden=true;
   $('retryView').hidden=false;
 }
@@ -1060,7 +1145,7 @@ async function showTitle(){
     if(!document.hidden&&(last===null||!dialog||dialog==='Missions'||dialog==='Free Flight')&&cadence.due(now,menuFps)){
       try{game.titleFrame(last!==null?Math.max(0,Math.min(.08,(now-last)*.001)):0,dialog==='Missions',orbit)}
       catch(error){titleError(error);return}
-      if(last===null){$('arc').style.strokeDashoffset='0';title.classList.add('live')}
+      if(last===null){title.classList.add('live')}
       last=now;
     }
     titleLoop=requestAnimationFrame(loop);

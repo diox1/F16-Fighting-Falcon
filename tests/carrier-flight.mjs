@@ -23,9 +23,22 @@ function approach(z,x=0,options={}){
   return f;
 }
 
+test('the offshore base occupies deep water with a low flight corridor back to North Coast',()=>{
+  const dx=airport.x-carrier.x,dz=airport.z-carrier.z;
+  // Remain in the same chart view as the airfield, far beyond the inlet.
+  assert.ok(Math.hypot(dx,dz)>30000&&Math.hypot(dx,dz)<42000);
+  assert.ok(ground(carrier.x,carrier.z)<-150);
+  assert.equal(serviceField(0,6000),null,'the former anchorage must not service aircraft');
+  assert.equal(onDeck(0,6000),false);
+  for(let i=0;i<1024;i++){
+    const h=ground(carrier.x+dx*i/1024,carrier.z+dz*i/1024);
+    assert.ok(h<100,'a ridge cuts through the sea approach');
+  }
+});
+
 test('the full carrier and both approaches have clear water, with a tapered deck outside the lane',()=>{
   for(let z=-6000;z<=6000;z+=25)for(let x=-250;x<=250;x+=25){
-    assert.ok(ground(carrier.x+x,carrier.z+z)<0);
+    assert.ok(ground(carrier.x+x,carrier.z+z)<-30);
   }
   for(const [z,left,right] of carrier.rim){
     for(const edge of [-left,right]){

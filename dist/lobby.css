@@ -33,8 +33,12 @@
 .mpPin,#roomMessage{font:500 .95em/1.4 Mono,monospace;color:var(--accent)}
 .mpConfig,.mpTeams,.mpList{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1em}
 .mpTeams{grid-template-columns:repeat(2,minmax(0,1fr))}
-.mpAI{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75em 1em;grid-column:1/-1}
-.mpAI p{grid-column:1/-1}
+.mpAI{container:ai / inline-size;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:.75em 1em;grid-column:1/-1}
+.mpAI label{grid-column:span 3}
+.mpAI label:last-of-type,.mpAI p{grid-column:1/-1}
+@container ai (min-width:34em){
+  .mpAI label,.mpAI label:last-of-type{grid-column:span 2}
+}
 .mp form>.mpAI{padding-block:.8em;border-block:1px solid var(--line)}
 .mpSquad{padding:1em;border-top:3px solid #67ccff;background:linear-gradient(135deg,#173d54ce,#0b1d30c9);min-height:20vh}
 .mpSquad.red{border-color:#ff937f;background:linear-gradient(135deg,#583139be,#141f2dc9)}
@@ -176,4 +180,98 @@
   body.touchDevice #flight.online #task{top:calc(var(--top) + var(--tool) + var(--gap));max-width:50%}
   #flight.online #task{max-width:49vw}
   #population{top:calc(100% + .8em);padding:5px 9px;background:#02132688}
+}
+
+/* Red and Blue share a score limit but defend separate physical bases. */
+.mp .battleRules{grid-column:1/-1;display:grid;align-items:center;grid-template-columns:auto 1fr;
+  gap:.54em 1em;border-block:1px solid var(--line);padding:.7em 0}
+.mp .battleRules[hidden]{display:none}
+.mp .battleRules h3{color:var(--accent);font-size:1.2em}
+.mp .battleRules strong{color:#fff}
+.battleScoring{grid-column:1/-1;display:flex;gap:.6em 1.6em;flex-wrap:wrap;align-items:baseline}
+.battleScoring span{display:inline-flex;align-items:baseline;gap:.46em;
+  font:600 1.05em/1.2 Cond,sans-serif;text-transform:uppercase;letter-spacing:.04em}
+.battleScoring b,.lastBattle b{color:var(--accent)}
+.mp .battleRules p:last-child{grid-column:1/-1}
+.lastBattle{border-left:3px solid var(--accent);padding:.65em 1em;background:#0d2737b5}
+.lastBattle b{text-transform:uppercase;margin-right:.58em}
+
+#flight.online.baseBattle #duel i{white-space:pre;line-height:1.02;text-align:center;font-size:.82em;letter-spacing:.025em}
+.baseHealth{display:grid;grid-template-columns:1fr 1fr;gap:2px;margin-top:2px;text-shadow:0 1px 3px #000;
+  font:600 clamp(12px,1vw,18px)/1.1 Cond,sans-serif;font-variant-numeric:tabular-nums;text-transform:uppercase}
+.baseHealth>.red{--team:#ff8b7f}
+.baseHealth>.blue{--team:#79d4ff}
+.baseHealth>div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px;
+  padding:.26em .53em .36em;background:#041524db;color:#e6f5ff}
+.baseHealth b{color:var(--team);font-weight:700}
+.baseHealth>div>div{grid-column:1/-1;height:4px;background:#bdd8e333}
+.baseHealth>div>div>div{height:100%;background:var(--team);transform-origin:left;transition:transform .28s ease-out}
+.baseHealth .critical{--team:#ffd668;background:#341b0de8}
+#flight.online.baseBattle .flightChat:not(:focus-within){
+  top:calc(var(--top,max(14px,2.3vh)) + var(--battle-height,104px) + 7px);
+}
+#flight.online.baseBattle>.battleOutcome:not([hidden]){
+  position:absolute;z-index:4;left:50%;top:21%;transform:translateX(-50%);display:grid!important;
+  justify-items:center;gap:5px;pointer-events:none;text-align:center;
+  width:min(91%,560px);padding:clamp(12px,2.1vh,26px) 4%;
+  background:linear-gradient(100deg,#03101dba,#03101df5 44%,#03101df5 56%,#03101dba);
+  clip-path:polygon(4% 0,100% 0,96% 100%,0 100%);
+  color:#f8fcff;border-block:2px solid var(--team);
+  font:600 clamp(15px,1.6vw,26px)/1.1 Cond,sans-serif;
+}
+.battleOutcome[data-winner=blue]{--team:#79d4ff}
+.battleOutcome[data-winner=red]{--team:#ff8b7f}
+.battleOutcome strong{font:700 clamp(32px,6vh,78px)/1 Cond,sans-serif;text-transform:uppercase;letter-spacing:.07em;color:var(--team)}
+.battleOutcome div:last-child{color:#bfdae8;font-size:.84em;letter-spacing:.07em;white-space:pre;text-transform:uppercase}
+@media(max-width:740px),(max-height:540px){
+  .mp .battleRules{grid-template-columns:1fr;gap:6px;font-size:14px}
+  .battleScoring{gap:4px 13px}
+  .baseHealth{font-size:11px}
+  .baseHealth>div{padding:3px 5px 4px}
+  .baseHealth>div>div{height:3px}
+}
+@media(orientation:portrait) and (max-width:700px){
+  body.touchDevice #flight.online.baseBattle .flightChat:not(:focus-within){
+    top:calc(var(--top) + var(--tool) + var(--gap) + var(--battle-height,100px) + 5px);
+  }
+  #flight.online.baseBattle>.battleOutcome:not([hidden]){top:32%}
+}
+
+/* The release notice moves into an open lobby or debrief for keyboard
+   access. In flight it never captures controls or takes focus. */
+#patchNotice{
+  display:flex;align-items:center;gap:clamp(12px,2vw,28px);justify-content:space-between;
+  border-left:3px solid var(--accent);padding:.75em 1em;background:linear-gradient(110deg,#0a1b2bf7,#0a1522ed);
+  box-shadow:0 5px 20px #020b1740;color:var(--text);font:500 clamp(14px,1.1vw,21px)/1.25 Barlow,sans-serif;
+}
+#patchNotice strong{display:block;color:var(--accent);font:700 1.23em/1.12 Cond,sans-serif;text-transform:uppercase;letter-spacing:.055em}
+#patchNotice span{display:block;margin-top:.16em;color:#dceaf4}
+#patchNotice button{
+  flex:none;min-height:44px;background:var(--accent);color:var(--ink);border:0;border-radius:0;
+  text-transform:uppercase;font:700 1.17em/1 Cond,sans-serif;letter-spacing:.04em;padding:.6em .9em;
+}
+#patchNotice button:hover{background:#fff}
+#content>#patchNotice{margin-bottom:1em}
+body>#patchNotice{
+  position:fixed;z-index:6;right:var(--pad);bottom:calc(var(--edge) + max(12vh,78px));
+  max-width:min(48vw,35em);pointer-events:none;
+}
+body>#patchNotice button{pointer-events:auto}
+body>#patchNotice.inFlight{
+  left:50%;right:auto;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 7px);
+  max-width:48vw;text-align:center;padding:.4em .85em;background:#071320ce;font-size:clamp(12px,.96vw,18px);
+}
+body>#patchNotice.inFlight :is(strong,span){display:inline}
+body>#patchNotice.inFlight strong{margin-right:.52em;font-size:1em}
+body:has(#coach:not([hidden]):not(:empty))>#patchNotice.inFlight{bottom:calc(4.5vh + 58px)}
+body.touchDevice>#patchNotice.inFlight{bottom:calc(max(env(safe-area-inset-bottom),12px) + clamp(48px,14vh,69px));max-width:40vw}
+body:has(#showcase:not([hidden]),#replay:not([hidden]),#loading:not([hidden]),#menu:not(.live),#menu [aria-expanded=true])>#patchNotice:not(.inFlight),
+body.touchDevice:has(#orders:not([hidden]))>#patchNotice.inFlight{display:none}
+@media(max-width:740px),(max-height:480px){
+  #patchNotice{font-size:13px;gap:8px;padding:.55em .75em}
+  #patchNotice button{padding-inline:.7em}
+}
+@media(max-aspect-ratio:9/10){
+  body>#patchNotice:not(.inFlight){top:calc(max(env(safe-area-inset-top),16px) + clamp(54px,15.34vw + 8px,96px) + 80px);bottom:auto;left:5%;right:5%;max-width:none}
+  body.touchDevice>#patchNotice.inFlight{top:23%;bottom:auto;max-width:none;width:72%}
 }

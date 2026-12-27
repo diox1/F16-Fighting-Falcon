@@ -1,5 +1,6 @@
 import * as T from './three.module.js';
 import {clamp,position} from './flight.js';
+import {cloudLayers} from './atmosphere.js';
 
 // Engine-exhaust ice crystals can persist at altitude long after the
 // brief leading-edge vapor has cleared. Samples are in world space, so
@@ -24,16 +25,26 @@ const fragmentShader=`
   varying vec4 s;
   void main(){
     float u=s.x,age=s.z;
-    vec3 st=vec3(s.y*.00089,age*.43,u*.115);
+    // Cut obliquely through the weather volume. Successive kilometres
+    // of a straight run encounter different pockets of humid air.
+    vec3 st=s.y*vec3(.00083,-.000264,.000182)+vec3(0.,age*.43,u*.164);
     vec4 a=texture(drift,st);
     vec4 b=texture(drift,st*vec3(3.13,1.54,2.24)+a.rgb*.093);
-    float slip=(a.r-.5)*.48+(b.g-.5)*.26;
-    float core=abs(u+slip*(.34+age));
-    float veil=1.-smoothstep(.02,.89,core);
-    float density=clamp(.70+.85*(a.g-.5)+.91*(b.a-.5),0.,1.);
-    float alpha=veil*veil*s.w*density;
+    float slip=(a.r-.5)*.67+(b.g-.5)*.43;
+    float x=u+slip*(.24+age);
+    float core=abs(x);
+    float veil=1.-smoothstep(.03,.94,core);
+    // A single narrow exhaust plume rolls out into the paired wing
+    // vortices before the two cores spread back into diffuse cirrus.
+    float roll=smoothstep(.024,.113,age)*(1.-smoothstep(.21,.54,age));
+    float tube=abs(core-(.245+.28*(a.b-.5)+.19*(b.r-.5)));
+    float strands=1.-smoothstep(.017,.26,tube);
+    float lace=.84*(a.g-.5)+.78*(b.a-.5)+.47*(b.b-.5);
+    float density=clamp(.71+lace*(.58+age*1.24),0.,1.);
+    float alpha=mix(veil*veil,.31*veil*veil+.69*strands,roll)*s.w*density;
+    alpha*=1.-smoothstep(.76,1.,abs(u));
     if(alpha<.003)discard;
-    gl_FragColor=vec4(tint,alpha);
+    gl_FragColor=vec4(tint*(.89+.19*b.r+.15*strands*roll),alpha);
     #include <colorspace_fragment>
   }`;
 export function iceWake(scene,noise){
@@ -49,20 +60,25 @@ export function iceWake(scene,noise){
     transparent:true,depthWrite:false,forceSinglePass:true,side:T.DoubleSide});
   const mesh=new T.Mesh(geo,material);
   mesh.frustumCulled=false;mesh.name='High altitude ice trail';mesh.visible=false;scene.add(mesh);
-  const samples=Array.from({length:count},()=>({v:position(),t:-100,q:0,dist:0}));
-  const toEye=position(),axis=position(),side=position(),pt=position(),edge=position(),lastEdge=position();
+  const samples=Array.from({length:count},()=>({v:position(),t:-100,q:0,dist:0,dx:0,dz:0}));
+  const toEye=position(),axis=position(),side=position(),pt=position(),previous=position(),lastEdge=position();
   let owner,last=-1,active=0,first=0,n=0;
   function append(f,w){
     const {x,y,z}=f.pos;
-    const moisture=.65+.32*Math.sin(.00076*x+.00036*z)+.24*Math.cos(.00031*x-.00048*z)+.45*w.storm;
+    if(f.time-last<spacing||(y<7910||y>19100)&&f.time>=active)return;
+    const moisture=.65+.32*Math.sin(.00076*x+.00036*z)+.24*Math.cos(.00031*x-.00048*z)+.45*w.storm+.23*(w.mist||0);
     const ice=smooth(7910,9880,y)*(1-smooth(15200,19100,y))*clamp(moisture+.17)*f.engine;
     if(ice>0)active=f.time+lifetime;
     if(f.time>=active)return;
-    if(f.time-last<spacing)return;
     last=f.time;first=(first+count-1)%count;
     const sample=samples[first];
     sample.v.copy(f.pos);
     sample.t=f.time;sample.dist=f.distance;sample.q=ice*(.36+.49*f.throttle);
+    // Once detached from the exhaust the particles travel with the
+    // surrounding decks. Bake their local wind only on emission.
+    const mid=cloudLayers[1],high=cloudLayers[2],blend=smooth(mid.height,high.height,y);
+    sample.dx=mid.windX+(high.windX-mid.windX)*blend;
+    sample.dz=mid.windZ+(high.windZ-mid.windZ)*blend;
     n=Math.min(count,n+1);
   }
   return (f,w,camera,input)=>{
@@ -78,24 +94,31 @@ export function iceWake(scene,noise){
     tint.r+=w.sunlight.r*.51;tint.g+=w.sunlight.g*.51;tint.b+=w.sunlight.b*.51;
     const t=f.time+(f.crashTime||0);
     let used=0;
+    previous.copy(f.pos);
     for(let i=0;i<n;i++){
       const k=(first+i)%count,s=samples[k],age=t-s.t;
       if(age>lifetime)break;
       const fraction=age/lifetime;
       const dz=.41*Math.cos(.0053*s.dist+age*.21);
-      pt.copy(s.v);pt.x-=age*(9.7+dz);pt.z-=age*3.6;pt.y+=age*(.79+.24*dz);
+      const wind=age*smooth(.06,2.15,age);
+      pt.copy(s.v);pt.x-=wind*(s.dx+dz);pt.z-=wind*(s.dz-1.6*dz);
+      pt.y+=age*(.67+.43*dz-1.86/(1.+age*.096));
       toEye.subVectors(camera.position,pt);
-      axis.subVectors(samples[(k+1)%count].v,i?samples[(k+count-1)%count].v:f.pos);
+      axis.subVectors(pt,previous);
+      if(!i&&axis.lengthSq()<.01)axis.subVectors(samples[(k+1)%count].v,pt);
+      previous.copy(pt);
       side.crossVectors(toEye,axis);
       if(side.lengthSq()<.01)side.copy(f.right);
       side.normalize();
       if(i&&side.dot(lastEdge)<0)side.negate();
       lastEdge.copy(side);
-      const width=(3.2+age*3.32+9.*fraction*fraction)*(1.+dz*.22);
+      const width=(2.6+age*3.53+9.*fraction*fraction)*(1.+dz*.32);
       const alpha=s.q*smooth(.069,.243,age)*(1-smooth(.1,1,fraction))*(1.-.35*fraction);
-      for(const sign of [-1,1]){
-        edge.copy(pt).addScaledVector(side,width*sign).toArray(p,used*3);
-        const j=used++*4;
+      for(let sign=-1;sign<=1;sign+=2){
+        const offset=width*sign,index=used*3,j=used++*4;
+        p[index]=pt.x+side.x*offset;
+        p[index+1]=pt.y+side.y*offset;
+        p[index+2]=pt.z+side.z*offset;
         st[j]=sign;st[j+1]=s.dist;st[j+2]=fraction;st[j+3]=i===n-1?0:alpha;
       }
     }

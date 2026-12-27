@@ -93,14 +93,30 @@ function material(uniforms,common){
           }
         #endif
         gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+        // Keep derivatives precise on centimetre-wide sashes even several
+        // kilometres from the origin. Lighting still uses world positions.
+        world-=cameraPosition;
       }`,
     fragmentShader:common+craterShader+`
       varying vec3 panel,world,basePaint;
+      // A floor and bay address is stable through every camera movement.
+      // Use a separate key for adjacent pairs of rooms sharing a tenant.
+      float bayKey(vec2 id){
+        vec3 q=fract(id.xyx*vec3(.1031,.1030,.0973));
+        q+=dot(q,q.yzx+33.33);
+        return fract((q.x+q.y)*q.z);
+      }
+      // Pixel coverage of a rectangular aperture. Thin trim and muntins
+      // lose contrast instead of blinking on and off at grazing angles.
+      float aperture(vec2 d,vec2 r,vec2 footprint){
+        vec2 area=clamp((r-abs(d))/footprint+.5,0.,1.);
+        return area.x*area.y;
+      }
       void main(){
-        vec3 p=world,paint=basePaint;
-        vec3 n=normalize(cross(dFdx(p),dFdy(p)));
-        vec2 uv=panel.xy,w=fwidth(uv);
-        vec3 eye=normalize(cameraPosition-p);
+        vec3 p=world+cameraPosition,paint=basePaint;
+        vec3 n=normalize(cross(dFdx(world),dFdy(world)));
+        vec2 uv=panel.xy,dx=dFdx(uv),dy=dFdy(uv),w=abs(dx)+abs(dy);
+        vec3 eye=normalize(-world);
         float kind=panel.z;
         float nearDetail=1.-smoothstep(.08,.52,max(w.x,w.y));
         float shine=0.;
@@ -127,15 +143,20 @@ function material(uniforms,common){
             float slats=step(.57,fract(uv.y*14.))*fine;
             paint*=.85-fan*(.67-.23*slats)+.18*step(.42,r);
           }else if(kind< -1.5){
-            float gravel=texture2D(earth,p.xz/11.).r;
-            float seam=step(.96,fract(uv.x*8.))*fine;
+            vec2 gravel=texture2D(earth,p.xz/11.).rg;
+            float seam=smoothstep(.41,.5,abs(fract(uv.x*8.)-.5))*fine;
             float rim=smoothstep(.421,.49,max(edge.x,edge.y));
-            paint*=.68+.46*gravel-.29*rim-.20*seam;
+            float damp=smoothstep(.54,.85,gravel.y+rim*.19)*(.21+.42*storm);
+            paint*=(.72+.46*gravel.x-.27*rim-.18*seam)*(1.-damp);
+            shine=.014+damp*.23;
           }else{
             vec2 module=abs(fract(uv*vec2(4.,2.))-.5);
             float rail=smoothstep(.43,.49,max(module.x,module.y));
-            paint+=.132*rail*fine;
-            shine=.14;
+            float rows=abs(fract(uv.y*14.)-.5);
+            float joints=smoothstep(.426,.5,rows)*(1.-smoothstep(.01,.048,w.y));
+            paint+=.146*rail*fine+.028*joints;
+            paint+=mix(haze,zenith,smoothstep(0.,.91,reflect(-eye,n).y))*.093;
+            shine=.096;
           }
         }else if(kind>13.5){
           vec3 rock=texture2D(earth,p.xz/10.).rgb-.5;
@@ -147,61 +168,119 @@ function material(uniforms,common){
           float joints=smoothstep(.878,.99,fract(uv.x*4.))*(1.-smoothstep(.01,.1,w.x));
           paint*=.74+.48*grit-.14*joints;
           shine=.008+.077*storm;
-        }else if(kind>10.5){
-          // Reflect the horizon in bands of curtain wall. The panes pick
-          // up different sky brightness and a few offices stay lit at dusk.
-          vec2 cell=fract(uv),edge=abs(cell-.5);
-          float seed=fract(dot(floor(uv),vec2(.683,.259))+.27+basePaint.r*3.11);
-          float light=step(.783,fract(seed*14.7));
-          float pane=1.-smoothstep(.41,.475,max(edge.x,edge.y*1.25));
-          if(kind>11.5)pane=1.-smoothstep(.29,.349,max(edge.x,edge.y*1.09));
-          vec3 reflected=mix(vec3(.021,.04,.05),haze*.42,smoothstep(-.12,.31,reflect(-eye,n).y));
-          float windows=mix(kind>11.5?.4:.69,pane,nearDetail);
-          float sill=smoothstep(.9,.98,cell.y)*nearDetail;
-          float pillars=1.-smoothstep(.0,.032,edge.x);
-          float curtains=step(.59,seed)*smoothstep(.43,.65,cell.y);
-          float blind=step(.61,seed)*step(1.-fract(seed*8.2)*.54,cell.y);
-          vec3 panes=reflected*(.47+.52*seed)+.057*curtains+.08*blind;
-          float transom=1.-smoothstep(.009,.027,abs(cell.y-.69));
-          panes*=1.-.52*nearDetail*max(pillars,transom);
-          float bevel=nearDetail*(.15*smoothstep(.33,.45,edge.x)+.24*step(.78,cell.y));
-          paint=mix(paint*(.97-bevel-.27*sill),panes,windows);
-          paint+=.046*nearDetail*(1.-smoothstep(.006,.032,abs(cell.y-.146)));
-          if(uv.y<.01)paint=vec3(.115,.114,.114);
-          else lamps=vec3(.69,.433,.198)*windows*dusk*light*nearDetail;
-          shine=windows*.38;
-        }else if(kind>.5 && kind<2.5){
-          vec2 cell=fract(uv),unit=abs(cell-.5);
-          // Window trim, mullions and entry door. Lower courses meet stone.
-          float hue=fract(dot(floor(uv),vec2(.317,.639))+basePaint.b*3.7);
-          float recess=1.-smoothstep(.20,.235,max(unit.x,unit.y*.83));
-          float pane=1.-smoothstep(.15,.201,max(unit.x,unit.y*.81));
-          float bar=1.-smoothstep(.006,.026,min(unit.x,unit.y));
-          float door=(kind>1.5 && abs(uv.x-.5)<.24 && uv.y<.76)?1.:0.;
-          if(uv.y<0.)paint=vec3(.102,.102,.096);
-          else{
-            bool upright=basePaint.b>basePaint.r*.8;
-            float course=upright?uv.x:uv.y;
-            float plank=smoothstep(.76,.98,fract(course*17.))*(1.-smoothstep(.014,.044,upright?w.x:w.y));
-            float lip=1.-smoothstep(.21,.31,max(unit.x,abs(cell.y-.455)*.83));
-            paint*=(.86+.14*cell.y-.23*plank-.25*lip*nearDetail)*(.65+.35*smoothstep(0.,.22,uv.y));
-            vec3 wood=mix(paint,vec3(.57,.535,.46),recess);
-            vec3 glass=mix(vec3(.012,.021,.034),haze*.29,.11+.47*hue);
-            glass+=.06*step(.67,hue)*step(.59,cell.y);
-            glass*=.54+.46*smoothstep(.22,.45,cell.y);
-            glass+=sunlight*pow(max(0.,dot(eye,reflect(-sun,n))),38.);
-            wood=mix(wood,glass,pane*(1.-.49*bar));
-            vec3 doorPaint=mix(vec3(.073,.048,.032),glass,step(.414,uv.y)*step(unit.x,.146));
-            wood=mix(wood,doorPaint,door);
-            paint=mix(paint*.91,wood,nearDetail);
-            lamps=vec3(.89,.51,.198)*pane*step(.767,hue)*nearDetail*dusk*(1.-.66*bar)*(1.-door);
+        }else if(kind>10.5||(kind>.5&&kind<2.5)){
+          bool home=kind<2.5,office=kind>10.5&&kind<11.5;
+          // A bay and a storey are both about three metres. Subtract the
+          // storey height to recover a common datum for the entire wall.
+          float building=fract(floor((p.y-3.*uv.y)*4.+.5)*.071+basePaint.r*2.17+basePaint.b);
+          vec2 size=office?vec2(.445,.353):home?vec2(.165+.051*building,.223):vec2(.306,.289);
+          float coverage=4.*size.x*size.y;
+          float facing=clamp(dot(n,eye),0.,1.);
+          float grazing=1.-facing;grazing*=grazing;
+          // A vertical pane usually reflects the ground when viewed from
+          // above. Let its sky reflection brighten only near the horizon.
+          vec3 ray=reflect(-eye,n);
+          vec3 glass=mix(vec3(.021,.039,.046),haze*.33,smoothstep(-.33,.078,ray.y));
+          glass=mix(glass,zenith*.54,smoothstep(.06,.84,ray.y));
+          glass*=.75+.79*grazing+storm*.18;
+          // Integrate the average colour and occupancy once the bays
+          // resolve to less than two pixels, including at night.
+          float baseShade=.61+.39*smoothstep(-.01,.31,uv.y);
+          vec3 facade=paint*baseShade;
+          paint=mix(facade*.92,glass,coverage);
+          lamps=vec3(.113,.074,.039)*coverage*dusk;
+          shine=.079*coverage;
+          if(nearDetail>0.&&uv.y>=0.){
+            vec2 cell=fract(uv)-.5,id=floor(uv);
+            vec2 fw=max(w,vec2(.005));
+            float tenant=bayKey(floor(id*vec2(.5,1.))+floor(building*53.));
+            float seed=bayKey(id+floor(building*102.)+7.);
+            float fine=1.-smoothstep(.017,.094,max(w.x,w.y));
+            // Use the UV handedness rather than assuming a particular
+            // winding. Opposite sides of a block can be mirrored.
+            float signU=sign(dx.x*dy.y-dx.y*dy.x);
+            vec2 slopeEye=vec2(signU*dot(eye.xz,vec2(n.z,-n.x)),eye.y)/max(.24,facing);
+            vec2 inside=cell-slopeEye*(office?.014:.042);
+            float opening=aperture(cell,size,fw);
+            float pane=min(opening,aperture(inside,size,fw));
+            float trim=aperture(cell,size+(home?.036:.021),fw);
+            float lip=aperture(cell+vec2(0.,size.y+.049),vec2(size.x+.044,.025),fw);
+            float lintel=aperture(cell-vec2(0.,size.y+.038),vec2(size.x+.036,.021),fw);
+            float ledge=1.-smoothstep(.01,.046+fw.y*.38,abs(cell.y+.419));
+            // Streaks below projecting sills, uneven timber courses and
+            // darker wet plinths all reuse the existing terrain texture.
+            vec2 grain=vec2(.5);
+            if(quality>.5){
+              vec2 coord=uv*vec2(.32,.076)+p.xz*.031;
+              grain=textureLod(earth,coord,max(0.,log2(max(fw.x*175.,fw.y*39.)))).rg;
+            }
+            float stain=(1.-smoothstep(.008,.111,abs(abs(cell.x)-size.x)))*
+              (1.-smoothstep(-size.y-.14,-size.y,cell.y))*(.05+.19*grain.r);
+            facade*=.87+.21*grain.g-stain;
+            if(home){
+              bool upright=basePaint.b>basePaint.r*.8;
+              float course=fract(17.*(upright?uv.x:uv.y));
+              float plank=smoothstep(.68,.99,course)-.39*(1.-smoothstep(0.,.25,course));
+              facade*=1.-.26*plank*fine-.22*smoothstep(.34,.51,cell.y);
+            }else{
+              facade*=1.-.19*ledge-.15*smoothstep(.44,.49,abs(cell.x));
+            }
+            vec3 frame=home?mix(vec3(.54,.501,.425),vec3(.11,.124,.135),step(.78,building)):
+              office?vec3(.061,.083,.091):facade*.66;
+            vec3 siding=mix(facade,frame,trim);
+            siding=mix(siding,frame*.38,opening);
+            siding*=1.-.27*lintel-.28*lip;
+            siding+=.076*lip;
+            // Blinds and partitions sit behind the glass. Their apparent
+            // offset changes with the aircraft's elevation and bearing.
+            vec2 back=inside-slopeEye*.084;
+            float blind=step(.58,seed)*smoothstep(-fw.y,fw.y,back.y-(tenant-.45)*size.y*1.63);
+            float slat=smoothstep(.59,.98,fract(back.y*31.))*(1.-smoothstep(.007,.023,fw.y));
+            float jamb=smoothstep(.63,1.,abs(back.x)/size.x);
+            vec2 sash=abs(inside-vec2(0.,office?.174:.037));
+            vec2 bars=1.-smoothstep(vec2(.005),vec2(.017)+fw*.28,sash);
+            float grille=max(bars.x,bars.y)*(1.-smoothstep(.025,.115,max(w.x,w.y)));
+            vec3 paneColor=glass*(.62+.47*seed)+vec3(.126,.111,.084)*blind*(1.-.44*slat);
+            paneColor*=(1.-.22*jamb)*(.76+.24*smoothstep(-size.y,.03,inside.y));
+            paneColor=mix(paneColor,frame*.78,grille);
+            vec3 front=mix(siding,paneColor,pane);
+            float door=kind>1.5&&home?aperture(uv-vec2(.5,.377),vec2(.215,.377),fw):0.;
+            if(door>0.){
+              float light=aperture(uv-vec2(.5,.548),vec2(.134,.121),fw);
+              float panelInset=aperture(uv-vec2(.5,.224),vec2(.134,.112),fw);
+              float rim=1.-aperture(uv-vec2(.5,.356),vec2(.177,.356),fw);
+              float handle=aperture(uv-vec2(.645,.348),vec2(.024,.009),fw);
+              vec3 doorPaint=mix(vec3(.086,.049,.025),vec3(.047,.086,.094),step(.45,building));
+              doorPaint=mix(doorPaint*(1.-.31*panelInset),frame,rim)+vec3(.67,.51,.28)*handle*fine;
+              front=mix(front,mix(doorPaint,glass,light),door);
+            }
+            float occupied=step(.681,.61*tenant+.39*seed);
+            vec3 room=mix(vec3(.72,.373,.116),vec3(.435,.489,.47),step(office?.54:.89,fract(tenant*5.7)));
+            room*=occupied*dusk*pane*(1.-grille)*(1.-door)*(1.-.66*blind)*(1.-.53*jamb);
+            // Skylight reflected toward the eye remains visible on the
+            // shadowed face of the building and warms with the evening sky.
+            room+=glass*pane*(1.-grille)*(1.-door)*(.21+.37*grazing);
+            lamps=mix(lamps,room,nearDetail);
+            paint=mix(paint,front,nearDetail);
+            shine=mix(shine,pane*(1.-grille)*(.089+.135*grazing),nearDetail);
+          }
+          if(uv.y<0.){
+            float damp=smoothstep(.06,.39,-uv.y);
+            float joint=smoothstep(.46,.5,abs(fract(uv.x*1.5)-.5))*nearDetail;
+            paint=vec3(.129,.124,.112)*(1.-.27*damp-.23*joint);
+            shine=0.;lamps=vec3(0.);
           }
         }else if(kind>2.5 && kind<3.5){
-          float ribs=fract(uv.x*6.);
+          float clay=step(.032,basePaint.r-basePaint.b);
+          float row=uv.y*9.;
+          float ribs=fract(uv.x*6.+clay*.5*floor(row));
           float seam=(smoothstep(.83,.98,ribs)-.7*(1.-smoothstep(.0,.135,ribs)))*(1.-smoothstep(.018,.09,w.x));
-          float tiles=step(.032,basePaint.r-basePaint.b)*smoothstep(.77,.99,fract(uv.y*9.))*(1.-smoothstep(.017,.073,w.y));
-          paint*=.71+.26*seam-.31*tiles+.39*texture2D(earth,p.xz/13.).r;
-          shine=.036+.1*storm;
+          float tiles=clay*smoothstep(.77,.99,fract(row))*(1.-smoothstep(.017,.073,w.y));
+          vec2 grit=texture2D(earth,p.xz/13.).rg;
+          float patina=smoothstep(.49,.86,grit.y+.22*(1.-smoothstep(0.,.32,uv.y)));
+          paint*=.75+.26*seam-.31*tiles+.39*grit.r;
+          paint=mix(paint,vec3(.065,.073,.042),patina*.23);
+          shine=(.031+.12*storm)*(1.-.54*clay-.26*patina);
         }else if(kind>3.5 && kind<4.5){
           // Scale the tree crown colour toward its outer sunlit branches.
           paint*=.58+.54*uv.y;
@@ -372,7 +451,7 @@ function batch(){
 
 // Place each building inside its surveyed lot. A local seed decouples
 // architectural choices from the placement sequence for adjacent streets.
-function dwelling(lot,layers,ground,rand,pick,poles){
+function dwelling(lot,layers,ground,rand,pick,poles,plan){
   const [shell,yard,street]=layers;
   const {road,shop,block,paint,roof,city}=lot;
   let state=Math.imul(round(lot.x*19),31817)^Math.imul(round(lot.z*17),99181);
@@ -387,49 +466,103 @@ function dwelling(lot,layers,ground,rand,pick,poles){
   const {storeys}=lot,h=3*storeys+.12,e=w*.5,s=d*.5;
   const endOn=!block&&!shop&&vary()<.39;
   const roofH=shop?.78:min(4.5,(endOn?w:d)*(.19+rand()*.157));
+  // Make the shared placement draws before checking corners. A failed
+  // setback here must never move the next town or its damage targets.
+  const len=front-s-road+.86;
+  const flueOffset=!block&&!shop?rand()-.5:0,solar=!block&&!shop&&rand()<.36;
+  const sign=rand()>.5?1:-1,hedge=!shop&&rand()<.61;
+  const tree=!shop&&rand()<.72,height=tree?4+rand()*5.6:0,seed=tree?rand():0;
+  const parked=len>6.4&&rand()<.58?pick(cars):null,streetlight=rand()<.21;
+  // The coarse street mask can miss a footway or farm track crossing a
+  // corner. Check the yawed footprint, porch and parking against the mesh.
+  const onStreet=(u,v)=>plan.obstructed(x+dx*u-dz*v*lot.sign,z+dz*u+dx*v*lot.sign);
+  for(const k of sides){
+    const edge=k*(e+.51);
+    if(onStreet(edge,-s-.52)||onStreet(edge,s+.52)||onStreet(edge,0)||
+       onStreet(k*(block?1.96:shop?e*.91:min(e-.38,3.91)),-s-2.17))return;
+  }
+  if(onStreet(0,-s-2.17)||onStreet(0,s+.52))return;
   const owner=endOn?register(x,z,d,w,y+h,roofH,-dz,dx):register(x,z,w,d,y+h,block?0:roofH,dx,dz);
   const finish=track(owner,y+base,shop?'shop':block?'apartment':'house',layers);
   const trimPaint=vary()<.37?0x464d50:trim;
   if(!block){
-    shell.solid(P,0,base,0,w,h-base,d,paint,1,roof);
-    // Cross-gables turn their ridge toward the street. Match the collision
-    // frame to the roof direction, including the terrain's shadow footprint.
+    // Four walls meet the actual roof planes. Leave out the hidden lid,
+    // and reserve a blank width of wall for the industrial loading bays.
+    const sill=[P(-e,base,-s),P(e,base,-s),P(e,base,s),P(-e,base,s)];
+    const plate=[P(-e,h,-s),P(e,h,-s),P(e,h,s),P(-e,h,s)];
+    for(let i=0;i<4;i++){
+      const j=(i+1)%4,bays=round((i%2?d:w)/3.05)|Number(i===0);
+      shell.face(paint,[sill[i],sill[j],plate[j],plate[i]],i?1:shop?0:2,
+        bays,base/3,h/3,bays%2?.5:0);
+    }
+    // A gabled cottage, a hipped roof or a clipped gable. At the wall the
+    // drip edge always climbs back to exactly h, even on shallow sheds.
     const R=endOn?(u,v,r)=>P(r,v,u):P;
-    const a=endOn?s:e,b=endOn?e:s,r=a+.44,t=b+.49;
-    const ridge=h+roofH,lip=h-.18;
-    const hip=!shop&&vary()<.21?r*.42:0;
+    const a=endOn?s:e,b=endOn?e:s,t=b+.49;
+    const ridge=h+roofH,lip=h-.49*roofH/b;
+    const style=shop?1:vary(),clipped=style>=.21&&style<.4;
+    const hip=style<.4?min(a*.58,b*(.57+.41*vary())):0;
+    const r=hip&&!clipped?a+.49*hip/b:a+.44;
+    const cut=clipped?.43+.22*vary():1;
+    const shoulder=h+(1-cut)*roofH,peak=r-cut*hip;
     for(const k of sides){
       const v=t*k;
-      shell.face(roof,[R(-r,lip,v),R(r,lip,v),R(r-hip,ridge,0),R(hip-r,ridge,0)],3,a/1.5,0,b/2);
+      if(clipped){
+        const left=R(-r,shoulder,k*b*cut),right=R(r,shoulder,k*b*cut);
+        shell.face(roof,[R(-r,lip,v),R(r,lip,v),right,left],3,a/1.5,0,(t-b*cut)*.5);
+        shell.face(roof,[left,right,R(peak,ridge,0),R(-peak,ridge,0)],3,a/1.5,(t-b*cut)*.5,t*.5);
+      }else shell.face(roof,[R(-r,lip,v),R(r,lip,v),R(peak,ridge,0),R(-peak,ridge,0)],3,a/1.5,0,t*.5);
       yard.face(trimPaint,[R(-r,lip,v),R(r,lip,v),R(r,lip-.19,v),R(-r,lip-.19,v)]);
       if(hip){
-        shell.face(roof,[R(k*r,lip,-t),R(k*r,lip,t),R(k*(r-hip),ridge,0)],3,b/1.5,0,a/2);
-      }else{
-        shell.face(paint,[R(k*a,h,-b),R(k*a,h,b),R(k*a,ridge,0)]);
-        if(!shop&&roofH>1.92){
-          // Deep-set attic glazing and its projecting sill.
-          const u=k*(a+.035);
-          yard.face(0x273338,[R(u,h+.42,-.55),R(u,h+.42,.55),R(u,h+1.26,.55),R(u,h+1.26,-.55)],8);
-          street.face(trim,[R(u,h+.41,-.68),R(u,h+.41,.68),R(u,h+.27,.68),R(u,h+.27,-.68)]);
+        const level=clipped?shoulder:lip,edge=clipped?b*cut:t;
+        shell.face(roof,[R(k*r,level,-edge),R(k*r,level,edge),R(k*peak,ridge,0)],3,b/1.5,0,a/2);
+      }
+      if(!hip||clipped){
+        if(clipped)shell.face(paint,[R(k*a,h,-b),R(k*a,h,b),R(k*a,shoulder,b*cut),R(k*a,shoulder,-b*cut)]);
+        else shell.face(paint,[R(k*a,h,-b),R(k*a,h,b),R(k*a,ridge,0)]);
+        const clearance=clipped?shoulder-h:roofH;
+        if(!shop&&clearance>1.42){
+          const u=k*(a+.035),g=clearance>2.8?.74:.48;
+          yard.face(0x273338,[R(u,h+.38,-g),R(u,h+.38,g),R(u,h+1.14,g),R(u,h+1.14,-g)],8);
+          street.face(trimPaint,[R(u,h+.38,-g-.1),R(u,h+.38,g+.1),R(u,h+.25,g+.1),R(u,h+.25,-g-.1)]);
         }
       }
     }
-    if(!shop){
-      const chimney=(rand()-.5)*a*1.18;
-      yard.solid(R,chimney,ridge-1.23,.72,.71,2.18,.79,0x69544a);
-      street.solid(R,chimney,ridge+.94,.72,.87,.17,.94,slate);
-      if(rand()<.36){
-        const panel=(u,v)=>R(u,lip+.085+(ridge-lip)*(1-v),-v*t);
-        yard.face(0x223444,[panel(-a*.62,.82),panel(a*.27,.82),panel(a*.27,.24),panel(-a*.62,.24)],-1);
-      }else if(!hip&&roofH>1.95&&vary()<.43){
-        // One asymmetrical dormer, cut into the front slope.
-        const u=(vary()-.5)*a*.92,v=-t*.74,top=h+roofH*.76;
-        const left=R(u-1.17,top,v),right=R(u+1.17,top,v);
-        yard.face(paint,[R(u-1.17,h,v),R(u+1.17,h,v),right,left],1);
-        yard.face(roof,[left,right,R(u+1.17,top+.19,-t*.13),R(u-1.17,top+.19,-t*.13)],3);
-        for(const k of sides){
-          const q=u+k*1.17;
-          yard.face(trimPaint,[R(q,h,v),R(q,top,v),R(q,top+.19,-t*.13),R(q,h,-t*.13)]);
+    const panel=(u,v)=>R(u,ridge+.056-roofH*abs(v),b*v);
+    if(shop){
+      // Paired rows of roof lights above the loading bays.
+      for(const i of [-1,0,1])for(const k of sides){
+        const u=i*a*.56;
+        yard.face(0x455762,[panel(u-1.24,k*.68),panel(u+1.24,k*.68),
+          panel(u+1.24,k*.28),panel(u-1.24,k*.28)],8);
+      }
+    }else{
+      const chimney=flueOffset*min(a*1.18,peak*1.58);
+      const flue=ridge+.46+.65*vary();
+      yard.solid(R,chimney,ridge-1.23,.72,.71,flue-ridge+1.23,.79,vary()<.5?0x705247:0x5d6160,0,slate);
+      street.face(0x292624,[R(chimney-.43,flue+.03,.25),R(chimney+.43,flue+.03,.25),
+        R(chimney+.43,flue+.03,1.19),R(chimney-.43,flue+.03,1.19)]);
+      if(solar){
+        const u=min(a*.72,peak+.18*hip),v=u*(.43+vary()*.48);
+        yard.face(0x223444,[panel(-u,-.82),panel(v,-.82),panel(v,-.24),panel(-u,-.24)],-1);
+      }else if(!hip&&roofH>1.95&&vary()<.63){
+        // Cut the cheeks, valleys and ridge into the parent pitch. The
+        // rear vertices sit on its surface rather than floating above it.
+        const count=a>5&&vary()<.52?2:1;
+        const center=count===2?a*.44:(vary()-.5)*a*.92;
+        const half=count===2?.94:1.1+vary()*.49;
+        const toe=h+roofH*.15,top=h+roofH*.67,gable=h+roofH*.89;
+        for(let j=0;j<count;j++){
+          const u=j?-center:center,v=-b*.85;
+          const left=R(u-half,top,v),right=R(u+half,top,v);
+          const tip=R(u,gable,v),join=R(u,gable,-b*.11);
+          yard.face(paint,[R(u-half,toe,v),R(u+half,toe,v),right,left],1,1,.08,.92,.5);
+          yard.face(trimPaint,[left,right,tip]);
+          for(const k of sides){
+            const q=u+k*half,upper=k<0?left:right,lower=R(q,top,-b*.33);
+            yard.face(paint,[R(q,toe,v),upper,lower]);
+            yard.face(roof,[upper,tip,join,lower],3,1,0,b*.37);
+          }
         }
       }
       // Narrow corner boards and the shadow beneath the overhanging eaves.
@@ -480,74 +613,118 @@ function dwelling(lot,layers,ground,rand,pick,poles){
       }
     }
   }
-  // A porch with a canopy and stairs, or full-height industrial doors.
+  // Project over the entry without blocking the nearest parking space.
+  // Omit the rear faces against the house and the buried sides of steps.
   if(shop){
     for(const i of [-1,0,1]){
       const u=i*w*.28;
       yard.face(0x47505a,[P(u-2,0,-s-.09),P(u+2,0,-s-.09),P(u+2,4.33,-s-.09),P(u-2,4.33,-s-.09)],-4);
+      for(const k of sides){
+        const post=u+2.16*k;
+        street.face(0xc2963f,[P(post-.1,0,-s-.41),P(post+.1,0,-s-.41),
+          P(post+.1,1.23,-s-.41),P(post-.1,1.23,-s-.41)]);
+      }
     }
-    yard.solid(P,0,4.47,-s-.42,w*.91,.26,1,0xad9b80);
+    yard.solid(P,0,4.47,-s-.83,w*.91,.23,1.69,0xad9b80);
   }else{
-    street.solid(P,0,base,-s-.8,2.94,.16-base,1.76,stone);
-    if(!city||!block)street.solid(P,0,2.45,-s-.78,3.63,.27,1.98,roof);
-    for(const j of sides){
-      const u=j*1.28;
-      street.face(trim,[P(u-.08,0,-s-1.48),P(u+.08,0,-s-1.48),P(u+.08,2.52,-s-1.48),P(u-.08,2.52,-s-1.48)]);
+    const porch=vary(),gabled=!block&&porch<.4;
+    const a=block?1.74:porch>.73?min(e-.59,3.7):1.35+.32*vary();
+    const cap=a+.21,end=-s-1.7,edge=end-.22;
+    const stoop=gabled?0x918273:stone;
+    street.face(stoop,[P(-a,.16,-s),P(a,.16,-s),P(a,.16,end),P(-a,.16,end)]);
+    street.face(0x65605a,[P(-a,base,end),P(a,base,end),P(a,.16,end),P(-a,.16,end)]);
+    for(const k of sides){
+      const u=k*a;
+      street.face(0x65605a,[P(u,base,-s),P(u,base,end),P(u,.16,end),P(u,.16,-s)]);
+    }
+    // The step height adapts to the actual slope beneath the front door.
+    const toe=P(0,0,end-.47),rise=y+.16-ground(toe[0],toe[2])-.09;
+    if(rise>.28){
+      const level=.16-rise*.5;
+      street.face(stoop,[P(-1,level,end),P(1,level,end),P(1,level,end-.47),P(-1,level,end-.47)]);
+      street.face(0x65605a,[P(-1,base,end-.47),P(1,base,end-.47),P(1,level,end-.47),P(-1,level,end-.47)]);
+    }
+    if(gabled){
+      const tip=P(0,2.97,edge);
+      street.face(trimPaint,[P(-cap,2.39,edge),P(cap,2.39,edge),tip]);
+      for(const k of sides)street.face(roof,[P(k*cap,2.39,-s),P(k*cap,2.39,edge),tip,P(0,2.97,-s)],3);
+    }else if(!block||!city&&storeys<=6){
+      street.face(roof,[P(-cap,2.54,edge),P(cap,2.54,edge),P(cap,2.87,-s),P(-cap,2.87,-s)],3,cap);
+      street.face(trimPaint,[P(-cap,2.4,edge),P(cap,2.4,edge),P(cap,2.54,edge),P(-cap,2.54,edge)]);
+    }
+    for(const k of sides){
+      const u=k*(a-.14),top=block&&(city||storeys>6)?3.1:gabled?2.39+.58*.35/cap:2.598;
+      street.face(trimPaint,[P(u-.08,.16,end+.12),P(u+.08,.16,end+.12),
+        P(u+.08,top,end+.12),P(u-.08,top,end+.12)]);
     }
   }
 
   finish();
-  // Fit the driveway and its apron to the same triangular elevation surface
-  // as the terrain mesh. Short sections avoid chords over convex slopes.
+  // Keep the upper drive square to the parked car, then flare the mouth
+  // into the surveyed verge. A yawed house must not yaw the kerb as well.
   const groundPt=(u,v,extra=.086)=>{
     const p=P(u,0,v);p[1]=ground(p[0],p[2])+extra;return p;
   };
-  const len=front-s-road+.86;
-  const wide=shop?5.67:2.09;
-  if(city){
-    // Individual sidewalk slabs stop at the slope of the actual verge.
-    for(let i=0;i<len;i+=4){
-      const v=-s-i,t=-s-min(i+4,len);
-      const a=-e-.46,b=e+.46;
-      yard.face(block?0x98948d:0x787975,[groundPt(a,v),groundPt(b,v),groundPt(b,t),groundPt(a,t)],13,w/5,0,1);
+  const wide=city?e+.46:shop?5.67:2.09,mouth=city?wide:shop?6.2:2.6;
+  const kerb=road-lot.front;
+  plan.markDriveway(lot.P(0,0,kerb),mouth,city?null:lot);
+  const fade=city?0:min(6.7,len*.67);
+  const apron=(k,at)=>{
+    if(at<=fade)return groundPt(k*wide,-s-at);
+    const p=P(k*wide,0,-s-fade),q=lot.P(k*mouth,0,kerb-.86);
+    const f=(at-fade)/(len-fade);
+    p[0]+=(q[0]-p[0])*f;p[2]+=(q[2]-p[2])*f;
+    p[1]=ground(p[0],p[2])+.086;
+    return p;
+  };
+  let left=apron(-1,0),right=apron(1,0);
+  const drive=city?block?0x98948d:0x787975:shop?0x868482:vary()<.42?0x807e77:0xa49c88;
+  for(let i=0;i<len;){
+    const j=min(i+(city?4:3),len);
+    const a=apron(-1,j),b=apron(1,j);
+    yard.face(drive,[left,right,b,a],city?13:0,w/5);
+    left=a;right=b;i=j;
+  }
+  // Clipped hedges and front walls finish before the public right of way.
+  if(hedge){
+    const u=sign*(e+.94),wall=vary()<.24;
+    const size=wall?.18:.35+.21*vary(),height=wall?.77:.86+.68*vary();
+    const tint=wall?0x786f62:vary()<.52?0x3c5028:0x34432b;
+    const reach=-s-len*(.51+.23*vary()),a=groundPt(u,reach),b=groundPt(u,s+.53);
+    const q=(p,w,h)=>[p[0]+dx*w,p[1]+h,p[2]+dz*w];
+    if(!onStreet(u-size,reach)&&!onStreet(u+size,reach)&&!onStreet(u-size,s+.53)&&!onStreet(u+size,s+.53)){
+      for(const side of sides){
+        const t=side*size;
+        yard.face(tint,[q(a,t,-.39),q(b,t,-.39),q(b,t,height),q(a,t,height)]);
+      }
+      yard.face(wall?0x9c9185:0x526836,[q(a,-size,height),q(b,-size,height),q(b,size,height),q(a,size,height)]);
+      street.face(tint,[q(a,-size,-.39),q(a,size,-.39),q(a,size,height),q(a,-size,height)]);
     }
   }
-  for(let i=0;i<len;i+=3){
-    const v=-s-i,t=-s-min(i+3,len);
-    if(!city)yard.face(shop?0x868482:0xa49c88,[groundPt(-wide,v),groundPt(wide,v),groundPt(wide,t),groundPt(-wide,t)]);
-  }
-  // Clipped hedges, deciduous crowns, pickets and parked vehicles fill in
-  // close to the flight path. Keep the junction clear at the front gate.
-  const sign=rand()>.5?1:-1;
-  if(!shop&&rand()<.61){
-    const u=sign*(e+.94);
-    const a=groundPt(u,-s-len*.75),b=groundPt(u,s+.53),q=(p,w,h)=>[p[0]+dx*w,p[1]+h,p[2]+dz*w];
-    for(const side of sides){
-      const d=side*.53;
-      yard.face(0x3c5028,[q(a,d,0),q(b,d,0),q(b,d,1.15),q(a,d,1.15)]);
-    }
-    yard.face(0x526836,[q(a,-.53,1.15),q(b,-.53,1.15),q(b,.53,1.15),q(a,.53,1.15)]);
-  }
-  if(!shop&&rand()<.72){
+  if(tree){
     const px=-sign*(e*.79+.65),pz=-s-len*.43;
-    const root=groundPt(px,pz),height=4+rand()*5.6,r=height*.31;
-    gardenTrees.push([root[0],root[1],root[2],height,r*2.75,rand()]);
+    const root=groundPt(px,pz),r=height*.31;
+    gardenTrees.push([root[0],root[1],root[2],height,r*2.75,seed]);
   }
-  if(len>6.4&&rand()<.58){
-    const v=-s-4.53,[cx,cy,cz]=groundPt(1,v);
+  const v=-s-4.53;
+  if(parked!==null&&!onStreet(0,v+2.2)&&!onStreet(2,v+2.2)&&!onStreet(0,v-2.2)&&!onStreet(2,v-2.2)){
+    const [cx,cy,cz]=groundPt(1,v);
     const park=track(register(cx,cz,1.82,4.28,cy+1.47,0,dx,dz),cy,'car',[street]);
     const pitch=(groundPt(1,v+1.58)[1]-groundPt(1,v-1.58)[1])/3.16;
     const bank=(groundPt(1.92,v)[1]-groundPt(.08,v)[1])/1.84;
     const facing=vary()<.52?1:-1;
-    parkedCar(street,(u,h,r)=>P(1+facing*u,cy-y+h+facing*(r*pitch+u*bank),v+facing*r),pick(cars));
+    parkedCar(street,(u,h,r)=>P(1+facing*u,cy-y+h+facing*(r*pitch+u*bank),v+facing*r),parked);
     park();
   }
   // Streetlamp at the far end of the lot, facing over the pavement.
-  if(rand()<.21){
-    const q=groundPt(sign*e,-front+road+.36),dy=q[1]-y;
-    street.solid(P,sign*e,dy,-front+road+.36,.145,6.9,.145,slate);
-    street.solid(P,sign*e,dy+6.78,-front+road-.51,.45,.23,1.98,0x92918c);
-    poles.push(P(sign*e,dy+6.91,-front+road-1.22));
+  if(streetlight){
+    const u=sign*max(e,mouth+.85),q=lot.P(u,0,kerb+.36);
+    if(plan.obstructed(q[0],q[2])||!plan.clearVerge(q[0],q[2],.41))return;
+    plan.markDriveway(q,.7);
+    const dy=ground(q[0],q[2])-lot.y;
+    street.solid(lot.P,u,dy,kerb+.36,.145,6.9,.145,slate);
+    street.solid(lot.P,u,dy+6.78,kerb-.51,.45,.23,1.98,0x92918c);
+    poles.push(lot.P(u,dy+6.91,kerb-1.22));
   }
 }
 
@@ -650,7 +827,7 @@ export function settlements(scene,ground,uniforms,common,roads){
     for(let k=d/2;k<front-road;k+=3.3){
       const p=P(0,0,-k);stamp(p[0],p[2],shop?7.2:5.36,145);
     }
-    dwelling({P,x,z,dx,dz,sign,road,front,w,d,y,base:lo-y-1.25,storeys,shop,block,paint,roof,city},layers(x,z),ground,rand,pick,poles);
+    dwelling({P,x,z,dx,dz,sign,road,front,w,d,y,base:lo-y-1.25,storeys,shop,block,paint,roof,city},layers(x,z),ground,rand,pick,poles,plan);
   }
 
   const plan=streetPlan(),streets=new Map();
@@ -735,7 +912,7 @@ export function settlements(scene,ground,uniforms,common,roads){
     zones.push({mesh,level,bounds:g.boundingBox});
   }
   const moving=vehicleDamage(settlements,batch,mat);
-  const traffic=createTraffic(settlements,ground,uniforms,roads,lanes,roadCurve,batch,mat,poles,moving);
+  const traffic=createTraffic(settlements,ground,uniforms,roads,lanes,roadCurve,batch,mat,poles,moving,plan.portals);
   const crossing=bridgeTraffic(settlements,batch,mat,chassis,moving);
   const train=harborTrain(settlements,batch,mat,moving);
   const updateDamage=connectDamage(buildings,settlements,ground,uniforms,common,batch,mat);

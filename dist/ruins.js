@@ -2,6 +2,7 @@
 // index spans until impact, then save the affected triangles for replay.
 import * as T from './three.module.js';
 import {damageTrees,resetTrees,traceTrees} from './blowdown.js';
+import {airborne} from './airborne.js';
 const {abs,min,max,floor,sin,cos}=Math;
 let town;
 export function track(b,bottom,kind,layers){
@@ -127,6 +128,7 @@ function damageBuildings(p,radius,time,report){
   rubble.name='Scorched lots';
   const ash=smoke(hits,time);
   town.parent.add(rubble,ash);
+  airborne(ash);
   const event={hits,time,rubble,ash,applied:false,tumble:tumblingSlabs(rubble.geometry,chunks)};
   town.history.push(event);
   change(event,true);

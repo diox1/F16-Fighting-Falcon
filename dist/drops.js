@@ -1,5 +1,7 @@
 // Range exercise. A wing kit can trade fall speed for time
 // and make a shallow bank. It has no motor, and cannot circle for a retry.
+import {baseContact} from './vessels.js';
+import {damageScale} from './payload.js';
 import {Quaternion} from './three.module.js';
 import {weaponResolved} from './ga-combat.js';
 import {clamp,position} from './flight.js';
@@ -174,7 +176,9 @@ export function flyBomb(f,m,dt,ground){
   v.set(endSpeed*sin(shot.bearing),v.y-drop*dt,-endSpeed*cos(shot.bearing));
   shot.age+=dt;
   shot.rot.setFromUnitVectors(forward,tangent.copy(v).normalize());
-  const hit=contact(before,shot.last,p,target,site(m),hull(m));
+  const vessel=site(m);
+  const fraction=vessel.base?baseContact(vessel,before,p):contact(before,shot.last,p,target,vessel,hull(m));
+  const hit=fraction<=1?fraction:-1;
   shot.last.copy(target);
   const limit=hit<0?1:hit;
   // Catch a ridge even if the ends of this frame straddle its crest.
@@ -189,10 +193,14 @@ export function flyBomb(f,m,dt,ground){
   if(!shot.result&&hit>=0){
     p.lerp(before,1-hit);shot.result='hit';
   }
+  // A near miss that destroys the selected hangar in the pressure pass
+  // should also complete the designation. Deck hits require actual contact.
+  if(shot.result==='miss'&&vessel.base==='blue'&&baseContact(vessel,p,p,35*damageScale(shot.store))<=1)
+    shot.result='hit';
   if(shot.result==='miss'){
     m.burst=p.clone();m.burstTime=f.time;m.burstAge=0;m.bombMiss=true;
   }
   if(shot.result)weaponResolved(m,shot,shot.result==='hit',
-    shot.result==='hit'?(hull(m)?'ship':'radar'):p.y>0?'terrain':'water');
+    shot.result==='hit'?(hull(m)||vessel.base==='red'?'ship':vessel.base?'hangar':'radar'):p.y>0?'terrain':'water');
   return shot.result;
 }

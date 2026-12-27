@@ -228,9 +228,9 @@ test('standard controller uses View for mission actions, X for map, and releases
   assert.ok(!neutral.gamepad&&!neutral.burner&&!neutral.throttle&&!neutral.pitch&&!neutral.roll&&!neutral.yaw);
 });
 
-function fly(id,command,seconds=241){
+function fly(id,command,seconds=241,difficulty=1){
   const sounds=[],launches=[],play=name=>sounds.push(name),toast=()=>{};
-  const f=new Flight(missions[id].start,ground,play),m=sortie(id);
+  const f=new Flight(missions[id].start,ground,play),m=sortie(id,{difficulty});
   attach(f,m);
   const {press,input}=keyboard({
     gear(){if(!f.grounded)f.toggleGear()},
@@ -285,14 +285,18 @@ function pursue(pad,brakeDelay,fireDelay,skipFirst=false){
     const cue={id:m.id,lead:m.lead,bend:goal,brakeCue:goal&&m.brakeCue};
     if(m.ready&&!held)locks++;
     held=m.ready?held+1:0;
-    const fire=held===fireDelay+1&&(!skipFirst||locks>1);
+    // Save the last round for the exit. The delayed scenario waits
+    // through the first three hairpins before taking its first shot.
+    const range=m.station/m.total;
+    const free=(!skipFirst||locks>1&&range>.65)&&(m.loadout.missiles>1||range>.79);
+    const fire=held===fireDelay+1&&free;
     return pad?flyPad(pad,f,cue,fire):passPilot(f,cue,true,fire);
   });
   const {m,launches}=result;
   assert.equal(launches.length,m.shots);
   assert.equal(m.loadout.missiles,4-m.shots);
   for(const [i,launch] of launches.entries()){
-    assert.ok(launch.station>=m.total/2,'fired before halfway');
+    assert.ok(launch.station>=0&&launch.station<m.total);
     if(i)assert.ok(launch.time-launches[i-1].time>=4-1e-6,'fired during cooldown');
   }
   return {...result,exits};
@@ -307,7 +311,7 @@ for(const device of ['keyboard','gamepad']){
     assert.ok(!f.failure&&m.done,f.failure||m.text);
     assert.ok(exits.length>=3&&clearance>30&&!f.losses);
     for(const {goal,speed} of exits)assert.ok(speed<=goal+12,'exited a '+goal+' kt switchback at '+Math.round(speed)+' kt');
-    assert.ok(m.tracking>=80&&m.hit&&launches.at(-1).shot.result==='hit');
+    assert.ok(m.droneKill&&m.hit&&launches.at(-1).shot.result==='hit');
     assert.ok(sounds.filter(name=>name==='locked').length>=2);
   });
 
@@ -318,7 +322,7 @@ for(const device of ['keyboard','gamepad']){
       const cue={id:m.id,lead:m.lead};
       return pad?flyPad(pad,f,cue,false):passPilot(f,cue,true,false);
     });
-    assert.ok(f.failure&&!m.done&&m.tracking<80,'made it through the trace at 500 kt');
+    assert.ok(f.failure&&!m.done&&m.station<m.total*.5,'made it through the tight bends at 500 kt');
   });
 }
 
@@ -326,12 +330,16 @@ test('Glacier Pursuit launch timing sweep measures direct hits per shot',t=>{
   // 48 deterministic sorties, equally weighted across devices and reaction
   // delays. Count every launch, including retries, until the flight ends.
   const pad=standardPad(t);
-  let hits=0,shots=0,wins=0,empty=0;
+  let hits=0,shots=0,wins=0,empty=0,early=0,earlyHits=0,late=0,lateHits=0;
   for(const connected of [false,true]){
     pad.connected=connected;
     for(let brake=1;brake<=4;brake++)for(let fire=1;fire<=6;fire++){
       const {m,launches}=pursue(connected&&pad,brake,fire);
       hits+=launches.filter(({shot})=>shot.result==='hit').length;
+      for(const {shot,station} of launches){
+        if(station<m.total*.25){early++;if(shot.result==='hit')earlyHits++}
+        if(station>m.total*.75){late++;if(shot.result==='hit')lateHits++}
+      }
       shots+=m.shots;
       if(m.done)wins++;
       if(!m.loadout.missiles)empty++;
@@ -340,7 +348,9 @@ test('Glacier Pursuit launch timing sweep measures direct hits per shot',t=>{
   const rate=hits/shots;
   t.diagnostic(hits+'/'+shots+' missiles hit ('+(rate*100).toFixed(1)+'%), '+wins+'/48 missions won, '+empty+' flights used all four missiles');
   assert.ok(empty>0,'no opportunity to use the fourth missile');
-  assert.ok(rate>=.12&&rate<=.30,'expected about one hit in five launches');
+  t.diagnostic('First quarter '+earlyHits+'/'+early+', final quarter '+lateHits+'/'+late);
+  assert.ok(early>=24&&late>=6,'sample both the opening and the endgame');
+  assert.ok(earlyHits/early<.25&&lateHits/late>.5,'the initial dodges should weaken as the chase progresses');
 });
 
 test('Glacier Pursuit drone can stay ahead of sustained burner between braking cues',()=>{
@@ -417,12 +427,16 @@ function guide(f,m,act){
     m.bomb&&m.bomb.time-m.bomb.age<2?0:2.24*Math.atan2(Math.sin(error),Math.cos(error));
   const bank=clamp(command,-1.15,1.15);
   const roll=bank-f.bank-.34*f.roll;
-  const height=m.id===6?(!m.phase?98:m.index<3?516:131):m.id===7?(m.phase?335:90):
+  const height=m.id===6?(!m.phase?98:m.index<3?516:131):m.id===7?(m.phase?(m.index===1?600:335):90):
     m.id===3||m.id===2?p.y:540;
+  // The identification pass needs speed control too. Close with Shift,
+  // then slow down inside the sight range instead of overtaking the contact.
+  const distance=m.id===3?f.pos.distanceTo(p):0;
+  const speedKey=m.id===3&&(distance>2300&&f.speed<280?'ShiftLeft':distance<1350&&f.speed>179&&'KeyB');
   const path=clamp((height-f.alt)*.0016,-.18,.18);
   const pitch=path-f.elevation-.045*f.pitch-.006*(f.g-1)+.026*f.bank*f.bank;
   return [Math.abs(roll)>.26&&(roll>0?'ArrowRight':'ArrowLeft'),
-    Math.abs(pitch)>.036&&(pitch>0?'ArrowDown':'ArrowUp'),act&&'Space'];
+    Math.abs(pitch)>.036&&(pitch>0?'ArrowDown':'ArrowUp'),speedKey,act&&'Space'];
 }
 
 // The real chase HUD draws once after mission completion, before the debrief.
@@ -435,7 +449,8 @@ function finalFrame(f,m){
   const context=new Proxy({},{get:(obj,key)=>obj[key]??draw});
   drawHud(context,1024,576,f,m,camera,{},0,0,{},false,0,true);
 }
-for(let id=1;id<missions.length;id++){
+// The three imaging-pod sorties have a dedicated pilot in strike-campaign.mjs.
+for(let id=1;id<=8;id++){
   test(missions[id].name+' requires pilot input and is winnable with default keys',()=>{
     const idle=fly(id,()=>[]);
     assert.ok(!idle.m.done,'hands-off flight completed '+missions[id].name);
@@ -445,19 +460,27 @@ for(let id=1;id<missions.length;id++){
     const {f,m,sounds,bank,clearance}=fly(id,(f,m)=>{
       const canAct=m.button==='Arm'?m.phase:m.button&&m.ready&&!m.active;
       if(canAct)available??=f.time;else available=undefined;
-      return guide(f,m,canAct&&f.time-available>=(id===5?.5:2));
+      const saveLast=id===5&&m.loadout.missiles===1&&m.station<m.total*.79;
+      return guide(f,m,!saveLast&&canAct&&f.time-available>=(id===5?.5:2));
     });
     assert.ok(!f.failure,f.failure);
     assert.ok(m.done,'timed out at '+m.text);
     assert.doesNotThrow(()=>finalFrame(f,m),'HUD could not render the final frame');
     assert.ok(f.losses===0&&!f.crashed);
-    if(id===1)assert.ok(f.gear===0&&f.alt*FT>=10000&&f.mach>=1&&m.hold>=2&&sounds.includes('boom'));
+    if(id===1)assert.ok(f.gear===0&&f.alt*FT>=10000&&f.mach>=1&&m.hold>=8&&sounds.includes('boom'));
     else if(id===4)assert.ok(f.grounded&&f.landRate<4&&f.speed<2&&f.surface==='runway'&&Math.abs(f.heading)<2*RAD);
     else assert.ok(clearance>30&&bank>10*RAD);
     if(id===2||id===8)assert.equal(m.index,m.path.length);
-    if(id===3)assert.ok(m.lock>=5&&bank>30*RAD&&f.time<120);
-    if(id===5)assert.ok(m.hit&&m.tracking>=80&&m.shots>0&&m.loadout.missiles===4-m.shots);
-    if(id===6)assert.ok(m.data>=3&&m.track>=9);
-    if(id===7)assert.ok(m.shots===2&&m.ships.every(s=>s.disabled));
+    if(id===3)assert.ok(m.silhouette&&m.lock>=5&&bank>30*RAD&&f.time<120);
+    if(id===5)assert.ok(m.droneKill&&m.hit&&m.shots>0&&m.loadout.missiles===4-m.shots);
+    if(id===6)assert.ok(m.data>=3&&m.track>=10&&m.index===6);
+    if(id===7)assert.ok(m.shots===2&&m.secondHold>=10&&m.ships.every(s=>s.disabled));
   });
 }
+
+test('Visual Contact is flyable with the same keyboard strategy on all four tiers',()=>{
+  for(let tier=0;tier<4;tier++){
+    const {m,f}=fly(3,(f,m)=>guide(f,m,false),121,tier);
+    assert.ok(m.silhouette&&m.done&&m.lock>=5&&!f.failure,'tier '+tier+' '+m.text);
+  }
+});

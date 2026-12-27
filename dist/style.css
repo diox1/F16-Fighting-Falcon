@@ -42,23 +42,29 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
   grid-template-rows:repeat(3,minmax(0,1fr));column-gap:clamp(14px,1.2vw,26px);
   filter:drop-shadow(0 2px 4px #000a);
 }
-.readyRing{width:var(--ring);height:var(--ring);grid-area:1 / 1 / 4 / 2;color:var(--accent)}
-#arc{transition:stroke-dashoffset .18s linear}
-.bank{animation:bank 3.25s ease-in-out infinite}
-@keyframes bank{0%,100%{transform:translateX(-3px) rotate(-20deg) scaleX(.74)}25%,75%{transform:translateY(-2px)}50%{transform:translateX(3px) rotate(20deg) scaleX(.74)}}
-#startStatus,#startSize,#startRate{grid-column:2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#startStatus{grid-row:1;align-self:end;font:600 clamp(15px,1.15vw,24px)/1.2 system-ui,sans-serif}
-#startSize,#startRate{font:500 clamp(13px,.93vw,19px)/1.2 ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
-#startSize{grid-row:2;color:#e3e8ec}
-#startRate{grid-row:3;align-self:start;width:min(100%,12em);color:var(--accent)}
-#startProgress{position:absolute;clip-path:inset(100%);width:1px;height:1px}
+.loadFalcon{display:block;flex:none;width:clamp(60px,6vw,116px);aspect-ratio:112/68;overflow:visible;color:var(--accent);animation:floatFalcon 2.4s ease-in-out infinite}
+.startCopy .loadFalcon{width:var(--ring);grid-area:1 / 1 / 4 / 2;color:white}
+/* Roll about the fuselage. The fin and canopy keep the jet visible edge-on. */
+.loadFalcon use{transform-origin:center;animation:rollFalcon 2.4s cubic-bezier(.56,0,.44,1) infinite}
+.loadFalcon use:where([href="#loaderProfile"]){transform:scaleY(0);animation-name:rollProfile}
+@keyframes floatFalcon{0%,100%{transform:translateY(4%)}50%{transform:translateY(-4%)}}
+@keyframes rollFalcon{0%,8%,100%{transform:scaleY(1)}50%,58%{transform:scaleY(-1)}}
+@keyframes rollProfile{0%,8%,50%,58%,100%{transform:scaleY(0)}29%{transform:scaleY(1)}79%{transform:scaleY(-1)}}
+#startStatus{font:600 clamp(15px,1.15vw,24px)/1.2 system-ui,sans-serif}
+#startStatus:empty,#loadTitle:empty,#loadStatus:empty{display:none}
+#startSize{grid-area:1 / 2 / 3 / 3;align-self:center;transform:translateY(.3em);color:#fff;font:600 clamp(14px,1.05vw,22px)/1.2 ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+#startProgress{grid-area:2 / 2 / 4 / 3;width:min(100%,clamp(165px,15vw,340px));height:4px;appearance:none;border:0;background:#ffffff36;accent-color:var(--accent)}
+#startProgress::-webkit-progress-bar{background:transparent}
+#startProgress::-webkit-progress-value{background:var(--accent);transition:width .14s linear}
+#startProgress::-moz-progress-bar{background:var(--accent)}
+#loading .loadLine{justify-content:center;font-variant-numeric:tabular-nums}
 #startScene:has(#retryView:not([hidden])){z-index:3}
 #startScene:has(#retryView:not([hidden])) .startCopy{display:flex;flex-direction:column;height:auto;gap:16px;padding:25px;background:#041421ed;max-width:90vw}
 #startScene:has(#retryView:not([hidden])) #startStatus{align-self:stretch;white-space:normal}
-#startScene:has(#retryView:not([hidden])) :is(.readyRing,#startSize,#startRate){display:none}
+#startScene:has(#retryView:not([hidden])) :is(.loadFalcon,#startSize){display:none}
 .startCopy noscript{position:absolute;bottom:100%;padding-bottom:8px}
 #retryView{padding:10px 18px;background:var(--accent);color:var(--ink)}
-@media(prefers-reduced-motion:reduce){.bank,#menu.live :is(header,.homeActions,footer){animation:none}}
+@media(prefers-reduced-motion:reduce){.loadFalcon,.loadFalcon use,#menu.live :is(header,.homeActions,footer){animation:none}}
 #telemetry{position:fixed;z-index:4;right:max(2vw,env(safe-area-inset-right));top:calc(max(17px,2.6vh) + 52px);display:flex;align-items:flex-start;gap:8px;padding:8px 6px 8px 12px;color:#c8f6dd;background:#06131eed;border-left:2px solid #78e4c1;box-shadow:0 3px 14px #05152639}
 #telemetry pre{margin:0;font:500 clamp(11px,.82vw,14px)/1.5 Mono,monospace}
 #statsClose{width:30px;height:30px}
@@ -160,6 +166,12 @@ kbd,.key{display:inline-block;font:500 .83rem Mono,monospace;min-width:28px;text
 #coach{bottom:4.5vh;display:flex;align-items:center;justify-content:center;gap:21px;padding:12px 18px;white-space:nowrap;font-size:.95rem;background:#081625ad;backdrop-filter:blur(10px)}
 #coach span{display:flex;align-items:center;gap:6px}
 #coach:empty,#notice:empty{display:none}
+#deckGuide{position:absolute;left:50%;top:67%;transform:translate(-50%,-50%);padding:8px 14px;border-radius:3px;background:#071827e8;color:#fff;font:600 clamp(13px,1.2vw,19px)/1.2 Cond,sans-serif;letter-spacing:.05em;text-align:center;text-transform:uppercase;pointer-events:none}
+#deckGuide progress{display:block;width:100%;height:4px;margin:7px auto 0;background:#ffffff40;accent-color:#98f1bf;border:0;appearance:none}
+#deckGuide progress::-webkit-progress-bar{background:transparent}
+#deckGuide progress::-webkit-progress-value{background:#98f1bf}
+#deckGuide progress::-moz-progress-bar{background:#98f1bf}
+.touchDevice #deckGuide{top:48%;max-width:41%;padding:6px 10px}
 .mission{position:absolute;top:max(17px,2.6vh);left:2vw;max-width:26%;background:linear-gradient(90deg,#05121bbb,#0b19277d);border-left:3px solid var(--accent);padding:10px 16px;line-height:1.4;text-shadow:0 1px 3px #1118}
 #taskName{font:600 1.15rem Cond,sans-serif;text-transform:uppercase;letter-spacing:.07em;color:var(--accent)}
 #taskText{margin-top:3px;font-weight:600}

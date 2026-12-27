@@ -7,7 +7,8 @@ export const damp=(x,b,k,dt)=>x+(b-x)*(1-exp(-k*dt));
 function ease(x){x=clamp(x);return x*x*(3-2*x)}
 export const RAD=PI/180, DEG=180/PI, KTS=1.943844, FT=3.28084, NM=1852;
 export const headingText=r=>String((Math.round(DEG*r)%360+360)%360).padStart(3,'0');
-import {airport,carrier,gearY,onCarrier,onDeck} from './airfields.js';
+import {airport,carrier,catapults,gearY,onCarrier,onDeck} from './airfields.js';
+export const towHoldSeconds=1.5;
 export const baseY=airport.y;
 export {gearY};
 import {fieldSurface,airportContact,infield as atAirfield,runwayNumber} from './field.js';
@@ -80,6 +81,7 @@ export class Flight{
     this.heave=0;this.heaveSpeed=0;this.rebound=false;this.settling=false;
     this.surface=this.grounded?(onDeck(this.pos.x,this.pos.z)?'carrier':fieldSurface(this.pos.x,this.pos.z)):'air';
     this.arrest=0;this.catapult=0;this.hook=false;this.deckHold=false;
+    this.deckDeparture=false;this.towHold=0;this.tow=null;
     this.engine=1;this.flameout=false;this.relight=0;this.skinWear=0;this.panels=0;this.damage=0;this.losses=0;
     this.skinSeed=(start.skinSeed??Math.floor(Math.random()*4294967296))>>>0;
     this.fractures=fracturePlan(this.skinSeed);
@@ -87,6 +89,7 @@ export class Flight{
     this.load=0;this.buffet=0;this.breakup=0;this.queue=[];this.cutTimer=0;
     this.sync();
     this.boomArmed=this.mach<1;
+    this.sonicBuild=0;this.machRate=0;
     this.subsonicTime=0;
   }
   sync(){
@@ -241,6 +244,77 @@ export class Flight{
       this.queue.push('Missed wires  ·  A/B and pull up');
     }
   }
+  get canTow(){
+    if(!this.grounded||this.surface!=='carrier'||this.speed!==0||this.settling||
+        this.arrest||this.catapult||this.gearFailure||this.failure||this.tow)return false;
+    // Leave already aligned launches and normal arrested stops alone.
+    return abs(this.heading)>.035||abs(this.pos.x-carrier.x)>16.5||this.pos.z<carrier.z-64;
+  }
+  alignOnDeck(dt,input){
+    if(!this.tow){
+      if(!input.brake||input.burner||!this.canTow){this.towHold=0;return false}
+      this.towHold+=dt;
+      if(this.towHold<towHoldSeconds-1e-6)return false;
+      const {x,z}=this.pos,rail=catapults[x<carrier.x?0:1];
+      const dx=carrier.x+rail.x-x,dz=carrier.z+rail.z-z;
+      this.tow={x,z,dx,dz,heading:this.heading,elapsed:0,duration:2+abs(dz)/39};
+      this.towHold=0;this.lever=0;this.hook=false;
+    }
+    const a=this.tow;
+    a.elapsed+=dt;
+    // Bring the wings inboard first. Travel along the clear lane, keeping
+    // the nose, camera and network poses continuous through the turn.
+    const x=a.x+a.dx*ease(a.elapsed/1.18);
+    const z=a.z+a.dz*ease((a.elapsed-1)/(a.duration-1));
+    this.speed=dt>0?hypot(this.pos.x-x,this.pos.z-z)/dt:0;
+    this.pos.set(x,carrier.y+gearY,z);
+    this.rot.setFromAxisAngle(Y,-a.heading*(1-ease((a.elapsed-.48)/1.52)));
+    this.aoa=this.steer=this.lever=this.burner=0;
+    this.throttle=damp(this.throttle,0,4,dt);
+    if(a.elapsed>=a.duration){
+      this.tow=null;this.speed=0;this.deckHold=!!input.burner;
+      this.queue.push('Aligned  ·  Hold afterburner to launch');
+    }
+    this.sync();
+    return true;
+  }
+  leaveDeck(){
+    // A wheel rolling into thin air loses support, not its momentum.
+    // Preserve suspension velocity if the last contact was a bounce.
+    this.climb=this.settling?this.heaveSpeed:0;
+    this.grounded=this.settling=this.rebound=this.hook=this.deckHold=false;
+    this.catapult=this.arrest=this.strut=this.heave=this.heaveSpeed=0;
+    const end=abs(this.pos.z-carrier.z)>carrier.halfLength;
+    const outward=end?(this.pos.z>carrier.z?0:PI):Math.sign(this.pos.x-carrier.x)*PI/2;
+    // Record the lip once so the chase view never switches sides at a corner.
+    this.surface='air';
+    this.deckDeparture={x:this.pos.x,z:this.pos.z,angle:outward+(sin(outward+this.heading)<0?1:-1)};
+  }
+  fallFromDeck(dt,rollRate){
+    // Below flying speed the nose and the trajectory can differ by almost
+    // 90 degrees. Integrate sink separately until the wings are flying.
+    const flow=clamp(this.ias/145),bank=this.bank+rollRate*flow*dt;
+    const heading=this.heading+this.yaw*.137*flow*dt;
+    const drop=clamp(-this.climb/15)*(1-flow);
+    const nose=damp(this.elevation,.19*this.pitch*flow-.21*drop,4.1,dt);
+    this.g=flow*flow*(1+1.1*this.pitch)/(1+max(0,this.inertia));
+    const vertical=this.climb;
+    this.climb+=9.81*(this.g*cos(bank)-1)*dt;
+    const travel=this.speed*dt;
+    this.pos.x+=sin(heading)*travel;
+    this.pos.z-=cos(heading)*travel;
+    this.pos.y+=(vertical+this.climb)*.5*dt;
+    this.distance+=travel;
+    let angle=nose;
+    if(flow>=1){
+      // Hand off the actual flight path, including any remaining descent.
+      this.deckDeparture=false;
+      angle=atan2(this.climb,this.speed);
+      this.speed=hypot(this.speed,this.climb);
+      this.aoa=clamp(nose-angle,-.072,.26);
+    }
+    this.rot.setFromEuler(new T.Euler(angle,-heading,-bank,'YXZ'));
+  }
   // Motion follows the velocity vector. Bank rotates the lift vector and shifts
   // normal acceleration into the turn. Gravity acts independently of attitude.
   step(dt,input=stickInputs,assist=true,storm=0){
@@ -251,6 +325,7 @@ export class Flight{
     this.envelope(dt);
     if(this.failure)return;
     this.touch=max(0,this.touch-dt*1.7);
+    if((this.tow||this.towHold||this.surface==='carrier')&&this.alignOnDeck(dt,input))return;
     const v=this.speed,t=this.time,level=input.level && !this.grounded;
     let roll=input.roll||0,pitch=input.pitch||0,yaw=input.yaw||0;
     const bank=this.bank, e=this.elevation;
@@ -329,7 +404,11 @@ export class Flight{
     const flat=this.gearFailure==='tire';
     const wheelDrag=this.grounded?(flat?4.7+8.4*this.brake:soft?2.95+min(3.9,v*.05)+6.6*this.brake:1.26+11*this.brake)*(1-.19*storm):0;
     this.roughness=damp(this.roughness,flat&&this.grounded?clamp(v/54)*.87:soft?clamp(v/35)**.7:0,soft?8:5,dt);
-    this.speed=clamp(v+dt*((thrust-drag-waveDrag-wheelDrag)/(1+this.inertia)-9.81*this.forward.y-4.1*this.brake),this.grounded?0:35,790);
+    // At taxi speeds the normal airborne speed floor and stall drag would
+    // inject or erase momentum as soon as the wheels lose the deck.
+    const gravity=this.deckDeparture?0:9.81*this.forward.y;
+    const resistance=this.deckDeparture?drag*ease(this.ias/85):drag;
+    this.speed=clamp(v+dt*((thrust-resistance-waveDrag-wheelDrag)/(1+this.inertia)-gravity-4.1*this.brake),this.grounded||this.deckDeparture?0:35,790);
     if(this.arrest){
       this.speed=max(0,v-dt*this.arrest);
       if(!this.speed){
@@ -337,6 +416,7 @@ export class Flight{
         if(!flat)this.queue.push('On deck  ·  Hold A/B to launch');
       }
     }else if(this.catapult)this.speed=v+dt*this.catapult;
+    const previousZ=this.pos.z,falling=this.deckDeparture;
     if(this.grounded||this.settling){
       // Kinematic nosewheel at walking speeds, grip-limited as speed rises.
       // No wheel travel means no yaw, even with full rudder and stick.
@@ -360,46 +440,48 @@ export class Flight{
       const asymmetric=this.losses>=5?1.85:this.losses>=4?-.46:this.losses===3?.14:0;
       this.strikeRoll*=exp(-dt*2.1);
       const rollRate=this.strikeRoll+this.roll*(assist?1.74:2.6)*authority+turbulence*.062+asymmetric+this.buffet*.048*sin(42*t);
-      this.rot.multiply(q.setFromAxisAngle(Z,-rollRate*dt));
-      const balanced=cos(e)*clamp(1/max(.35,cos(bank)),1,2.8);
-      const available=1+8.15*clamp((this.ias-108)/208)*min(1,response);
-      // At normal approach speeds neutral trim maintains a steady flight path.
-      const settle=clamp((this.alt-17400)/4500);
-      const precision=1-.64*this.gear;
-      const want=balanced*(1-this.stall*1.2)*(1-settle)+this.pitch*(this.pitch>0?6.8+this.pull*1.03:4.75)*clamp(v/181,.57,1.25)*authority*precision-settle*.19-(this.losses>=4?1.55:0);
-      this.g=damp(this.g,clamp(want+turbulence*.4,-3.3,available),8-1.65*inertia,dt);
-      const lift=this.g*9.81/max(55,v);
-      const rudder=this.yaw*.137*authority+this.stall*this.pull*sin(bank)*.23;
-      this.rot.multiply(q.setFromAxisAngle(X,lift*dt));
-      this.rot.multiply(q.setFromAxisAngle(Y,-rudder*dt));
-      va.set(0,0,-1).applyQuaternion(this.rot);
-      vb.crossVectors(va,Y);
-      const glide=vb.length();
-      if(glide>1e-5)this.rot.premultiply(q.setFromAxisAngle(vb.normalize(),-9.81*glide*dt/max(56,v)));
-      this.rot.normalize();
-      const alpha=clamp((this.g*.025)*(390/max(this.ias,130))**1.56,-.072,.26);
-      this.aoa=damp(this.aoa,alpha+this.stall*(.08+.31*this.pull),4.1,dt);
+      if(falling)this.fallFromDeck(dt,rollRate);
+      else{
+        this.rot.multiply(q.setFromAxisAngle(Z,-rollRate*dt));
+        const balanced=cos(e)*clamp(1/max(.35,cos(bank)),1,2.8);
+        const available=1+8.15*clamp((this.ias-108)/208)*min(1,response);
+        // At normal approach speeds neutral trim maintains a steady flight path.
+        const settle=clamp((this.alt-17400)/4500);
+        const precision=1-.64*this.gear;
+        const want=balanced*(1-this.stall*1.2)*(1-settle)+this.pitch*(this.pitch>0?6.8+this.pull*1.03:4.75)*clamp(v/181,.57,1.25)*authority*precision-settle*.19-(this.losses>=4?1.55:0);
+        this.g=damp(this.g,clamp(want+turbulence*.4,-3.3,available),8-1.65*inertia,dt);
+        const lift=this.g*9.81/max(55,v);
+        const rudder=this.yaw*.137*authority+this.stall*this.pull*sin(bank)*.23;
+        this.rot.multiply(q.setFromAxisAngle(X,lift*dt));
+        this.rot.multiply(q.setFromAxisAngle(Y,-rudder*dt));
+        va.set(0,0,-1).applyQuaternion(this.rot);
+        vb.crossVectors(va,Y);
+        const glide=vb.length();
+        if(glide>1e-5)this.rot.premultiply(q.setFromAxisAngle(vb.normalize(),-9.81*glide*dt/max(56,v)));
+        this.rot.normalize();
+        const alpha=clamp((this.g*.025)*(390/max(this.ias,130))**1.56,-.072,.26);
+        this.aoa=damp(this.aoa,alpha+this.stall*(.08+.31*this.pull),4.1,dt);
+      }
     }
-    this.forward.set(0,0,-1).applyQuaternion(this.rot);
-    const ds=this.speed*dt,previousZ=this.pos.z;
-    this.pos.addScaledVector(this.forward,ds);
-    this.distance+=ds;
-    this.climb=this.grounded?0:this.forward.y*this.speed;
+    if(!falling){
+      this.forward.set(0,0,-1).applyQuaternion(this.rot);
+      const ds=this.speed*dt;
+      this.pos.addScaledVector(this.forward,ds);
+      this.distance+=ds;
+      this.climb=this.grounded?0:this.forward.y*this.speed;
+    }
     // At peak height a zoom climb becomes ballistic. Gravity pitches the nose over
     // even if the aircraft ran out of energy nearly vertically.
-    if(!this.grounded&&this.speed<47&&this.forward.y>.05){
+    if(!this.grounded&&!falling&&this.speed<47&&this.forward.y>.05){
       this.rot.multiply(q.setFromAxisAngle(X,-dt*.52));
     }
     const {x,z}=this.pos,aboard=onDeck(x,z),h=aboard?carrier.y:this.ground(x,z);
-    if(deck&&!aboard&&this.grounded){
-      this.surface='water';this.failure='Ran off the flight deck.';this.crashed=true;
-      this.play('splash');return;
-    }
+    if(!aboard&&(deck&&this.grounded||this.settling&&this.landingSurface==='carrier'))this.leaveDeck();
     if(this.grounded||this.settling){
       this.suspension(dt);
       this.pos.y=max(0,h)+gearY+this.heave-(flat?.056:0);
     }
-    const below=this.mach<1;
+    const priorMach=this.mach,below=priorMach<1;
     this.sync();
     // One shock per acceleration run. Brief dips in a turn must not
     // restart the shock cone, camera impulse or rolling audio tail.
@@ -414,6 +496,17 @@ export class Flight{
         this.play('boom');
       }
     }
+    // Estimate time to the crossing from measured acceleration, including
+    // dives and altitude changes. Ease out if the pilot aborts the run.
+    // The cone and the glass share this envelope, never a second timer.
+    this.machRate=damp(this.machRate,dt>0?(this.mach-priorMach)/dt:0,5.5,dt);
+    if(this.boomArmed&&this.boomAge>=16&&this.mach<1&&!this.grounded&&!this.crashed){
+      const span=clamp(this.machRate*4.55,.035,.205);
+      const progress=clamp(1-(1-this.mach)/span);
+      const forming=(.28*progress+.72*ease(progress))*ease(this.machRate/.002);
+      this.sonicBuild=damp(this.sonicBuild,forming,forming>this.sonicBuild?8:4.8,dt);
+      if(this.sonicBuild<.0001)this.sonicBuild=0;
+    }else this.sonicBuild=0;
     this.maxAlt=max(this.maxAlt,this.alt);this.maxMach=max(this.maxMach,this.mach);this.maxG=max(this.maxG,this.g);
     const building=settlementHit(this);
     if(this.agl>75&&!building)return;
@@ -447,7 +540,9 @@ export class Flight{
       if(this.agl<26 && (h>0||abs(z-carrier.z)<carrier.halfLength+8)){
         for(const [axis,r] of probes){
           const dir=this[axis];
-          if(this.pos.y+dir.y*r-.16<=carrier.y&&onDeck(x+dir.x*r,z+dir.z*r)){deckStrike=true;break}
+          // A trailing probe can still be over the lip as the jet falls
+          // away. Keep the hull solid on approach and on re-entry.
+          if((!this.deckDeparture||aboard)&&this.pos.y+dir.y*r-.16<=carrier.y&&onDeck(x+dir.x*r,z+dir.z*r)){deckStrike=true;break}
           if(this.pos.y+dir.y*r-.16<=this.ground(x+dir.x*r,z+dir.z*r)){strike=true;break}
         }
       }
@@ -462,6 +557,7 @@ export class Flight{
         this.gearFailure='strut';this.play('collapse');
         this.failure='Landing gear collapsed. Reduce speed and flare before touchdown.';
       }else{
+        this.deckDeparture=false;
         this.grounded=true; this.touch=clamp(.26-this.climb*.116); this.landSpeed=this.speed; this.landRate=max(0,-this.climb);
         this.settling=this.landRate>.01;this.heave=0;this.heaveSpeed=-this.landRate;
         if(this.landRate>(floor==='grass'?5.3:6.8)||this.speed>(floor==='grass'?97:119)){
