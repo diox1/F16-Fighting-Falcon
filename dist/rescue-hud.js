@@ -1,4 +1,4 @@
-import {clamp,FT,headingText} from './flight.js';
+import {clamp,FT,KTS,headingText} from './flight.js';
 import {descentTime,rescueSurface} from './rescue.js';
 
 const {min,max,round,abs,sin,cos,PI}=Math;
@@ -48,15 +48,15 @@ function survey(r,ground){
 export function drawRescueHud(c,W,H,f,m,u,touch,ground){
   const r=m.rescue;
   if(!r||W<1||H<1)return;
-  const active=r.status==='descending',safe=r.status==='safe';
-  const open=r.deploy>=1,low=r.agl<24;
+  const active=r.status==='descending',safe=r.status==='safe',cut=r.status==='cut';
+  const open=r.deploy>=1,free=!!r.freefall&&!open,low=r.agl<24;
   const bounds=touch&&u.bounds;
   const margin=clamp(min(W,H)*.033,10,40);
   const left=max(margin,bounds?.left||0),right=max(margin,bounds?.right||0);
   const top=max(margin,bounds?.top||0),bottom=max(margin,bounds?.bottom||0);
   const space=max(1,W-left-right);
   const scale=min(clamp(min(W/1220,H/780),.82,1.5),space/300);
-  const color=active?(open?green:gold):safe?green:red;
+  const color=active?(open?green:gold):safe?green:cut?gold:red;
   c.save();
   c.textAlign='left';c.textBaseline='middle';c.lineJoin='round';c.lineCap='round';
   function label(text,x,y,size,fill,width,font='Cond'){
@@ -71,18 +71,39 @@ export function drawRescueHud(c,W,H,f,m,u,touch,ground){
   }
   if(active){
     const scan=open?survey(r,ground):null;
-    panel(left,top,222,86,color);
+    panel(left,top,222,open||free?108:86,color);
     c.lineWidth=1.8;c.strokeStyle=color;
     c.beginPath();
-    c.arc(24,23,10,PI,2*PI);
-    c.lineTo(24,34);c.lineTo(14,23);c.lineTo(34,23);
-    c.moveTo(24,13);c.quadraticCurveTo(17,20,24,34);c.quadraticCurveTo(31,20,24,13);c.stroke();
-    label(open?'CANOPY OPEN':'EJECT  /  DEPLOYING',46,23,16,color,164,'Raj');
+    if(free){
+      for(const y of [15,23]){
+        c.moveTo(15,y);c.lineTo(24,y+8);c.lineTo(33,y);
+      }
+      c.stroke();
+    }else{
+      c.arc(24,23,10,PI,2*PI);
+      c.lineTo(24,34);c.lineTo(14,23);c.lineTo(34,23);
+      c.moveTo(24,13);c.quadraticCurveTo(17,20,24,34);c.quadraticCurveTo(31,20,24,13);c.stroke();
+    }
+    const brake=round(clamp(r.brake||0)*100);
+    const style=r.flare>.1?'SPREAD':r.dive>.1?'DIVE':'TRACK';
+    label(free?'FREEFALL  /  '+style:!open?r.deploy?'DEPLOYING':'EJECT':brake?'AIRBRAKE  '+brake+'%':'CANOPY OPEN',46,23,16,color,164,'Raj');
     label(round(max(0,r.agl)*FT)+' FT AGL',13,49,26,white,132);
     label(headingText(r.heading)+'°',157,49,17,muted,55,'Mono');
     const under=scan?.below;
-    label(under?hazards[under]+' below':'Land on clear, level ground',14,71,16,under?gold:muted,194);
+    if(open||free){
+      const speed=round(Math.hypot(r.vel.x,r.vel.z)*KTS),sink=round(max(0,-r.vel.y)*FT);
+      label(speed+' KT   ·   ↓ '+sink+' FT/S',14,72,15,white,194,'Mono');
+    }
+    label(free?'Automatic chute armed':under?hazards[under]+' below':'Land on clear, level ground',14,open||free?94:71,16,under?gold:muted,194);
     c.restore();
+    if(free){
+      const width=280,controls=touch&&W<500?122:62;
+      panel(W-right-width*scale,H-bottom-controls-62*scale,width,62,gold);
+      label('Steer toward clear ground',14,17,19,white,width-26);
+      label(u.gamepad||touch?'Stick to steer   ·   Up dives   ·   Down slows':
+        '←  →  Turn       ↑  Dive       ↓  Slow',14,42,16,muted,width-26);
+      c.restore();
+    }
     if(scan){
       const {sectors,best}=scan;
       const hazard=sectors[4];
@@ -97,7 +118,9 @@ export function drawRescueHud(c,W,H,f,m,u,touch,ground){
         tone=gold;cue=bank?'Level the canopy':'Brake for landing';
       }else if(low)cue='Hold steady for landing';
       const width=294,height=85;
-      panel(W-right-width*scale,H-bottom-height*scale,width,height,tone);
+      // Two 54 px holds sit below the guidance, stacked on compact phones.
+      const controls=touch&&W<500?122:62;
+      panel(W-right-width*scale,H-bottom-controls-height*scale,width,height,tone);
       label(cue,14,18,21,tone,width-28);
       for(let i=0;i<9;i++){
         c.fillStyle=sectors[i]?red:green;
@@ -134,8 +157,8 @@ export function drawRescueHud(c,W,H,f,m,u,touch,ground){
       c.globalAlpha=1-pulse;c.strokeStyle=color;c.lineWidth=2;
       c.beginPath();c.arc(24,25,5+10*pulse,0,2*PI);c.stroke();c.globalAlpha=1;
     }
-    label(safe?'BEACON ACTIVE':'PILOT LOST',safe?46:15,25,23,color,238);
-    label(safe?'Safe landing  ·  Rescue signal sent':r.reason||'Unsuccessful landing',15,56,17,white,width-30);
+    label(safe?'BEACON ACTIVE':cut?(r.deploy<1?'RECOVERY SKIPPED':'CHUTE CUT'):'PILOT LOST',safe?46:15,25,23,color,238);
+    label(safe?'Safe landing  ·  Rescue signal sent':cut?'Recovery abandoned':r.reason||'Unsuccessful landing',15,56,17,white,width-30);
     if(m.online){
       const time=Number.isFinite(m.respawn)?' in '+Math.ceil(max(0,m.respawn))+' s':'';
       label('Return to '+(m.returnBase||'base')+time,15,85,18,muted,width-30);

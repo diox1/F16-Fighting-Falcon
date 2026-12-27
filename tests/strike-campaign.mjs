@@ -125,6 +125,10 @@ test('the laser needs continued tracking and forgetting the moving ship breaks g
   assert.equal(m.phase,4);
   assert.equal(s.hits,0);
   assert.equal(s.misses,1);
+  assert.equal(m.burstWater,true);
+  assert.equal(m.impacts.length,1);
+  assert.equal(m.impacts[0].kind,'water');
+  assert.equal(m.impacts[0].pos.y,0);
   assert.ok(s.guidance<.15);
   assert.equal(m.loadout.bombs,1);
   assert.equal(s.optics,false);

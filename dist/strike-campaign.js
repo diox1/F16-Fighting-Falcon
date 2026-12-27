@@ -7,6 +7,7 @@ import {ballistic,freeBomb,freeStore,sail} from './drops.js';
 import {spendWeapon} from './reload.js';
 import {transmit} from './operations.js';
 import {blastSite} from './pressure.js';
+import {bombMiss} from './impact-surface.js';
 import {weaponReleased,weaponResolved} from './ga-combat.js';
 import {damageReporter} from './ga-damage.js';
 
@@ -218,11 +219,12 @@ function sight(f,m,dt,action,play,toast){
 }
 
 const bore=position(0,0,-1),seaLevel=()=>0;
-function impact(f,m,b,play){
+function impact(f,m,b,play,ground){
   const s=m.strike,miss=range(b.pos,s.target);
   const hit=miss<=s.radius&&!b.blind;
   b.result=hit?'hit':'miss';
-  weaponResolved(m,b,hit,hit?s.plan.kind:b.pos.y>0?'terrain':'water');
+  if(!hit)bombMiss(m,b,f.time,ground);
+  weaponResolved(m,b,hit,hit?s.plan.kind:m.burstWater?'water':'terrain');
   m.bomb=null;m.aim=0;m.ready=false;s.review=0;
   s.aim.copy(b.pos);s.impact.copy(b.pos);
   if(hit){
@@ -232,10 +234,10 @@ function impact(f,m,b,play){
     m.code='HIT';m.text='Target disabled';m.ratio=.9;
     damageReporter(m)?.(s.plan.kind);
   }else{
-    s.misses++;m.burst=b.pos.clone();m.burstAge=0;m.burstTime=f.time;m.bombMiss=true;
+    s.misses++;
     m.code='MISS';m.text=b.blind?'Laser contact lost':'Missed by '+round(miss)+' m';
   }
-  blastSite(b.pos,hit?43:35,f.time,b.store,m);
+  blastSite(b.pos,hit?43:35,f.time,b.store,m,!hit&&m.burstWater);
   play(hit?'gate':'alert');
 }
 
@@ -245,7 +247,7 @@ function descent(f,m,dt,play,ground){
   const s=m.strike,b=m.bomb,laser=m.id===10;
   if(b.fuse!=null){
     b.fuse-=dt;
-    if(b.fuse<=0)impact(f,m,b,play);
+    if(b.fuse<=0)impact(f,m,b,play,ground);
     return;
   }
   b.previous.copy(b.pos);
@@ -293,7 +295,7 @@ function descent(f,m,dt,play,ground){
     if(m.id===11&&range(b.pos,s.target)<=s.radius){
       b.fuse=.95;b.pos.y-=8;
       m.code='FUSE';m.text='Penetration  ·  Delayed fuse';
-    }else impact(f,m,b,play);
+    }else impact(f,m,b,play,ground);
   }
 }
 

@@ -7,6 +7,15 @@ const X=new Vector3(1,0,0),Y=new Vector3(0,1,0),Z=new Vector3(0,0,1);
 const deckTurn=new Quaternion();
 const smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
 const wrap=a=>atan2(sin(a),cos(a));
+// Keep the requested direction through the aft seam while the control
+// is held. On release, take the short way back even after many turns.
+export function followYaw(yaw,input,dt,snap,intro=0,rate=6.8){
+  const target=(input.orbitX||0)*PI+.88*intro;
+  if(snap||input.replay)return target;
+  if(!input.looking)yaw=wrap(yaw);
+  const error=input.looking?target-yaw:wrap(target-yaw);
+  return yaw+clamp(error*(1-exp(-rate*dt)),-5.4*dt,5.4*dt);
+}
 // Ease into contact over the last metre instead of switching camera modes.
 const shoulder=h=>h>=1?h:h<=-1?0:(h+1)*(h+1)*.25;
 
@@ -147,9 +156,8 @@ export function createChase(camera,ground){
     if(input.roll||input.pitch||input.orbitX||input.orbitY||input.burner)opening=false;
     const ease=(from,to,rate)=>snap?to:damp(from,to,rate,dt);
     intro=ease(intro,opening?clamp(1-f.time/4.4)**1.6:0,opening?14:7);
-    const target=(input.orbitX||0)*PI+.88*intro;
-    const turn=wrap(target-yaw)*(1-exp(-6.8*dt));
-    yaw=snap?target:wrap(yaw+clamp(turn,-5.4*dt,5.4*dt));
+    yaw=followYaw(yaw,input,dt,snap,intro);
+    const bearingYaw=abs(wrap(yaw));
     const tilt=(input.orbitY||0)*1.06;
     pitch=snap?tilt:pitch+clamp((tilt-pitch)*(1-exp(-8*dt)),-3.6*dt,3.6*dt);
     // -right.y equals sin(bank) * cos(elevation). Unlike sin(bank)
@@ -161,7 +169,7 @@ export function createChase(camera,ground){
 
     // Keep the familiar over-the-shoulder framing in level flight, easing
     // to the centreline during free look, gear deployment and steep banks.
-    const forward=(1-intro)*(1-smooth(2*(abs(yaw)+abs(pitch))));
+    const forward=(1-intro)*(1-smooth(2*(bearingYaw+abs(pitch))));
     const side=wide?0:(1-f.gear)*forward;
     offset=ease(offset,side,10);
     close=ease(close,offset*smooth((f.agl-5)/22),7.5);
@@ -194,7 +202,7 @@ export function createChase(camera,ground){
     camera.quaternion.copy(look);
     camera.rotateY(-(.085-.018*close)*offset);
     camera.rotateX(-.137-.028*clearance+.021*close-.12*intro-(.061-.042*close)*load-
-      .06*clamp(abs(yaw))-(.049-.034*close)*abs(angle));
+      .06*clamp(bearingYaw)-(.049-.034*close)*abs(angle));
     camera.fov=4.2*shockPulse+(wide?54:48)-2.9*close+(3.6-1.28*close)*f.burner+
       max(0,1.1-camera.aspect)*22+1.82*rush+(wide?5.6:8.4)*boost;
     if(mode===2&&(lens||rush)){
@@ -217,6 +225,6 @@ export function createChase(camera,ground){
     }
     if(f.deckDeparture)clearDeck(camera,f);
     protect(f,dt,snap);
-    return clamp(abs(yaw)*2.8+abs(pitch)*2.5);
+    return clamp(bearingYaw*2.8+abs(pitch)*2.5);
   };
 }

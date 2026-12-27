@@ -51,6 +51,14 @@ test('deployment, low-altitude corrections and controls fit a phone screen',()=>
   assert.match(render(recovery({agl:8}),clear,844,390,{gamepad:true}),/Left stick/);
   assert.match(render(recovery({agl:8})),/Hold steady for landing/);
 });
+test('the canopy shows measured descent and brake response, and distinguishes an intentional cut',()=>{
+  const active=render(recovery({brake:.806}));
+  assert.match(active,/AIRBRAKE  81%/);
+  assert.match(active,/25 KT.*17 FT\/S/);
+  const cut=render({...recovery({status:'cut'}),online:true,respawn:4.7,returnBase:'Carrier'});
+  assert.match(cut,/CHUTE CUT.*Return to Carrier in 5 s/);
+  assert.doesNotMatch(cut,/PILOT LOST|BEACON ACTIVE|Turn/);
+});
 test('the approach scan distinguishes tree crowns, buildings and steep slopes',()=>{
   for(const kind of ['tree','structure']){
     const off=onStrike({trace(a,b){
@@ -73,4 +81,13 @@ test('safe recovery and the longer failed recovery show server timers and team b
     m.respawn=safe?2.5:11.2;
     assert.match(render(m),safe?/Carrier in 3 s/:/Runway 36 in 12 s/);
   }
+});
+
+test('skydiving instructions and automatic deployment fit desktop and phone',()=>{
+  const sky=recovery({deploy:0,freefall:true,agl:480,dive:.85});
+  const phone={bounds:{top:42,bottom:30,left:12,right:12}};
+  assert.match(render(sky,clear,320,568,phone),/FREEFALL.*DIVE.*Automatic chute.*Stick to steer/);
+  assert.match(render(sky),/Steer toward clear ground.*Dive.*Slow/);
+  assert.doesNotMatch(render(sky),/DEPLOYING|CANOPY OPEN/);
+  assert.match(render(recovery({status:'cut',deploy:0})),/RECOVERY SKIPPED/);
 });

@@ -2,7 +2,7 @@
 // browser, network, or package dependencies are needed for the default suite.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSound} from '../dist/sound.js';
+import {createSound,receiverCue} from '../dist/sound.js';
 import {createFormation} from '../dist/formation.js';
 import {Vector3} from '../dist/three.module.js';
 
@@ -275,7 +275,7 @@ test('follow-camera blast retains its open-air transient and the distant arrival
 test('rescue effects play after the aircraft bus is muted, with finite one-shot envelopes',async t=>{
   const {sound,nodes,context}=await graph(t);
   sound.update(.05,{paused:true});
-  for(const [name,param] of [['seatRelease'],['canopyOpen'],['canopyAir',1],['pilotLanding',true],['rescueBeacon']]){
+  for(const [name,param] of [['seatRelease'],['seatIgnite'],['seatDetach'],['canopyOpen'],['canopyAir',1],['canopyBrake'],['canopyCut'],['pilotLanding',true],['rescueBeacon']]){
     const offset=nodes.length;
     sound.play(name,param,-.25);
     const starts=nodes.slice(offset).filter(n=>n.startTime!==undefined);
@@ -288,6 +288,41 @@ test('rescue effects play after the aircraft bus is muted, with finite one-shot 
     }
     context.currentTime+=1;
   }
+});
+
+test('ejection fades wreck audio and a full chute uses only soft, smoothly overlapping air',async t=>{
+  const {sound,nodes,context,played}=await graph(t);
+  sound.play('impact');
+  const motor=played.find(p=>p.file==='ignition.mp3').n;
+  const wreck=motor.to.to.to;
+  assert.equal(wreck.gain.targets.length,0);
+  sound.play('seatRelease');
+  const [level,start,fade]=wreck.gain.targets[0];
+  assert.equal(level,0);
+  assert.ok(start<.1&&fade>.05&&fade<.25);
+  context.currentTime=3;
+  const offset=nodes.length;
+  sound.play('canopyAir',1,1);
+  const wisps=nodes.slice(offset).filter(n=>n.startTime!==undefined);
+  assert.ok(wisps.length&&wisps.length<=2);
+  for(const n of wisps){
+    const [[peak,crest],[end,finish]]=n.to.to.gain.ramps;
+    assert.ok(n.loop&&!n.buffer.file&&n.to.frequency.value>300);
+    assert.ok(peak>0&&peak<.08&&crest-n.startTime>.3);
+    assert.ok(end===0&&finish-crest>.6&&n.stopTime>finish);
+  }
+});
+
+test('a dive builds a rush, then inflation smoothly fades it to the same glide at every speed',async t=>{
+  const {sound,nodes}=await graph(t);
+  function level(cells,sink){
+    const first=nodes.length;
+    sound.play('canopyAir',cells,0,sink);
+    return nodes.slice(first).find(n=>n.buffer).to.to.gain.ramps[0][0];
+  }
+  assert.ok(level(0,38)<level(0,55)&&level(0,55)<level(0,85));
+  assert.ok(level(0,85)<.3&&level(0,85)>level(.5,85)&&level(.5,85)>level(1,85));
+  assert.equal(level(1,85),level(1,5));
 });
 
 test('music is opt-in per scene, fades through the radio and master mix and never stacks',async t=>{
@@ -328,82 +363,96 @@ test('a room reservation schedules a short rising two-tone cue independently of 
 });
 
 const rms=samples=>Math.sqrt(samples.reduce((power,x)=>power+x*x,0)/samples.length);
-const cadence=voice=>voice.playbackRate.targets.at(-1)[0]*voice.buffer.sampleRate/voice.buffer.length;
-test('receiver pulses have a rounded attack, opening vowel, soft decay and silent loop seam',async t=>{
-  const {sound,nodes}=await graph(t);
-  const before=nodes.length;
-  sound.update(.01,{threat:1});
-  const voice=nodes.slice(before).find(n=>n.loop);
-  const samples=voice.buffer.getChannelData(0);
-  const section=(start,end)=>samples.slice(samples.length*start,samples.length*end);
-  const brightness=s=>rms(s.slice(1).map((x,i)=>x-s[i]))/rms(s);
-  const attack=section(0,.1),open=section(.28,.44),fade=section(.7,.8);
-  assert.equal(samples[0],0);
-  assert.equal(rms(section(.9,1)),0);
-  assert.ok(rms(attack)<.55*rms(open)&&rms(fade)<.26*rms(open));
-  assert.ok(brightness(open)>1.4*brightness(attack)&&brightness(open)>1.35*brightness(fade));
-  assert.ok(samples.every(x=>Math.abs(x)<1));
-  assert.equal(voice.to.to.type,'highpass','independent of cockpit and radio ducking');
-  const level=()=>rms(samples)*voice.to.gain.targets.at(-1)[0];
-  assert.ok(level()>.05&&level()<.07);
-  sound.update(.01,{incoming:true});
-  assert.ok(level()>.07&&level()<.09);
+const receiverNodes=(nodes,first)=>nodes.slice(first).filter(n=>n.loop&&n.to.to.type==='highpass');
+const receiverPower=node=>rms(node.buffer.getChannelData(0))*node.to.gain.targets.at(-1)[0];
+
+test('receiver separates sparse search, sustained lock and a five-cycle launch warble',async t=>{
+  const {context}=await graph(t);
+  const snapshots=[];
+  for(const mode of [1,2,3]){
+    const {buffer,level}=receiverCue(context,mode);
+    const data=buffer.getChannelData(0);
+    assert.equal(data[0],0);
+    assert.ok(data.every(x=>Math.abs(x*level)<.18));
+    const meter=[];
+    for(let i=0;i<data.length;i+=240)meter.push(rms(data.slice(i,i+240)));
+    const bursts=meter.filter((x,i)=>x>.35&&!(meter[i-1]>.35)).length;
+    snapshots.push({bursts,power:rms(data)*level,meter});
+    // A held carrier crosses the loop boundary on a zero crossing
+    // with the same slope it would have inside a continuous waveform.
+    assert.ok(Math.abs(data[1]+data.at(-1))<.001);
+  }
+  assert.deepEqual(snapshots.map(x=>x.bursts),[2,1,5]);
+  const [tracking,locked,inbound]=snapshots;
+  assert.ok(tracking.power>.03&&tracking.power<.04);
+  assert.ok(locked.power>.05&&locked.power<.07);
+  assert.ok(inbound.power>.07&&inbound.power<.09);
+  assert.ok(tracking.meter.filter(x=>x===0).length>100);
+  assert.ok(Math.min(...locked.meter)>.42);
+  assert.ok(Math.max(...inbound.meter)>4*Math.min(...inbound.meter));
 });
 
-test('the same receiver follows acquisition, sustained lock and incoming missiles without frame chatter',async t=>{
+test('threat escalation replaces each cue on its first attack without frame chatter',async t=>{
   const {sound,nodes,context}=await graph(t);
   const frame=(threat,incoming=false)=>{
     context.currentTime+=1/120;
     sound.update(1/120,{threat,incoming,speed:212,throttle:.64});
   };
-  frame(.21);
   const before=nodes.length;
+  const voices=()=>receiverNodes(nodes,before);
+  frame(.21);
+  assert.equal(voices().length,0);
   frame(.33);
-  const voice=nodes.slice(before).find(n=>n.loop);
-  assert.ok(voice);
-  const level=voice.to.gain,volume=()=>level.targets.at(-1)[0];
-  const tracking=volume(),count=nodes.length;
-  assert.ok(tracking>0&&level.targets[0][2]>0);
-  assert.equal(cadence(voice),3);
+  const tracking=voices()[0],trackingPower=receiverPower(tracking);
+  assert.ok(trackingPower>0&&tracking.to.gain.targets[0][2]>0);
   for(let i=0;i<240;i++)frame(i%2?.31:.34);
-  assert.equal(level.targets.length,1);
+  assert.equal(voices().length,1);
   frame(1);
-  const locked=volume();
-  assert.ok(locked>tracking);
-  assert.equal(cadence(voice),4);
+  const locked=voices()[1],lockedPower=receiverPower(locked);
+  assert.ok(lockedPower>trackingPower);
+  assert.notEqual(locked.buffer,tracking.buffer);
+  assert.equal(locked.offset,0);
+  assert.equal(locked.startTime,context.currentTime);
+  assert.equal(receiverPower(tracking),0);
+  assert.ok(tracking.stopTime>locked.startTime&&tracking.stopTime<locked.startTime+.075);
   for(let i=0;i<240;i++)frame(i%2?.99:1);
-  assert.equal(level.targets.length,2);
+  assert.equal(voices().length,2);
   frame(0,true);
-  assert.ok(volume()>locked&&cadence(voice)>5);
+  const inbound=voices()[2];
+  assert.ok(receiverPower(inbound)>lockedPower);
+  assert.notEqual(inbound.buffer,locked.buffer);
+  assert.equal(inbound.offset,0);
+  assert.equal(inbound.startTime,context.currentTime);
+  assert.ok(locked.stopTime>inbound.startTime);
   for(let i=0;i<240;i++)frame(i%2?0:1,true);
-  assert.equal(level.targets.length,3);
-  assert.equal(voice.playbackRate.targets.length,3);
-  assert.ok(voice.playbackRate.targets.every(([, ,lag])=>lag>0),'cadence changes are smoothed');
+  assert.equal(voices().length,3);
   frame(0);
-  assert.equal(volume(),0);
-  assert.ok(level.targets.at(-1)[2]>0,'release is faded');
-  assert.equal(nodes.length,count);
+  for(const n of voices()){
+    assert.equal(receiverPower(n),0);
+    assert.ok(n.to.gain.targets.at(-1)[2]>0,'release is faded');
+    assert.ok(n.stopTime>n.startTime);
+  }
 });
 
-test('direct AI launches, pause, landing, death and room exit share one reusable warning gate',async t=>{
+test('direct AI launches, pause, landing, death and room exit fade the warning and reuse its buffer',async t=>{
   const {sound,nodes,context}=await graph(t);
   const inbound={incoming:true,threat:0,cockpit:true};
   const frame=state=>{context.currentTime+=.05;sound.update(.05,state)};
   sound.radio(false);
-  const first=nodes.length;
+  const first=nodes.length,voice=()=>receiverNodes(nodes,first).at(-1);
   frame(inbound);
-  const voice=nodes.slice(first).find(n=>n.loop);
-  const level=()=>voice.to.gain.targets.at(-1)[0];
+  const cached=voice().buffer;
   for(const stop of [{paused:true},{grounded:true},{crashed:true},{failure:'Shot down'},{}]){
     frame(inbound);
-    assert.ok(level()>0);
+    assert.equal(voice().buffer,cached);
+    assert.ok(receiverPower(voice())>0);
     frame(Object.keys(stop).length?{...inbound,...stop}:stop);
-    assert.equal(level(),0);
+    assert.equal(receiverPower(voice()),0);
+    assert.ok(voice().stopTime>context.currentTime);
   }
   frame(inbound);
   sound.play('silence');
-  assert.equal(level(),0);
-  assert.equal(nodes.slice(first).filter(n=>n.loop).length,1);
+  assert.equal(receiverPower(voice()),0);
 });
 
 test('multiplayer receiver follows hostile lock, launch and immediate AI lock reset',async t=>{
@@ -422,20 +471,20 @@ test('multiplayer receiver follows hostile lock, launch and immediate AI lock re
   };
   const first=nodes.length;
   advance();
-  const voice=nodes.slice(first).find(n=>n.loop);
-  const level=()=>voice.to.gain.targets.at(-1)[0];
+  const voice=()=>receiverNodes(nodes,first).at(-1);
+  const level=()=>receiverPower(voice());
   const locked=level();
-  assert.ok(locked>0&&cadence(voice)===4);
+  assert.ok(locked>.05&&locked<.07);
   const shot={id:1,from:'B',to:'A',pos:[0,1200,-750],rot:[0,1,0,0]};
   enemy.lock=0;frame.shots=[shot];advance();
-  assert.ok(level()>locked&&cadence(voice)>5);
+  assert.ok(level()>locked);
   frame.shots=[];advance();
   assert.equal(level(),0);
   enemy.npc=true;enemy.lock=.8;advance();
   assert.ok(level()>0&&level()<locked);
   enemy.lock=0;frame.shots=[{...shot,id:2}];advance();
-  assert.ok(level()>locked&&cadence(voice)>5);
+  assert.ok(level()>locked);
   frame.won=true;advance();
   assert.equal(level(),0);
-  assert.equal(nodes.slice(first).filter(n=>n.loop).length,1);
+  assert.equal(new Set(receiverNodes(nodes,first).map(n=>n.buffer)).size,3);
 });

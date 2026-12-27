@@ -1,5 +1,6 @@
 import {createTilt} from './tilt.js';
 import {clamp} from './flight.js';
+import {cutDelay,cutHoldSeconds} from './rescue-limits.js';
 // Suppress each axis separately so an almost vertical pull doesn't roll
 // the aircraft. The zero slope at the edge of the dead zone gives fine
 // trim control. Flight.step already damps the stick in simulation time.
@@ -8,13 +9,15 @@ function response(v){
   const a=Math.abs(v);
   return v*a*(2-a);
 }
-const keyMap=['ArrowUp','ArrowDown','ArrowRight','ArrowLeft','KeyW','KeyS','KeyA','KeyD','KeyQ','KeyE','KeyB','KeyX','KeyJ','KeyR','KeyT','KeyC','KeyH','KeyL','KeyG','ShiftLeft','ShiftRight','Space','ControlLeft','ControlRight'];
+const keyMap=['ArrowUp','ArrowDown','ArrowRight','ArrowLeft','KeyW','KeyS','KeyA','KeyD','KeyQ','KeyE','KeyB','KeyX','KeyJ','KeyN','KeyR','KeyT','KeyC','KeyH','KeyL','KeyG','ShiftLeft','ShiftRight','Space','ControlLeft','ControlRight'];
 export function controls(api,settings){
   const keys=new Set(),taps=new Map(),$=id=>document.getElementById(id);
   let enabled=false,stick=null,look=null;
   let x=0,y=0,horiz=0,vert=0,gamepad=false,previous=[];
   const pad=$('stick'),dot=pad.firstElementChild;
   const wheels=document.querySelector('[data-tap=gear]'),burner=document.querySelector('[data-act=burner]');
+  const canopy=$('canopyControls'),slow=$('chuteBrake'),cut=$('cutChute'),progress=$('cutProgress');
+  let rescue=null,open=false,padCutReady=false;
   // The DOM owns the safe area. Read it only at startup and after a screen
   // change, so the canvas HUD can share its edges without a per-frame reflow.
   let bounds;
@@ -23,10 +26,12 @@ export function controls(api,settings){
     if(bounds)return bounds;
     const style=window.getComputedStyle($('flight'));
     const nav=$('pause').parentElement.getBoundingClientRect();
+    const edges={left:parseFloat(style.paddingLeft),right:parseFloat(style.paddingRight),
+      top:parseFloat(style.paddingTop),bottom:parseFloat(style.paddingBottom)};
+    if(rescue)return bounds=edges;
     const lever=wheels.getBoundingClientRect(),key=burner.getBoundingClientRect();
     if(!lever.width||!key.height||!nav.width)return;
-    return bounds={left:parseFloat(style.paddingLeft),right:parseFloat(style.paddingRight),
-      top:parseFloat(style.paddingTop),bottom:parseFloat(style.paddingBottom),
+    return bounds={...edges,
       nav:nav.width,bar:nav.height,key:key.height,stack:innerHeight-lever.top,
       columns:innerWidth-lever.left-parseFloat(style.paddingRight)};
   }
@@ -69,7 +74,20 @@ export function controls(api,settings){
   };
   $('center').onclick=()=>{tilt.recenter();api.toast('Tilt centered')};
   const eye=$('look');
-  const eyeEnd=()=>{look=null;horiz=vert=0;eye.classList.remove('active')};
+  // Aim directly under the pointer, then keep turning at the display
+  // edge. Use only the room on the side of the press being dragged to.
+  // A drag that starts next to the bezel can still reach the rear view.
+  let edge=0,sweep=0;
+  function pan(x,origin,radius,dead=0){
+    const dx=x-origin,sign=Math.sign(dx);
+    const room=sign>0?innerWidth-origin:origin;
+    const travel=Math.min(room,Math.max(radius,room*.62));
+    const distance=Math.min(Math.abs(dx),room);
+    horiz=sign*Math.max(0,distance-dead)/Math.max(8,travel-dead);
+    const margin=Math.max(8,Math.min(64,innerWidth*.058,room*.32));
+    edge=horiz?sign*response(clamp(1-(room-distance)/margin)):0;
+  }
+  const eyeEnd=()=>{look=null;horiz=vert=edge=sweep=0;eye.classList.remove('active')};
   const release=()=>{stick=null;x=y=0;dot.style.transform='';pad.classList.remove('engaged')};
   eye.onpointerdown=e=>{
     e.preventDefault();eye.setPointerCapture(e.pointerId);
@@ -79,7 +97,7 @@ export function controls(api,settings){
   eye.onlostpointercapture=eye.onpointerup=eye.onpointercancel=eyeEnd;
   window.addEventListener('pointermove',e=>{
     if(!enabled||!keyboardLook||e.pointerType==='touch')return;
-    horiz=mouseAxis(e.clientX-innerWidth/2,6,innerWidth/2);
+    pan(e.clientX,innerWidth/2,innerWidth/2,6);
     vert=mouseAxis(e.clientY-innerHeight/2,6,innerHeight/2);
   });
   $('dropTanks').onclick=api.drop;
@@ -101,7 +119,7 @@ export function controls(api,settings){
   window.addEventListener('pointerup',lift,true);
   window.addEventListener('pointercancel',lift,true);
   trigger.onclick=e=>{if(enabled&&!e?.detail)api.action()};
-  const press={Space:api.action,KeyX:api.weapon,KeyJ:api.drop,KeyR:api.reload,KeyT:api.switchTarget,KeyG:gear,KeyC:api.cycle,KeyH:api.hud};
+  const press={Space:api.action,KeyQ:api.weapon,KeyX:api.sensor,KeyJ:api.drop,KeyN:api.navigate,KeyR:api.reload,KeyT:api.switchTarget,KeyG:gear,KeyC:api.cycle,KeyH:api.hud};
   const unit=n=>clamp(n,-1,1);
   window.addEventListener('keydown',e=>{
     if(!enabled||document.activeElement?.closest?.('.flightChat'))return;
@@ -110,6 +128,10 @@ export function controls(api,settings){
     if(online&&e.code==='KeyT'||!keyMap.includes(code)||e.metaKey||e.altKey||e.ctrlKey&&!e.code.startsWith('Control'))return;
     e.preventDefault();
     if(e.repeat)return;
+    if(rescue){
+      if(code!=='KeyX'||open)keys.add(code);
+      return;
+    }
     keys.add(e.code);
     if(e.code==='KeyL'){
       if(stick?.mouse)release();
@@ -120,7 +142,32 @@ export function controls(api,settings){
   window.addEventListener('keyup',e=>{keys.delete(e.code);if(e.code==='KeyL'){keyboardLook=false;eyeEnd()}});
   function reset(){
     firingPointer=null;keyboardLook=false;eyeEnd();keys.clear();taps.clear();release();
+    padCutReady=false;
     document.querySelectorAll('[data-act].active').forEach(e=>e.classList.remove('active'));
+  }
+  function canopyMode(next){
+    // Require a new press after ejection, particularly for X / sensor view.
+    if(next!==rescue){reset();rescue=next;bounds=null}
+    const opened=next?.status==='descending'&&(next.deploy>=1||!!next.freefall);
+    if(opened===open)return;
+    open=opened;
+    canopy.hidden=!open;
+    if(!open){reset();return}
+    const free=!!next.freefall;
+    $('brakeName').textContent=free?'Spread out':'Airbrake';
+    $('cutName').textContent=free?'Hold to skip':'Hold to cut';
+    $('cutOutcome').textContent=$('flight').classList.contains('online')?'Respawn in '+cutDelay+' s':'Retry flight';
+    cut.title='Hold for '+cutHoldSeconds+' s to abandon the landing. Release to cancel.';
+  }
+  function canopyFeedback(braking,cutting){
+    if(slow.firstElementChild.textContent!==(gamepad?'LT':'Shift')){
+      canopy.classList.toggle('gamepad',gamepad);
+      slow.firstElementChild.textContent=gamepad?'LT':'Shift';cut.firstElementChild.textContent=gamepad?'B':'X';
+    }
+    if(slow.getAttribute('aria-pressed')!==String(braking))slow.setAttribute('aria-pressed',String(braking));
+    if(cut.getAttribute('aria-pressed')!==String(cutting))cut.setAttribute('aria-pressed',String(cutting));
+    const value=cutting?Math.round(100*clamp(rescue.cutProgress||0)):0;
+    if(progress.value!==value)progress.value=value;
   }
   window.addEventListener('blur',reset);
   window.addEventListener('focusin',e=>{if(e.target.closest?.('.flightChat'))reset()});
@@ -148,18 +195,18 @@ export function controls(api,settings){
       }
     }else if(look?.id===e.pointerId){
       if(look.eye){
-        const dx=e.clientX-look.x,dy=e.clientY-look.y;
+        const dy=e.clientY-look.y;
         // The eye control is near a corner. Use the travel available on
         // each side of the initial press so either wing is reachable.
-        const spanX=Math.min(innerWidth*.3,265,.91*(dx>0?innerWidth-look.x:look.x));
         const spanY=Math.min(innerHeight*.4,240,.91*(dy>0?innerHeight-look.y:look.y));
-        horiz=unit(dx/Math.max(20,spanX));vert=unit(dy/Math.max(18,spanY));
+        pan(e.clientX,look.x,Math.min(innerWidth*.3,265));
+        vert=unit(dy/Math.max(18,spanY));
       }else if(look.mouse){
         if(e.buttons!=null&&!(e.buttons&2)){eyeEnd();return}
-        horiz=mouseAxis(e.clientX-look.x,5,Math.min(innerWidth*.36,316));
+        pan(e.clientX,look.x,Math.min(innerWidth*.36,316),5);
         vert=mouseAxis(e.clientY-look.y,5,222);
       }else{
-        horiz=unit((e.clientX-look.x)/Math.min(innerWidth*.36,316));vert=unit((e.clientY-look.y)/222);
+        pan(e.clientX,look.x,Math.min(innerWidth*.36,316));vert=unit((e.clientY-look.y)/222);
       }
     }
   }
@@ -187,20 +234,30 @@ export function controls(api,settings){
   }
   function end(e){
     if(e.pointerId===stick?.id)release();
-    if(e.pointerId===look?.id){look=null;horiz=vert=0}
+    if(e.pointerId===look?.id)eyeEnd();
   }
   for(const k of ['world','stick']){
     const el=$(k);el.onpointerdown=start;el.onpointermove=move;el.onlostpointercapture=end;el.onpointerup=end;el.onpointercancel=end;
     el.oncontextmenu=e=>e.preventDefault();
   }
   $('world').addEventListener('wheel',e=>{
-    if(!enabled)return;e.preventDefault();api.throttle(-Math.sign(e.deltaY)*.045)
+    if(!enabled||rescue)return;e.preventDefault();api.throttle(-Math.sign(e.deltaY)*.045)
   },{passive:false});
   for(const button of document.querySelectorAll('[data-act]')){
     const key=button.dataset.act;
+    const chute=button===slow||button===cut;
+    if(chute){
+      button.onkeydown=e=>{
+        if(!enabled||!open||!['Enter','Space'].includes(e.code))return;
+        e.preventDefault();e.stopPropagation();
+        if(!e.repeat&&!taps.has(key))taps.set(key,e.code);
+      };
+      button.onkeyup=e=>{if(taps.get(key)===e.code)taps.delete(key)};
+      button.onblur=()=>{if(typeof taps.get(key)==='string')taps.delete(key)};
+    }
     button.onpointerdown=e=>{
       e.preventDefault();
-      if(!enabled||taps.has(key))return;
+      if(!enabled||taps.has(key)||(chute?(!open||e.button>0):rescue))return;
       button.setPointerCapture(e.pointerId);taps.set(key,e.pointerId);button.classList.add('active');
     };
     button.onlostpointercapture=button.onpointerup=button.onpointercancel=e=>{
@@ -211,39 +268,55 @@ export function controls(api,settings){
   wheels.onclick=gear;
   const deadzone=v=>Math.sign(v||0)*Math.pow(clamp((Math.abs(v||0)-.1)/.9),1.4);
   const has=k=>Number(keys.has(k));
-  const poll=()=>{
+  const poll=(recovery=null,dt=0)=>{
+    canopyMode(enabled?recovery:null);
     const typing=!!document.activeElement?.closest?.('.flightChat');
     let pad;
     try{pad=Array.from(navigator.getGamepads?.()||[]).find(p=>p?.connected&&p.mapping==='standard')}catch{}
     gamepad=!!pad;
     const b=i=>pad?.buttons[i]?.pressed?1:0;
     for(const [i,fn] of [[10,api.drop],[11,api.switchTarget],[15,api.reload],[8,api.action],[1,gear],[2,api.showMap],[3,api.cycle],[9,api.pause]]){
-      if(!typing&&b(i)&&!previous[i])fn();
+      if(!typing&&(!rescue||i===9)&&b(i)&&!previous[i])fn();
       previous[i]=b(i);
     }
-    if(typing)return {pitch:0,roll:0,yaw:0,throttle:0,burner:0,brake:0,level:0,fireHeld:false,
-      orbitX:0,orbitY:0,looking:false,drag:null,gamepad,bounds:touchBounds()};
+    if(!open||typing||!gamepad)padCutReady=false;
+    else if(!b(1))padCutReady=true;
+    const chuteBrake=open&&!typing&&!!(b(6)||has('ShiftLeft')||has('ShiftRight')||taps.has('chuteBrake'));
+    const cutChute=open&&!typing&&!!(padCutReady&&b(1)||has('KeyX')||taps.has('cutChute'));
+    if(open)canopyFeedback(chuteBrake,cutChute);
+    if(typing)return {pitch:0,roll:0,yaw:0,throttle:0,burner:0,brake:0,level:0,fireHeld:false,ejectHeld:false,
+      orbitX:0,orbitY:0,looking:false,drag:null,gamepad,chuteBrake,cutChute,bounds:touchBounds()};
     const ax=i=>deadzone(pad?.axes[i]);
     const motion=tilt.read();
-    const free=keyboardLook||look?.eye||!!look;
+    const free=keyboardLook||!!look;
+    const stickLook=ax(2),looking=free||!!stickLook;
+    // Yaw is in half turns. A partial stick stays at its bearing. Full
+    // deflection or the screen edge adds a continuous, time-based pan.
+    const rim=Math.sign(stickLook)*response(clamp((Math.abs(stickLook)-.76)/.24));
+    if(!looking)sweep=0;
+    else sweep+=unit(edge+rim)*.82*dt;
     // Positive screen Y is down, exactly like ArrowDown. Apply the pitch
     // preference once to all screen controls, in every camera.
     const down=has('ArrowDown')-has('ArrowUp')+y;
+    const lateral=has('ArrowRight')-has('ArrowLeft')+x+ax(0);
+    const rudder=has('KeyD')-has('KeyA');
     return {
-      // Screen-space axis directions for the stabilized imaging pod.
-      slewX:unit(has('ArrowRight')+has('KeyD')-has('ArrowLeft')-has('KeyA')+x+ax(0)),
+      // Both pairs of keys can steer a canopy or slew the imaging pod.
+      slewX:unit(lateral+rudder),
       slewY:unit(down+ax(1)),
-      fireHeld:keys.has('Space')||firingPointer!==null||!!b(8),
+      chuteBrake,cutChute,
+      ejectHeld:enabled&&!rescue&&keys.has('KeyE'),
+      fireHeld:!rescue&&(keys.has('Space')||firingPointer!==null||!!b(8)),
       pitch:unit((settings.invert?down:-down)+ax(1)+motion.pitch),
-      roll:unit(has('ArrowRight')+has('KeyD')-has('ArrowLeft')-has('KeyA')+x+ax(0)+motion.roll),
-      yaw:unit(has('KeyE')-has('KeyQ')+b(5)-b(4)),
+      roll:unit(lateral+motion.roll),
+      yaw:unit(rudder+b(5)-b(4)),
       throttle:unit(has('KeyW')-has('KeyS')+taps.has('faster')-taps.has('slower')+b(12)-b(13)),
-      burner:b(7)||has('ShiftLeft')||has('ShiftRight')||taps.has('burner'),
+      burner:!rescue&&(b(7)||has('ShiftLeft')||has('ShiftRight')||taps.has('burner')),
       brake:b(6)||has('KeyB')||taps.has('brake'),level:b(0)||has('ControlLeft')||has('ControlRight')||taps.has('level'),
-      orbitX:unit((free?-1:1)*horiz-ax(2)),orbitY:unit(vert+ax(3)),looking:!!look||keyboardLook,
+      orbitX:-(horiz+stickLook+sweep)||0,orbitY:unit(vert+ax(3)),looking,
       drag:stick&&!stick.pad?{x:stick.x,y:stick.y,dx:stick.dx??x,dy:stick.dy??y,
         radius:stick.radius,dead:stick.dead}:null,gamepad,bounds:touchBounds()
     };
   };
-  return {poll,sync,disableTilt,set(on){reset();bounds=null;enabled=on}};
+  return {poll,sync,disableTilt,set(on){canopyMode(null);reset();bounds=null;enabled=on}};
 }

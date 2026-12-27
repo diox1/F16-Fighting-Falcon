@@ -95,8 +95,12 @@ test('free flight counts only new defensive flare pairs and bridges short lock i
   m.enemies=m.sandbox=true;
   beginCombat(f,m);tick(f,m,0,silent,silent,ground);combat(f,m);
   assert.equal(events.length,0,'a distant spawn is not an engagement');
+  // Complete an AI launch so the flare test follows a live moving round.
+  m.foe.pos.set(0,300,2000);
+  Object.assign(m.foe,{age:12,hdg:0,cool:0,commit:.999,confirmed:true});
+  tick(f,m,.05,silent,silent,ground);
+  assert.ok(m.incoming?.hostile);
   f.g=7;
-  m.incoming={time:0,duration:3,pos:position(0,300,900),origin:f.pos.clone(),course:f.forward.clone()};
   for(const t of [.1,.4,1.2,1.3]){
     f.time=t;tick(f,m,.05,silent,silent,ground);combat(f,m);combat(f,m);
   }

@@ -5,6 +5,9 @@ import {once} from 'node:events';
 import {frameLine} from '../server/frames.mjs';
 import {createMultiplayerServer} from '../server/index.mjs';
 import {Match} from '../server/simulation.mjs';
+import {Flight} from '../dist/flight.js';
+import {ejectHoldSeconds,holdEject,stepRescue} from '../dist/rescue.js';
+import {seatSeconds,cutHoldSeconds} from '../dist/rescue-limits.js';
 
 const source=await readFile(new URL('../dist/multiplayer-client.js',import.meta.url));
 const {createMultiplayer,unpackFrame}=await import('data:text/javascript;base64,'+source.toString('base64'));
@@ -122,6 +125,52 @@ test('mixed clients share identical ticks and negotiate each reconnect independe
   const legacy=await listen(owner.token);
   assert.deepEqual(await legacy(),started);
   assert.equal((await legacy()).frame.match,started.room.match);
+});
+
+test('a manual high ejection, spread and freefall skip agree on both client streams',
+    {timeout:12000},async t=>{
+  const {base,post,listen}=await setup(t);
+  const accepted=Promise.withResolvers(),ground=()=>0,m={online:true};
+  let f,last,first,held=false;
+  const lead=createMultiplayer({base,onError:accepted.reject,onFrame(frame){
+    if(!f)return;
+    const me=frame.actors.find(a=>a.id===lead.id);
+    if(me.rescue?.status==='cut'){accepted.resolve(frame);return}
+    first??=frame.time;
+    const dt=frame.time-(last??first);
+    if(!m.rescue)holdEject(f,m,{ejectHeld:true},dt,ground);
+    else stepRescue(f,m,{chuteBrake:true,cutChute:true},dt,ground);
+    last=frame.time;
+    if(me.rescue?.brake>.9&&me.rescue.flare>.9&&me.rescue.status==='descending')held=true;
+    lead.send(f,null,m.rescue);
+  }});
+  try{
+    const room=await lead.create('Lead',{title:'Ejection',mode:'teams',scenario:'high'});
+    const wing=await post('join',{name:'Wing',code:room.code});
+    const next=await listen(wing.token);
+    await next();
+    await lead.start();
+    assert.equal((await next()).room.phase,'playing');
+    f=new Flight(lead.spawn(),ground,()=>{});
+    assert.ok(!f.crashed&&!f.failure&&!f.losses);
+    const final=await accepted.promise;
+    let plain;
+    do{plain=(await next()).frame}while(plain.time<final.time);
+    assert.deepEqual(plain,final);
+    const me=plain.actors.find(a=>a.id===lead.id);
+    assert.equal(me.rescue.deploy,0);
+    assert.equal(me.rescue.openAt,null);
+    assert.ok(me.rescue.freefall&&held);
+    assert.ok(final.time-first>=ejectHoldSeconds+seatSeconds+cutHoldSeconds);
+    assert.equal(m.rescue.status,'cut');
+    assert.equal(me.rescue.status,'cut');
+    assert.ok(me.respawn>4&&me.respawn<=5);
+    assert.equal(me.deaths,1);
+    assert.equal(me.kills,0);
+    assert.equal(plain.events.filter(e=>e.type==='crash'&&e.to===lead.id).length,1);
+    assert.ok(!plain.events.some(e=>e.type==='kill'));
+    assert.deepEqual(plain.scores,{blue:0,red:0});
+  }finally{await lead.leave()}
 });
 
 test('the last co-op kill reaches both wire formats, survives reconnect and returns everyone to the lobby',

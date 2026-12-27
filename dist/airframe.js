@@ -444,6 +444,11 @@ class Batch {
 
 function geometry(root) {
   const all=new Map();
+  // Record contiguous index runs instead of splitting the exterior batches.
+  // Attached seats and glazing still cost zero additional draws.
+  let section;
+  const releaseParts=[];
+  function detachable(name){section=name}
   let zOffset=0;
   function stationOffset(value){zOffset=value}
   function grid(mat,color,n,m,fn,flip=false,wrap=false) {
@@ -451,7 +456,13 @@ function geometry(root) {
     const group=all.get(root);
     if(!group.has(mat))group.set(mat,new Batch());
     const batch=group.get(mat),start=batch.p.length/3;
+    const index=batch.tris.length;
     batch.grid(n,m,fn,color,flip,wrap,zOffset);
+    if(section){
+      const spans=batch.release??=[];
+      if(spans.at(-1)?.name===section&&spans.at(-1).end===index)spans.at(-1).end=batch.tris.length;
+      else spans.push({name:section,start:index,end:batch.tris.length});
+    }
     return start;
   }
   function part(name,pivot,fn) {
@@ -468,6 +479,7 @@ function geometry(root) {
     for(const [group,batches] of all) {
       for (const [mat,batch] of batches){
         const m=batch.mesh(mat);
+        if(batch.release)releaseParts.push({mesh:m,spans:batch.release});
         m.name=group.name+' / '+mat.name;
         m.position.copy(group.position).negate();group.add(m);
       }
@@ -562,7 +574,7 @@ function geometry(root) {
     grid(mat,color,1,segs,(t,v)=>vertex(0,v,t*2-1,true),inverse);
     grid(mat,color,1,segs,(t,v)=>vertex(1,v,t*2-1,true),!inverse);
   }
-  return {grid,loft,ellipsoid,block,rod,turn,foil,build,part,within,stationOffset};
+  return {grid,loft,ellipsoid,block,rod,turn,foil,build,part,within,stationOffset,detachable,releaseParts};
 }
 
 export function createJet(compact=false) {
@@ -574,7 +586,7 @@ export function createJet(compact=false) {
   };
   const group=new THREE.Group();
   group.name='F-16 Fighting Falcon 0837';
-  const {grid,loft,ellipsoid,block,rod,turn,foil,build,part,within,stationOffset}=geometry(group);
+  const {grid,loft,ellipsoid,block,rod,turn,foil,build,part,within,stationOffset,detachable,releaseParts}=geometry(group);
   const paintMat=(name,metalness,roughness,map=null,extra={})=>new THREE.MeshStandardMaterial({
     name,metalness,roughness,map,vertexColors:true,...extra
   });
@@ -1345,6 +1357,7 @@ export function createJet(compact=false) {
   // ACES-style ejection seat. The curved head restraint sits just aft of
   // the helmet on a tapered steel frame. The seat remains when parked.
   const setback=.066,throttleReach=.04;
+  detachable('seat');
   stationOffset(setback);
   contours(cloth,0x484841,[
     [.411,-3.97,.213,.135,.077,.59],[.535,-3.908,.221,.11,.095,.61],
@@ -1400,6 +1413,7 @@ export function createJet(compact=false) {
     loft(cloth,0x3b3d37,[[-4.34,.019,.446,.026],[-4.276,.044,.448,.048,.044,.73],[-4.04,.067,.479,.089,.082,.628],[-3.841,.07,.62,.127,.119,.762],[-3.792,.065,.664,.076]],{x:s*.177,n:16,k:3});
   }
   stationOffset(0);
+  detachable(null);
   for(const s of sides){
     // Leather coaming edge, HUD brackets and instrument bezels.
     cable(seals,0x323633,[[s*.331,.49,-4.597],[s*.316,.574,-4.592],[s*.231,.631,-4.587],[s*.121,.66,-4.58],[0,.668,-4.578]],.015,20,10);
@@ -1992,6 +2006,7 @@ export function createJet(compact=false) {
     };
   })();
   const arc={from:-PI/2,to:PI/2,n:46,k:4};
+  detachable('hood');
   loft(glass,0xa58a62,canopy,arc);
   for(const s of sides) {
     const frame=canopy.map(([z,w,y])=>[s*w,y,z]);
@@ -2036,6 +2051,7 @@ export function createJet(compact=false) {
   }
   bow(seals,0x161b21,3.96,4.06,.009,2);
   bow(seals,0x1d2022,3.96,4.06,-.009,2);
+  detachable(null);
   // Mainplane geometry. Sweep, wing station breaks and control hinges follow
   // the later F-16 planform. Each removable section owns its hardpoints.
   for(const s of sides) {
@@ -3028,7 +3044,7 @@ export function createJet(compact=false) {
     }
   }
   update(0);
-  return {group,update,parts,missiles,surfaces};
+  return {group,update,parts,missiles,surfaces,releaseParts};
 }
 
 function glowTexture(){

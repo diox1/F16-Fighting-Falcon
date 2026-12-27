@@ -90,3 +90,30 @@ test('cuts, abrupt lighting changes and seeks drop cloud history, gradual change
     assert.equal(frame(.4),full);
   }
 });
+
+test('the same variable field reaches both ray paths and resets on a change of preset',async()=>{
+  const calls=[];
+  const sky=createAtmosphere({
+    render(o){
+      const m=o.material;
+      if(m?.fragmentShader.includes('void showers(')){
+        const u=m.uniforms;
+        calls.push([u.variable.value,u.clock.value,u.historyWeight.value>0]);
+      }
+    },clear(){},setRenderTarget(){},setClearAlpha(){}
+  });
+  await sky.ready;
+  const cam=new PerspectiveCamera(53,16/9,1,72000),scene=new Scene(),f={boomAge:10};
+  const w=weather(3);
+  cam.position.set(-7500,700,28000);
+  sky.resize(960,540,1);
+  const frame=t=>sky.render(scene,cam,t,w,0,f,false);
+  const full=frame(7);
+  assert.equal(frame(7.01),Math.ceil(full/2));
+  // No change in lighting or observer. The altered front field alone
+  // must invalidate history, even when loading older replay data.
+  delete w.variable;
+  assert.equal(frame(7.02),full);
+  assert.equal(frame(7.03),Math.ceil(full/2));
+  assert.deepEqual(calls,[[1,7,false],[1,7.01,true],[0,7.02,false],[0,7.03,true]]);
+});

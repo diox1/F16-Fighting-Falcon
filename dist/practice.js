@@ -1,4 +1,4 @@
-// Free flight has two independent modes. X selects a store without a lock.
+// Free flight has two independent modes. Q selects a store without a lock.
 // T hands the sight back to the practice contacts. A released round stays
 // on its own flight path when the pilot changes modes or switches cameras.
 import {position,clamp} from './flight.js';
@@ -11,6 +11,7 @@ import {baseContact,strikeVessels} from './vessels.js';
 import {disableBase} from './practice-bases.js';
 import {traceWorld} from './worldDamage.js';
 import {blastSite} from './pressure.js';
+import {splash,waterContact} from './impact-surface.js';
 import {damageReporter} from './ga-damage.js';
 const nose=position(0,0,-1),up=position(1,0,0),start=position(),point=position(),step=position(),gap=position();
 const keys=['missiles','bombs'];
@@ -87,23 +88,25 @@ function intercept(p,q,center,r){
 }
 export function registerImpact(f,m,b,ground,toast){
   const p=b.pos.clone(),isBomb=b.kind==='bomb';
-  const sea=!b.object&&p.y<2&&ground(p.x,p.z)<=0;
+  const sea=!b.object&&waterContact(p,ground);
+  if(sea)p.y=Math.max(0,ground(p.x,p.z));
   const kind=b.object||'';
-  let scale=isBomb?.92:.49;
-  if(kind==='car')scale*=.74;
-  if(kind==='shop'||kind==='apartment'||kind==='ship')scale*=1.26;
-  if(kind==='air')scale=.36;
-  scale*=damageScale(b.store);
   const radius=isBomb?43:16;
-  const count=kind==='air'?0:blastSite(p,radius,f.time,b.store,m);
+  const count=kind==='air'?0:blastSite(p,radius,f.time,b.store,m,sea);
   // A strike on a neighbouring fixture can still collapse the designated
   // hangar. Match the airfield's blast radius without changing the actual
   // impact point, object type, or its destruction report.
   if(kind!=='air'&&!m.online&&m.site?.base==='blue'&&baseContact(m.site,p,p,radius*damageScale(b.store))<=1)
     disableBase(m,f.time,p);
-  const entry={pos:p,time:f.time,sea,scale,kind};
-  (m.impacts??=[]).push(entry);
   if(count)toast((kind?kind[0].toUpperCase()+kind.slice(1)+' hit':'Direct hit')+'  ·  '+count+' destroyed');
+  if(sea)return splash(m,p,f.time,b.store??b.kind,b.serial);
+  let scale=isBomb?.92:.49;
+  if(kind==='car')scale*=.74;
+  if(kind==='shop'||kind==='apartment'||kind==='ship')scale*=1.26;
+  if(kind==='air')scale=.36;
+  scale*=damageScale(b.store);
+  const entry={pos:p,time:f.time,sea,scale,kind,serial:b.serial};
+  (m.impacts??=[]).push(entry);
   return entry;
 }
 function advance(f,m,dt,ground,toast){
@@ -129,7 +132,7 @@ function advance(f,m,dt,ground,toast){
     }
     if(hit){
       const impact=registerImpact(f,m,b,ground,toast);
-      weaponResolved(m,b,true,impact.kind||(impact.sea?'water':'terrain'));
+      weaponResolved(m,b,true,impact.kind||'terrain');
     }else if(b.age>(b.kind==='bomb'?165:missileSpec(b.store).life)){
       weaponResolved(m,b,false,'none');
     }else continue;

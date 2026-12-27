@@ -34,12 +34,12 @@ export function departure(settings){
   else if(missingMissiles)help='Equip missiles to engage enemy aircraft.';
   else if(!kit.missiles&&!kit.bombs)help='Explore the North Coast unarmed.';
   else if(enemies&&targets)help=touch?'Tap Weapon to switch stores and Switch target to track a new contact.':
-    'Press X to cycle weapons, T to switch targets and Space to fire.';
+    'Press Q to cycle weapons, T to switch targets and Space to fire.';
   else if(targets)help=touch?'Select bombs and tap Release when the impact marker reaches the target.':
-    'Use X to select bombs. Press Space when the impact marker reaches the target.';
+    'Use Q to select bombs. Press Space when the impact marker reaches the target.';
   else if(enemies)help=touch?'Track a fighter and tap Fire once you have a lock.':
     'Track a fighter with T and press Space once you have a lock.';
   else help=touch?'Tap Weapon to cycle stores. Hold Fire to follow a shot.':
-    'Press X to cycle weapons. Hold Space to follow a shot.';
+    'Press Q to cycle weapons. Hold Space to follow a shot.';
   return {manifest:manifest(kit),help,missingBombs,missingMissiles};
 }

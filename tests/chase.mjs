@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PerspectiveCamera,Euler,Quaternion,Scene,Vector3,Vector4} from '../dist/three.module.js';
 import {Flight,KTS,RAD,clamp} from '../dist/flight.js';
-import {createChase,cameraMotion,speedRush,cinematicGain} from '../dist/chase.js';
+import {createChase,cameraMotion,speedRush,cinematicGain,followYaw} from '../dist/chase.js';
 import {sceneShutter,createAtmosphere,weather} from '../dist/atmosphere.js';
 
 function rig(ground=()=>0,id=2){
@@ -223,6 +223,32 @@ test('rapid gear, pitch-load and free-look commands ease into the new framing',(
     prev=next;
   }
   assert.ok(prev.orbit<.001);
+});
+
+test('both chase cameras and cockpit cross the aft seam repeatedly, then return by the short arc',()=>{
+  for(const side of [-1,1])for(const hz of [30,60,240])for(const wide of [false,true]){
+    const {shot}=rig(),dt=1/hz;
+    let last=shot(dt,{},wide),yaw=0,bearing=0;
+    for(let i=1;i<=9*hz;i++){
+      const u={orbitX:side*.82*i*dt,looking:true};
+      const next=shot(dt,u,wide);
+      const arc=Math.atan2(next.arm.x*last.arm.z-next.arm.z*last.arm.x,next.arm.x*last.arm.x+next.arm.z*last.arm.z);
+      bearing+=arc;
+      const cockpit=followYaw(yaw,u,dt,false,0,11);
+      assert.ok(side*(cockpit-yaw)>0&&Math.abs(cockpit-yaw)<=dt*5.4);
+      limit(last,next,dt*130,dt*400);
+      last=next;yaw=cockpit;
+    }
+    assert.ok(side*bearing>7*Math.PI&&side*yaw>7*Math.PI);
+    for(let i=0;i<2*hz;i++){
+      const next=shot(dt,{},wide),cockpit=followYaw(yaw,{},dt,false,0,11);
+      // 29.8 m wide-view arm at the 5.4 rad/s return speed.
+      limit(last,next,dt*165,dt*350);
+      assert.ok(Math.abs(Math.sin(.5*(yaw-cockpit)))<=dt*2.7);
+      last=next;yaw=cockpit;
+    }
+    assert.ok(last.orbit<.001&&Math.abs(yaw)<.001);
+  }
 });
 
 test('paused snapshots keep damping history, replay seeks and view cuts reset it',()=>{

@@ -295,7 +295,9 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
     if(active){
       const offset=max(28,S(36)),flip=bottomRow&&y+offset>clearY-12;
       if(selected?.name&&!far&&!flip)text(selected.name.slice(0,16),x,y-offset,max(12,S(15)),danger);
-      const kind=m.sandbox?(m.air?'JET  ':(m.surfaceLabel||'SITE')+'  '):m.id===5?'DRONE  ':m.strike?(m.phase===3?'EXIT  ':m.phase===0?'GATE  ':'SITE  '):'';
+      const phase=m.air&&(selected||m.foe)?.servicePhase;
+      const jet=phase==='return'?'RTB  ':phase==='approach'?'LANDING  ':phase==='refuel'?'REFUEL  ':phase==='launch'?'LAUNCH  ':'JET  ';
+      const kind=m.sandbox?(m.air?jet:(m.surfaceLabel||'SITE')+'  '):m.id===5?'DRONE  ':m.strike?(m.phase===3?'EXIT  ':m.phase===0?'GATE  ':'SITE  '):'';
       const type=base?base+'  ':m.ready&&m.aim>=1?(m.drop?'DROP  ':'LOCK  '):kind;
       const label=m.id===4?'RWY 36':type+(delta.length()/NM).toFixed(1)+' NM';
       text(label,x,y+(flip?-offset:offset),max(12,S(15)),base&&m.ready?ink:amber);
@@ -395,14 +397,14 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
       if(m.enemies)stats.push('JETS '+m.kills);
       if(m.targets)stats.push('HITS '+m.hits);
       if(m.dodges)stats.push('DODGED '+m.dodges);
-      if(m.tags)stats.push('TAGGED '+m.tags);
+      if(m.tags)stats.push('HITS TAKEN '+m.tags);
     }
     if(!radio&&(!touch||!fault))
       text(stats.join('   '),mid,bounds?statusY:touch?H*.729:scoreY,max(12,S(15)));
     if((m.incoming||m.threat>.18)&&!m.warning){
       const y=warningY;
       const alert=m.incoming?'MISSILE  ·  BANK + PULL 6 G':
-        m.threat>=1?'ENEMY LOCK  ·  BREAK HARD':'ENEMY LOCKING ON  '+round(m.threat*100)+'%';
+        m.threat>=1?'ENEMY LOCK  ·  BREAK HARD':'ENEMY LOCKING ON  '+Math.floor(m.threat*100)+'%';
       box(mid,y,m.incoming?max(234,S(284)):max(205,S(256)),max(23,S(32)),danger);
       text(alert,mid,y,max(14,S(17)),danger);
     }

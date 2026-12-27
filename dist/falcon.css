@@ -41,8 +41,13 @@
 #flightKit kbd{font-size:11px;min-width:20px;padding:2px}
 #flightKit #reload{color:#a8f4bb;border:1px solid #86e09980;font-variant-numeric:tabular-nums}
 #flightKit #reload:disabled{color:#e2e9edba;border-color:#c1d8dc33;cursor:default}
-#fuelReadout{padding:.22em .4em;background:#06162670}
-#fuelReadout.low{color:#ffb833}
+#flightKit #fuelReadout{padding:.35em .55em;min-height:0;background:#06162690;color:white;gap:.24em;flex-direction:column;align-items:flex-end;font:inherit;font-variant-numeric:tabular-nums;letter-spacing:.04em;white-space:nowrap}
+#flightKit #fuelReadout:disabled{opacity:1;cursor:default}
+#flightKit #fuelReadout:enabled:hover{background:#123344da}
+#flightKit #fuelReadout.low{color:#ffcd68;background:#281c11ca}
+#flightKit #fuelReadout.critical{color:#ff907b;background:#300e0fd9}
+#flightKit #fuelReadout small{font-size:.88em}
+#flightKit #fuelReadout[aria-pressed=true] small{color:#82ecff}
 body:has(#telemetry:not([hidden])) #flightKit{top:calc(max(17px,2.6vh) + 185px)}
 #shade.settingsMode,#shade.bayMode,#shade.freeMode{padding:0;backdrop-filter:none;background:none}
 #shade:is(.settingsMode,.freeMode,.bayMode) #panel{width:100%;height:100%;border:0;border-radius:0;box-shadow:none;background:none;padding:var(--edge) var(--pad);display:flex;flex-direction:column;animation:none}

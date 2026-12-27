@@ -130,6 +130,30 @@ test('death shows one countdown per second and respawn never uploads the old wre
   assert.equal(next.m.deaths,1);assert.equal(next.m.blast,null);
 });
 
+test('a missile deflected into the sea stops at the surface and the repeated event produces only one splash',()=>{
+  const {m,advance,frame}=setup();
+  const players=[{id:'A',name:'Pilot',team:'blue'},{id:'C',name:'Other',team:'red'}];
+  const match=new Match({players,match:1,mode:'teams',scenario:'sea',separation:2000},()=>-90);
+  const target=match.actors.get('C');
+  target.pos=[0,5,-300];
+  const shot={from:'A',to:'C',life:target.life,origin:[0,10,0],pos:[0,10,0],mark:target.pos,
+    course:[0,0,1],axis:[0,0,-1],lead:[0,0,0],sample:target.pos,decoy:[0,32,0],duration:1,age:0};
+  assert.equal(match.advance(shot,.5),false);
+  const event=match.events.at(-1);
+  assert.equal(event.type,'miss');
+  assert.equal(event.pos[1],0);
+  frame.events=[event];frame.time=event.time;
+  advance();advance();
+  assert.equal(m.burstWater,true);
+  assert.equal(m.impacts.length,1);
+  assert.equal(m.impacts[0].kind,'water');
+  assert.equal(m.fronts.length,1);
+  frame.events=[{...event,id:event.id+1,pos:[0,300,-150]}];
+  advance();
+  assert.equal(m.burstWater,false);
+  assert.equal(m.impacts.length,1);
+});
+
 test('a real room simulation drives a missile through launch, camera tracking and a scored hit',()=>{
   const {net,m,f,advance}=setup();
   const players=new Map([['A',{id:'A',name:'Pilot',team:'blue'}],['C',{id:'C',name:'Other',team:'red'}]]);

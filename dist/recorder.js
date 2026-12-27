@@ -10,17 +10,17 @@ const continuous=('strut time speed g aoa pitch roll yaw gear brake stall vapor 
   'distance climb alt agl ias mach burner throttle engine damage roughness impact buffet touch '+
   'density steer skinWear lever crashTime pressure strain gDose greyout overG load pull breakup relight').split(' ');
 const colors=['sun','sunlight','haze','ambient','zenith'];
-const weatherValues=['base','gold','mist','rain','wet','storm','cloud','fog'];
+const weatherValues=['base','gold','mist','rain','wet','storm','cloud','fog','variable'];
 const missionValues=['id','text','warning','code','index','shots','lock','armed','phase','active','ready','aim','weather','cue','ratio','exposure','tracking','track','data','stage','radar','button','focus','hold','turn','station','riverHeight','offset',
-  'sandbox','enemies','targets','air','threat','incoming','flares','kills','hits','tags','dodges','groundBlast','burstTime','bombMiss','burstGround','freeAim','cooldown','wrecks','surfaceLabel','practiceFires'];
+  'sandbox','enemies','targets','air','threat','flares','kills','hits','tags','dodges','groundBlast','burstTime','bombMiss','burstGround','burstWater','freeAim','cooldown','wrecks','surfaceLabel','practiceFires'];
 const blend=(a,b,t)=>a+(b-a)*t;
 const timeAt=f=>f.time+f.crashTime;
 // Once the aircraft breaks up its flight clock freezes. The pilot keeps
 // moving on the crash clock, then switches to elapsed time at touchdown.
-const canopy=['time','elapsed','deploy','bank','steer','flare','agl','sink','compression'];
+const canopy=['time','elapsed','deploy','dive','bank','steer','flare','brake','cutProgress','agl','sink','compression'];
 function recovery(r){
   if(!r)return null;
-  const state={pos:r.pos.clone(),vel:r.vel?.clone(),heading:r.heading,status:r.status,reason:r.reason,beacon:r.beacon};
+  const state={voluntary:!!r.voluntary,openAt:r.openAt,freefall:r.freefall,pos:r.pos.clone(),vel:r.vel?.clone(),heading:r.heading,status:r.status,reason:r.reason,beacon:r.beacon};
   for(const k of canopy)state[k]=r[k]??0;
   return state;
 }
@@ -33,7 +33,8 @@ function sampleRecovery(out,a,b,t){
   const turn=b.heading-a.heading;
   out.heading=a.heading+t*Math.atan2(Math.sin(turn),Math.cos(turn));
   for(const k of canopy)out[k]=blend(a[k],b[k],t);
-  out.status=a.status;out.reason=a.reason;out.beacon=a.beacon;
+  out.openAt=a.openAt;out.freefall=a.freefall;
+  out.voluntary=a.voluntary;out.status=a.status;out.reason=a.reason;out.beacon=a.beacon;
   return out;
 }
 function pair(o){
@@ -41,8 +42,36 @@ function pair(o){
   const result={pos:o.pos.clone(),age:o.age,rot:o.rot?.clone()};
   if(o.store)Object.assign(result,{store:o.store,serial:o.serial});
   if(o.kind)Object.assign(result,{kind:o.kind,serial:o.serial});
-  if(o.hdg!=null)Object.assign(result,{hdg:o.hdg,disabled:o.disabled,hitTime:o.hitTime,speed:o.speed});
+  if(o.hdg!=null)Object.assign(result,{hdg:o.hdg,disabled:o.disabled,hitTime:o.hitTime,speed:o.speed,servicePhase:o.servicePhase,gear:o.gear,burner:o.burner});
   return result;
+}
+// A free-flight shot changes pose every tick. Store the launch data and
+// pose separately from the live round, but sample at the normal tape rate.
+function sameIncoming(a,b){
+  return a===b||a?.hostile&&b?.hostile&&a.serial===b.serial&&a.time===b.time;
+}
+function incoming(o){
+  if(!o?.hostile)return o;
+  return {...pair(o),hostile:true,serial:o.serial,time:o.time,duration:o.duration,
+    start:o.start.clone(),origin:o.origin.clone(),course:o.course.clone(),velocity:o.velocity.clone()};
+}
+function sampleIncoming(out,a,next,t){
+  if(!a?.hostile)return a;
+  if(!sameIncoming(out,a))out=incoming(a);
+  const b=sameIncoming(a,next.incoming)?next.incoming:a;
+  out.start.copy(a.start);out.origin.copy(a.origin);out.course.copy(a.course);
+  out.velocity.lerpVectors(a.velocity,b.velocity,t);
+  out=transition(out,a,b,t);
+  // The simulation removes the round on impact. Finish its last segment
+  // at the recorded detonation, even when scrubbing at quarter speed.
+  if(b===a){
+    const hit=next.impacts?.findLast(h=>h.hostile&&h.serial===a.serial&&h.time>=a.time);
+    if(hit){
+      out.pos.lerpVectors(a.pos,hit.pos,t);
+      out.age=blend(a.age,hit.time-a.time,t);
+    }
+  }
+  return out;
 }
 function snapshot(f,m,w,flash){
   const jet={pos:f.pos.clone(),rot:f.rot.clone(),ground:f.ground,boomAge:f.boomAge};
@@ -50,7 +79,7 @@ function snapshot(f,m,w,flash){
   for(const k of continuous)jet[k]=f[k]||0;
   const op={target:m.target?.clone(),sensor:m.sensor?.clone(),lead:m.lead?.clone(),blast:m.blast?.clone(),burst:m.burst?.clone(),blastAge:m.blastAge,
     drop:m.drop&&{...m.drop},prediction:m.prediction&&{...m.prediction,point:m.prediction.point.clone()},
-    rescue:recovery(m.rescue),manualShots:m.manualShots?.map(pair),impacts:m.impacts?.slice(),
+    rescue:recovery(m.rescue),incoming:incoming(m.incoming),manualShots:m.manualShots?.map(pair),impacts:m.impacts?.slice(),
     loadout:m.loadout&&{...m.loadout},foe:pair(m.foe),tower:pair(m.tower),
     path:m.path.map(v=>v.clone()),rotation:m.rotation.clone(),ships:m.ships?.map(pair),rockets:m.rockets.map(pair),bomb:pair(m.bomb)};
   for(const k of missionValues)op[k]=m[k];
@@ -62,7 +91,7 @@ function snapshot(f,m,w,flash){
 function transition(out,a,b,t){
   if(!a)return null;
   if(!out||out.store!==a.store||out.serial!==a.serial)out=pair(a);
-  if(a.hdg!=null)Object.assign(out,{hdg:a.hdg,disabled:a.disabled,hitTime:a.hitTime,speed:a.speed});
+  if(a.hdg!=null)Object.assign(out,{hdg:a.hdg,disabled:a.disabled,hitTime:a.hitTime,speed:a.speed,servicePhase:a.servicePhase,gear:a.gear,burner:a.burner});
   const next=b&&b.serial===a.serial&&b.store===a.store&&(b.age==null||b.age>=a.age)&&a.pos.distanceToSquared(b.pos)<600*600?b:a;
   if(a.rot)out.rot.slerpQuaternions(a.rot,next.rot,t);
   out.pos.lerpVectors(a.pos,next.pos,t);
@@ -74,8 +103,8 @@ function notes(a,b){
   const j=b.jet,k=a.jet;
   const pilot=b.op.rescue,last=a.op.rescue;
   if(pilot){
-    if(!last)return 'Ejection';
-    if(pilot.status!==last.status)return pilot.status==='safe'?'Safe landing':'Pilot lost';
+    if(!last)return pilot.voluntary?'Manual ejection':'Ejection';
+    if(pilot.status!==last.status)return pilot.status==='safe'?'Safe landing':pilot.status==='cut'?(pilot.deploy<1?'Recovery skipped':'Canopy cut'):'Pilot lost';
     if(pilot.deploy>=.45&&last.deploy<.45)return 'Canopy';
     return '';
   }
@@ -83,12 +112,16 @@ function notes(a,b){
   if(b.op.loadout?.droppedAt>=0&&a.op.loadout?.droppedAt<0)return 'Tanks away';
   if(b.op.shots>a.op.shots)return b.op.id===5||b.op.air?'Launch':'Release';
   if(a.op.loadout?.reloadAt&&b.op.loadout?.reloadAt===0)return 'Reload';
+  if(a.op.incoming?.hostile&&!b.op.incoming){
+    if(b.op.dodges>a.op.dodges)return 'Dodge';
+    if(b.op.tags>a.op.tags)return 'Missile hit';
+  }
   if(b.op.burst&&(b.op.burstTime!==a.op.burstTime||!a.op.burst))return 'Miss';
   if(b.op.blastAge<a.op.blastAge&&b.op.id===5&&b.op.groundBlast)return 'Drone impact';
   if(b.op.blastAge<a.op.blastAge||b.op.impacts?.at(-1)?.time>a.jet.time)return 'Hit';
   if(b.op.incoming&&!a.op.incoming)return 'Incoming';
   if(b.op.dodges>a.op.dodges)return 'Dodge';
-  if(b.op.tags>a.op.tags)return 'Tagged';
+  if(b.op.tags>a.op.tags)return 'Missile hit';
   if(b.op.flares?.at(-1)?.time>a.jet.time)return 'Flares';
   if(j.boomAge<k.boomAge)return 'Mach 1';
   if(!k.grounded&&j.grounded)return 'Touchdown';
@@ -120,7 +153,7 @@ function recording(frames){
       prev.op.rescue?.status===m.rescue?.status&&!(prev.op.rescue?.deploy<.45&&m.rescue?.deploy>=.45)&&
       prev.op.loadout?.droppedAt===m.loadout?.droppedAt&&prev.op.loadout?.reloadAt===m.loadout?.reloadAt&&
       prev.op.air===m.air&&prev.op.manualShots?.length===m.manualShots?.length&&prev.jet.waveTime===f.waveTime&&
-      prev.op.incoming===m.incoming&&prev.op.flares===m.flares&&
+      sameIncoming(prev.op.incoming,m.incoming)&&prev.op.flares===m.flares&&
       prev.jet.skinMask===f.skinMask&&prev.jet.brakeMask===f.brakeMask&&
       flash<=prev.flash&&prev.op.shots===m.shots&&f.panels===prev.jet.panels&&f.losses===prev.jet.losses&&prev.op.blastAge<=m.blastAge&&f.grounded===prev.jet.grounded)return;
     while(n&&(n===capacity||get(0).t<t-limit)){ring[first]=undefined;first=(first+1)%capacity;n--}
@@ -163,6 +196,7 @@ function recording(frames){
     for(const k of weatherValues)w[k]=blend(a.sky[k],b.sky[k],t);
     w.sun.normalize();
     for(const k of missionValues)m[k]=a.op[k];
+    m.incoming=sampleIncoming(m.incoming,a.op.incoming,b.op,t);
     m.rescue=sampleRecovery(m.rescue,a.op.rescue,b.op.rescue,t);
     m.drop=a.op.drop;m.prediction=a.op.prediction;m.impacts=a.op.impacts;
     if(a.op.manualShots?.length){

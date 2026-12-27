@@ -4,6 +4,7 @@ import {baseContact} from './vessels.js';
 import {damageScale} from './payload.js';
 import {Quaternion} from './three.module.js';
 import {weaponResolved} from './ga-combat.js';
+import {bombMiss} from './impact-surface.js';
 import {clamp,position} from './flight.js';
 
 const {sin,cos,hypot,min,max,abs,atan2,exp,log,sqrt}=Math;
@@ -197,10 +198,8 @@ export function flyBomb(f,m,dt,ground){
   // should also complete the designation. Deck hits require actual contact.
   if(shot.result==='miss'&&vessel.base==='blue'&&baseContact(vessel,p,p,35*damageScale(shot.store))<=1)
     shot.result='hit';
-  if(shot.result==='miss'){
-    m.burst=p.clone();m.burstTime=f.time;m.burstAge=0;m.bombMiss=true;
-  }
+  if(shot.result==='miss')bombMiss(m,shot,f.time,ground);
   if(shot.result)weaponResolved(m,shot,shot.result==='hit',
-    shot.result==='hit'?(hull(m)||vessel.base==='red'?'ship':vessel.base?'hangar':'radar'):p.y>0?'terrain':'water');
+    shot.result==='hit'?(hull(m)||vessel.base==='red'?'ship':vessel.base?'hangar':'radar'):m.burstWater?'water':'terrain');
   return shot.result;
 }

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Flight} from '../dist/flight.js';
-import {presets,presetName,attach,capacity,catalog,configure,consume,coreFuel,jettison,manifest,rails,remaining,survey,weight,weaponLabel,damageScale,weaponRail} from '../dist/payload.js';
+import {presets,presetName,attach,capacity,catalog,configure,consume,coreFuel,criticalFuel,externalFuel,fuelFlow,jettison,manifest,rails,remaining,survey,weight,weaponLabel,damageScale,weaponRail} from '../dist/payload.js';
 
 const clean={inner:'empty',tip:'empty',outer:'empty'};
 const trim={inner:'tank',tip:'missile',outer:'empty'};
@@ -132,11 +132,66 @@ test('actual fuel flow is independent of frame cadence, reheat uses more and a s
       return initial-f.fuel;
     };
     const idle=fuel(1,0,0),dry=fuel(1,1,0),wet=fuel(1,1,1);
-    close(idle,3.2);close(dry,21);close(wet,86);
+    close(idle,10);close(dry,140);close(wet,320);
     assert.ok(wet>dry&&dry>idle);
     close(fuel(.5,1,1),wet*.5);
     close(fuel(0,1,1),0);
   }
+});
+
+test('Free Flight and online share a finite combat budget while scripted missions keep their endurance',()=>{
+  for(const online of [false,true]){
+    const {f}=start(clean);
+    attach(f,{id:0,online},presets.Dogfight);
+    f.burner=1;
+    consume(f,99);
+    close(f.fuel,32);assert.ok(!f.dry);
+    consume(f,1);
+    assert.ok(f.dry);assert.equal(f.fuel,0);
+    attach(f,{id:0,online},presets.Dogfight);
+    f.burner=0;f.throttle=.6;
+    consume(f,9*60);
+    close(f.fuel,132.8);assert.ok(!f.dry);
+    consume(f,30);assert.ok(f.dry);
+  }
+  close(fuelFlow(1,1,9),34.8);
+  close(fuelFlow(1,1,19),34.8);
+  close(fuelFlow(0,0,9),1);
+  const {f}=start(clean);
+  attach(f,{id:5},clean);
+  f.burner=1;consume(f,200);
+  close(f.fuel,coreFuel-200*8.6);
+  f.missionFuel=false;consume(f,1);
+  close(f.fuel,coreFuel-200*8.6-32);
+});
+
+test('half-spent tanks lose their remaining contents even below internal capacity',()=>{
+  for(const inner of ['tankLite','tank','tankXL']){
+    const {f}=start({...clean,inner});
+    const single=catalog[inner].fuel;
+    close(externalFuel(f),2*single);
+    const available=f.fuel-criticalFuel;
+    f.burner=1;consume(f,available/(2*fuelFlow(1,1)));
+    assert.ok(f.fuel<coreFuel);
+    close(externalFuel(f),single);
+    const before=f.fuel;
+    f.losses=1;consume(f,0);
+    close(f.fuel,before-single/2);close(externalFuel(f),single/2);
+    assert.equal(weight(f.loadout,f.fuel,1),catalog[inner].mass+single/2);
+    consume(f,0);close(f.fuel,before-single/2);
+    assert.ok(jettison(f));
+    close(f.fuel,before-single);close(externalFuel(f),0);
+    consume(f,0);close(f.fuel,criticalFuel+(coreFuel-criticalFuel)/2);
+  }
+});
+
+test('in-flight tank separation charges fuel on the same physics step and preserves the core reserve',()=>{
+  const {f}=start(heavy);
+  f.panels=6;f.ias=1190;f.damage=.09;
+  f.envelope(1/120);
+  assert.equal(f.losses,1);close(f.fuel,coreFuel+880);close(externalFuel(f),880);
+  f.fuel=criticalFuel;
+  assert.ok(jettison(f));close(f.fuel,criticalFuel);
 });
 
 test('external drag and inertia slow acceleration and reduce loaded roll and pitch authority',()=>{
@@ -155,16 +210,18 @@ test('external drag and inertia slow acceleration and reduce loaded roll and pit
   assert.ok(armedDrag>f.storeDrag&&armedMass>f.inertia);
 });
 
-test('damage clips tank capacity and jettison transfers the recorded release without adding any fuel',()=>{
+test('damage and jettison cost only the remaining tank fuel and record the release',()=>{
   const {f,m,fly}=start(heavy);
-  fly(1,{pitch:.23,roll:-.32});f.losses=1;consume(f,0);
-  assert.equal(f.fuel,coreFuel+880);
+  fly(1,{pitch:.23,roll:-.32});
+  const total=f.fuel,tanks=externalFuel(f);
+  f.losses=1;consume(f,0);
+  close(f.fuel,total-tanks/2);
   const drag=f.storeDrag,mass=f.inertia;
   assert.ok(jettison(f));assert.equal(m.loadout.droppedAt,f.time);
   const pose=m.loadout.dropPose;
   assert.ok(pose.pos.equals(f.pos)&&pose.rot.equals(f.rot));
   assert.deepEqual([pose.speed,pose.aoa,pose.yaw,pose.losses],[f.speed,f.aoa,f.yaw,1]);
-  assert.equal(f.fuel,coreFuel);
+  close(f.fuel,total-tanks);
   assert.equal(capacity(f.loadout,1),coreFuel);
   assert.equal(jettison(f),false);
   fly(.5,{pitch:.33});

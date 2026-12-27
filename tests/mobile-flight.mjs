@@ -6,7 +6,7 @@ import {Flight} from '../dist/flight.js';
 import {PerspectiveCamera} from '../dist/three.module.js';
 
 const noop=()=>{};
-function handset(t){
+function handset(t,api={}){
   for(const key of ['window','document','innerWidth','innerHeight']){
     const previous=Object.getOwnPropertyDescriptor(globalThis,key);
     t.after(()=>{if(previous)Object.defineProperty(globalThis,key,previous);else delete globalThis[key]});
@@ -26,9 +26,10 @@ function handset(t){
     return map.get(id);
   }
   const throttle=get('[data-act=burner]'),brake=get('[data-act=brake]'),gear=get('[data-tap=gear]');
-  throttle.dataset={act:'burner'};brake.dataset={act:'brake'};
+  const held=[throttle,brake,get('chuteBrake'),get('cutChute')];
+  held.forEach((b,i)=>b.dataset={act:['burner','brake','chuteBrake','cutChute'][i]});
   globalThis.document={getElementById:get,querySelector:get,
-    querySelectorAll:s=>[throttle,brake].filter(b=>s==='[data-act]'||b.classList.contains('active'))};
+    querySelectorAll:s=>held.filter(b=>s==='[data-act]'||b.classList.contains('active'))};
   globalThis.window=Object.assign(new EventTarget(),{setTimeout,clearTimeout,DeviceOrientationEvent:{}});
   globalThis.innerWidth=844;globalThis.innerHeight=390;
   let reads=0;
@@ -41,11 +42,98 @@ function handset(t){
   get('pause').parentElement={getBoundingClientRect:()=>({width:209,height:42})};
   const stick=get('stick');
   stick.getBoundingClientRect=()=>({left:70,top:200,width:120,height:120});
-  const input=controls({toast:noop},{touch:true,invert:true});
+  const input=controls({toast:noop,...api},{touch:true,invert:true});
   input.set(true);
   const finger=(pointerId,clientX,clientY)=>({pointerType:'touch',pointerId,currentTarget:stick,clientX,clientY,preventDefault:noop});
   return {get,input,gear,throttle,brake,stick,finger,reads:()=>reads};
 }
+
+test('a fresh hold after opening is required to cut, and normal flight keeps its bindings',t=>{
+  let sensors=0;
+  const {get,input}=handset(t,{sensor:()=>sensors++});
+  const event=(type,code,repeat=false)=>window.dispatchEvent(Object.assign(new Event(type),{code,repeat}));
+  const r={status:'descending',deploy:0};
+  event('keydown','ShiftLeft');event('keydown','KeyX');
+  assert.ok(input.poll().burner);assert.equal(sensors,1);
+  assert.equal(input.poll(r).cutChute,false);
+  event('keydown','KeyX',true);
+  r.deploy=1;
+  assert.equal(input.poll(r).cutChute,false);
+  assert.equal(get('canopyControls').hidden,false);
+  event('keyup','KeyX');event('keydown','KeyX');
+  assert.ok(input.poll(r).cutChute);assert.equal(sensors,1);
+  r.cutProgress=.37;input.poll(r);
+  assert.equal(get('cutProgress').value,37);
+  event('keyup','KeyX');assert.equal(input.poll(r).cutChute,false);
+  assert.equal(get('cutProgress').value,0);
+  for(const shift of ['ShiftLeft','ShiftRight']){
+    event('keydown',shift);const u=input.poll(r);
+    assert.ok(u.chuteBrake&&!u.burner);event('keyup',shift);
+    assert.equal(input.poll(r).chuteBrake,false);
+  }
+  event('keydown','KeyX');window.dispatchEvent(new Event('blur'));
+  assert.equal(input.poll(r).cutChute,false);
+  event('keydown','ShiftRight');input.set(false);input.set(true);
+  assert.equal(get('canopyControls').hidden,true);
+  assert.ok(!input.poll().burner);
+  event('keydown','KeyX');assert.equal(sensors,2);
+});
+
+test('both steering key pairs turn the parachute without issuing flight actions',t=>{
+  const {input}=handset(t,{weapon:()=>assert.fail('Q selected a weapon during recovery')});
+  const r={status:'descending',deploy:1};
+  const key=(type,code)=>window.dispatchEvent(Object.assign(new Event(type),{code}));
+  input.poll(r);
+  key('keydown','KeyE');key('keydown','KeyQ');
+  assert.equal(input.poll(r).ejectHeld,false);
+  for(const [code,sign] of [['ArrowLeft',-1],['ArrowRight',1],['KeyA',-1],['KeyD',1]]){
+    key('keydown',code);assert.equal(input.poll(r).slewX,sign);key('keyup',code);
+  }
+  assert.equal(input.poll().ejectHeld,false);
+});
+
+test('canopy holds work alongside the stick, cancel on lost capture, and release on landing',t=>{
+  const {input,get,stick,finger}=handset(t);
+  const r={status:'descending',deploy:1};
+  get('flight').classList.add('online');
+  assert.deepEqual(input.poll(r).bounds,{left:47,right:47,top:8,bottom:21});
+  assert.match(get('cutOutcome').textContent,/Respawn/);
+  const brake=get('chuteBrake'),cut=get('cutChute');
+  stick.onpointerdown(finger(2,190,260));brake.onpointerdown(finger(3));
+  cut.onpointerdown(finger(4));cut.onpointerup(finger(5));
+  const u=input.poll(r);
+  assert.ok(u.chuteBrake&&u.cutChute&&u.slewX===1);
+  brake.onpointercancel(finger(3));cut.onlostpointercapture(finger(4));
+  assert.ok(!input.poll(r).cutChute&&!input.poll(r).chuteBrake);
+  cut.onkeydown({code:'Enter',preventDefault:noop,stopPropagation:noop});
+  assert.ok(input.poll(r).cutChute);
+  cut.onblur();assert.ok(!input.poll(r).cutChute);
+  cut.onpointerdown(finger(6));r.status='cut';
+  assert.ok(!input.poll(r).cutChute&&get('canopyControls').hidden);
+  assert.equal(input.poll().roll,0);
+  assert.equal(input.poll().bounds.columns,172);
+});
+
+test('the controller gear button must be released before cutting and after recovery',t=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  const pad={connected:true,mapping:'standard',axes:[],buttons:[]};
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{getGamepads:()=>[pad]}});
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,'navigator',previous);else delete globalThis.navigator});
+  let gear=0;
+  const {input,get}=handset(t,{gear:()=>gear++});
+  pad.buttons[1]={pressed:true};input.poll();assert.equal(gear,1);
+  const r={status:'descending',deploy:1};
+  assert.equal(input.poll(r).cutChute,false);
+  assert.equal(get('cutChute').firstElementChild.textContent,'B');
+  pad.buttons[1].pressed=false;input.poll(r);
+  pad.buttons[1].pressed=true;pad.buttons[6]={pressed:true};
+  const u=input.poll(r);assert.ok(u.cutChute&&u.chuteBrake);
+  document.activeElement={closest:()=>true};assert.ok(!input.poll(r).cutChute);
+  document.activeElement=null;assert.ok(!input.poll(r).cutChute);
+  input.poll();assert.equal(gear,1);
+  pad.buttons[1].pressed=false;input.poll();pad.buttons[1].pressed=true;input.poll();
+  assert.equal(gear,2);
+});
 
 test('the stick and held controls each keep their original finger until release',t=>{
   const {input,throttle,stick,brake,finger}=handset(t);

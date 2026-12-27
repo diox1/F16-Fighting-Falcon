@@ -5,8 +5,26 @@ function fail(status,message){throw Object.assign(new Error(message),{status})}
 function cleanText(value){
   if(typeof value!=='string')fail(400,'Enter a message.');
   const text=value.normalize('NFC').replace(/\s+/gu,' ').trim();
-  if(!text||text.length>240||/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(text))fail(400,'Enter a message of up to 240 characters.');
+  if(text.length>240||!/[\p{L}\p{N}\p{P}\p{S}]/u.test(text)||/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(text))fail(400,'Enter a message of up to 240 characters.');
   return text;
+}
+
+// Share one rolling window between Team and Global. Keep only delivered
+// lines, so rejected retries cannot prolong a pilot's wait. A seat lasts
+// across stream reconnects and drops out of this map when the pilot leaves.
+const recent=new WeakMap();
+function spam(player,text){
+  const now=Date.now();
+  const normalized=text.normalize('NFKC').toLowerCase();
+  const key=normalized.replace(/[^\p{L}\p{N}]/gu,'')||normalized.replace(/[\p{Cf}\s]/gu,'');
+  const lines=(recent.get(player)||[]).filter(line=>now-line.at<6000);
+  // Two identical tactical calls are useful. Ignore punctuation variants
+  // and cap bursts of different lines at four every two seconds.
+  if(lines.filter(line=>line.key===key).length>=2||
+    lines.filter(line=>now-line.at<2000).length>=4)return true;
+  lines.push({key,at:now});
+  recent.set(player,lines);
+  return false;
 }
 
 // A browser identifier is distinct from a pilot's bearer credential. Neither
@@ -36,8 +54,10 @@ export function moderation({registry,auth,rooms,remove,closeRoom,write,read,json
     if(channel!=='global'&&channel!=='team')fail(400,'Choose Global or Team.');
     const team=channel==='team'?player.team:'';
     const blocked=player!==operator&&registry.blocked(text);
-    const message=registry.chat(room,player,text,blocked,channel,team);
+    const flooding=player!==operator&&!blocked&&spam(player,text);
+    const message=registry.chat(room,player,text,blocked||flooding,channel,team);
     if(blocked)fail(400,'Blocked by room moderation.');
+    if(flooding)fail(429,'Please slow down and avoid repeating messages.');
     const line=JSON.stringify({type:'chat',message})+'\n';
     for(const p of room.players.values())if(!team||p.team===team)write(p,line);
   }

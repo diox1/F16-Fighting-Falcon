@@ -3,7 +3,9 @@
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {serviceAt,airport,carrier,gearY,onDeck} from '../dist/airfields.js';
-import {pilotSkill} from '../dist/difficulty.js';
+import {difficultyTier,duelSkill,hostileTrack} from '../dist/difficulty.js';
+import {stepNpcService} from '../dist/npc-service.js';
+import {cutDelay,beaconDelay,lossDelay,cutHoldSeconds,seatSeconds,deploySeconds,fallScale,fastestFallTime,maxDescentSeconds} from '../dist/rescue-limits.js';
 import {BaseBattle} from './base-battle.mjs';
 const magazine=4,serviceSeconds=5;
 
@@ -34,7 +36,7 @@ const horizontalLimit=102400*128;
 // The user's aircraft is already scored and out of combat while the pilot
 // descends. Only the server starts or finishes a recovery timer. Clients
 // without a canopy simulation retain their original airborne life cycle.
-const beaconDelay=3,lossDelay=12,canopyLimit=50,reportWindow=3;
+const reportWindow=3;
 function launchPoint(a){
   // Stable slots in two staggered files. Even a full squadron can restart
   // together without sharing a stand or running out of catapult track.
@@ -44,8 +46,13 @@ function launchPoint(a){
     :[airport.x+12*side,airport.y+gearY,1465-row*42];
 }
 function validCanopy(r){
-  return r&&['descending','safe','lost'].includes(r.status)&&validVector(r.pos,3)&&
+  return r&&['descending','safe','lost','cut'].includes(r.status)&&validVector(r.pos,3)&&
     abs(r.pos[0])<=horizontalLimit&&abs(r.pos[2])<=horizontalLimit&&between(r.pos[1],-100,60100)&&
+    (r.brake===undefined||between(r.brake,0,1))&&(r.flare===undefined||between(r.flare,0,1))&&
+    (r.time===undefined||between(r.time,0,3600))&&(r.openAt==null||between(r.openAt,0,3600))&&
+    (r.dive===undefined||between(r.dive,0,1))&&(r.freefall===undefined||typeof r.freefall==='boolean')&&
+    (!r.freefall||(r.deploy===0&&r.openAt==null))&&
+    (r.cutting===undefined||typeof r.cutting==='boolean')&&(r.status!=='cut'||r.cutting===true)&&
     between(r.deploy,0,1)&&between(r.heading,-1000,1000)&&between(r.bank,-Math.PI,Math.PI);
 }
 // Closest point on a swept segment. Avoid skipping a canopy between two
@@ -96,6 +103,22 @@ export const scenarios={
 export const separations=[2000,4000,8000,12000,16000,24000];
 export const maxAI=25,aiRespawns=[0,3,5,10,15,30,60,120];
 const awareness=8,spawnSpeed=221;
+// A shot retains a fraction of its launch error, crossing drift and
+// unanticipated turn. Co-op pilots learn to compensate for each in turn.
+// Human opponents always use the same seeker, independent of room skill.
+const versusPilot={pointing:.07,crossing:.07,turn:1};
+const versusNpc=[
+  {pointing:.026,crossing:.022,turn:.44},
+  {pointing:.032,crossing:.030,turn:.64},
+  {pointing:.037,crossing:.034,turn:.72},
+  {pointing:.044,crossing:.038,turn:.68}
+];
+const fromNpc=[
+  {pointing:.090,crossing:.080,turn:1.16,predict:0},
+  {...versusPilot,predict:.3},
+  {pointing:.050,crossing:.060,turn:.92,predict:.45},
+  {pointing:.036,crossing:.045,turn:.84,predict:.55}
+];
 // Estimate the turn from adjacent chords of the actual flight path.
 // Measuring distance instead of packet arrival time tolerates jitter and
 // duplicate poses. A roll in place cannot deploy an effective decoy.
@@ -116,8 +139,10 @@ export class Match{
     this.match=room.match;this.ground=ground;this.time=0;
     this.actors=new Map();this.events=[];this.shots=[];this.serial=0;
     this.descending=new Set();
-    this.won=false;
-    this.skill=pilotSkill(room.difficulty);
+    this.won=false;this.paused=false;
+    this.tier=difficultyTier(room.difficulty);
+    this.skill=duelSkill(this.tier);
+    this.aiLockSeconds=2.4*this.skill.fireDelay;
     this.aiRespawn=aiRespawns.includes(room.aiRespawn)?room.aiRespawn:5;
     this.scores={blue:0,red:0};
     this.battle=room.mode==='teams'?new BaseBattle():null;
@@ -149,8 +174,9 @@ export class Match{
   }
   reset(a){
     if(!a.npc)Object.assign(a,{ammo:magazine,service:0,refills:0,base:null});
+    else Object.assign(a,{ammo:magazine,fuel:undefined,servicePhase:'',sortie:null,pitch:0});
     if(this.battle)a.bombs=2;
-    a.warning=null;a.breakAt=-Infinity;
+    a.warning=null;a.breakAt=-Infinity;a.lastIncoming=-Infinity;a.interceptor=null;
     this.descending.delete(a);
     const relaunch=!!(a.recovery&&a.life),heading=relaunch?0:a.spawn.hdg*Math.PI/180;
     Object.assign(a,{relaunch,canopy:null,protectedUntil:0,pos:relaunch?launchPoint(a):[...a.spawn.pos],
@@ -170,6 +196,9 @@ export class Match{
   }
   down(victim,attacker=null){
     if(!victim.alive||(this.battle&&this.won))return;
+    // Voluntary bailouts cost one aircraft. Only an opposing pilot can
+    // receive kill credit, and only for the first loss of this life.
+    if(attacker?.team===victim.team)attacker=null;
     victim.alive=false;victim.deaths++;victim.respawn=victim.npc?this.aiRespawn:victim.recovery?lossDelay:5;
     victim.downAt=this.time;
     victim.lock=0;victim.target=null;
@@ -186,7 +215,7 @@ export class Match{
   settle(a,status){
     this.descending.delete(a);
     a.canopy.status=status;
-    a.respawn=status==='safe'?beaconDelay:lossDelay;
+    a.respawn=status==='safe'?beaconDelay:status==='cut'?cutDelay:lossDelay;
     if(status==='safe')this.event('beacon',a.id,a.id,a.canopy.pos);
   }
   sweep(from,to,radius){
@@ -207,20 +236,39 @@ export class Match{
     const previous=old?.pos??origin,dt=old?this.time-old.updated:since;
     // Allow one aircraft-pose interval at separation, then only seat
     // momentum and canopy glide. Vertical time is compressed aloft.
-    const slack=old?6:165,lateral=old&&since-dt>4?25:100;
+    const slack=old?6:165,lateral=old&&since-dt>4?34:100;
     // An absolute lower envelope prevents a stream of tiny, individually
     // tolerated position errors from skipping a high-altitude descent.
-    const floorY=(origin[1]-165)*Math.exp(-.42*max(0,since-2))-32*min(since,2)-14*max(0,since-2);
-    const reasonable=hypot(x-origin[0],z-origin[2])<=165+min(since,3)*100+25*since&&
+    // Bound the fastest dive using sea level, even over sloping ground.
+    const fastest=fastestFallTime(origin[1]-165)-fastestFallTime(y);
+    const sink=100*fallScale(previous[1]);
+    const reasonable=hypot(x-origin[0],z-origin[2])<=165+min(since,3)*100+34*since&&
       hypot(x-previous[0],z-previous[2])<=slack+lateral*dt&&
-      y<=min(origin[1]+200,previous[1]+slack+32*dt)&&
-      y>=max(floorY,previous[1]*Math.exp(-.48*dt)-slack-19*dt);
-    if(!reasonable&&r.status==='descending')return;
+      y<=min(origin[1]+200,previous[1]+slack+(since-dt<deploySeconds?52:32)*dt)&&
+      y>=previous[1]-slack-sink*dt&&fastest<=since;
+    const cutting=r.status==='cut';
+    if(cutting&&!old)return;
+    if(!reasonable&&(r.status==='descending'||cutting)){
+      if(old)old.cutSince=null;
+      return;
+    }
+    // Count a continuous hold after seat separation or after deployment.
+    // A client cannot carry a partial hold through chute inflation.
+    const falling=since>=seatSeconds&&old?.freefall&&r.freefall;
+    const open=since>=deploySeconds&&old?.deploy>=.95&&r.deploy>=.95;
+    const held=r.cutting&&(falling||open)&&y>0;
+    const cutSince=held?(dt<=.6?old.cutSince??this.time:this.time):null;
+    const limit=old?.limit??maxDescentSeconds(origin[1]);
     a.canopy={status:'descending',pos:reasonable?r.pos:previous,heading:r.heading,
-      bank:r.bank,deploy:r.deploy,updated:this.time};
-    if(r.status==='descending'){
+      time:r.time,openAt:r.openAt,freefall:!!r.freefall,dive:r.dive??0,
+      bank:r.bank,deploy:r.deploy,brake:r.brake??0,flare:r.flare??0,updated:this.time,cutSince,limit};
+    if(cutting&&held&&this.time-cutSince>=cutHoldSeconds){
+      this.settle(a,'cut');
+      return;
+    }
+    if(r.status==='descending'||cutting){
       this.descending.add(a);
-      a.respawn=canopyLimit-since;
+      a.respawn=limit-since;
       return;
     }
     // The server's survey is the maximum of the surrounding 100 m tile.
@@ -231,6 +279,7 @@ export class Match{
     this.settle(a,safe?'safe':'lost');
   }
   state(id,b){
+    if(this.paused)return false;
     const a=this.actors.get(id);
     if(!a||!Number.isSafeInteger(b.seq)||b.seq<=0||!Number.isInteger(b.life)||
        !validVector(b.pos,3)||!validVector(b.rot,4)||!between(hypot(...b.rot),.98,1.02)||
@@ -247,6 +296,7 @@ export class Match{
     if(!a.alive){
       a.seq=b.seq;
       if(b.rescue)this.recover(a,b.rescue);
+      else if(a.canopy)a.canopy.cutSince=null;
       return true;
     }
     const travelled=dist(a.pos,b.pos);
@@ -300,17 +350,41 @@ export class Match{
       if(other.id===a.assignment){best=d;target=other;break}
       if(d<best){best=d;target=other}
     }
+    const previous=this.descending.size?[...a.pos]:null;
+    if(stepNpcService(a,dt,this.ground,target?.pos)){
+      a.lock=0;a.target=null;a.warning=null;a.breakAt=-Infinity;
+      a.rot=attitude(a.heading,a.pitch,-atan2(a.turn*a.speed,9.81));
+      if(previous)this.sweep(previous,a.pos,7);
+      if(a.servicePhase==='lost')this.down(a);
+      return;
+    }
     if(!target)return;
     const p=a.pos,q=target.pos,skill=this.skill;
     const diff=atan2(q[0]-p[0],p[2]-q[2])-a.heading;
+    // Add power to chase an opening contact, ease back as it comes
+    // into range. A head-on pass stays at cruise speed. A sprint costs
+    // fuel and makes a tight turn harder for the pursuing aircraft.
+    if(a.speed>0){
+      const forward=direction(target.rot);
+      const away=(forward[0]*(q[0]-p[0])+forward[2]*(q[2]-p[2]))/max(1,best);
+      const pursuit=clamp(away*2,0,1)*clamp((best-700)/1500,0,1);
+      const desired=clamp(target.speed+75*skill.turn,spawnSpeed,405*skill.turn);
+      const delta=spawnSpeed+(desired-spawnSpeed)*pursuit-a.speed;
+      a.burner=clamp(max((delta-12)/55,(a.speed-305)/175),0,1);
+      a.speed+=clamp(delta,-22*dt,(8+13*a.burner)*dt);
+    }
     // Experienced pilots settle on a bearing faster and wander less.
     // Even the quickest pilot has the same structural turn limit.
     const weave=.13*sin(this.time*1.15+a.spawn.pos[0])/skill.aim;
-    const limit=.38*min(1,skill.turn);
+    const limit=.38*min(1,skill.turn,spawnSpeed/max(1,a.speed));
     let turn=clamp(atan2(sin(diff),cos(diff))*1.3*skill.turn+weave,-limit,limit);
     // A radar warning produces a shallow jink. Once a missile is in
     // flight, roll back across the pursuit line after a reaction delay.
-    if(a.warning&&this.time-a.warning.time<1.15)turn=a.warning.side*.14*skill.evade;
+    if(a.warning&&this.time-a.warning.time<1.15){
+      // Commit to the shot as the sight settles. A confirmed launch
+      // still forces the full defensive break below.
+      turn+=(a.warning.side*.14*skill.evade-turn)*max(0,1-a.lock*1.6);
+    }
     if(this.time>=a.breakAt&&this.time-a.breakAt<1.45)turn=a.breakSide*limit;
     a.turn+=(turn-a.turn)*min(1,dt*4/skill.reaction);a.heading+=a.turn*dt;
     const dx=sin(a.heading),dz=-cos(a.heading),step=dt*a.speed;
@@ -320,41 +394,58 @@ export class Match{
       goal=max(goal,this.ground(p[0]+dx*ahead,p[2]+dz*ahead)+175);
     }
     const pitch=clamp(atan2(goal-p[1],max(530,best*.62)),-.37,.65);
-    const previous=this.descending.size?[...p]:null;
+    a.pitch=pitch;
     p[0]+=dx*step*cos(pitch);p[2]+=dz*step*cos(pitch);
     p[1]=max(this.ground(p[0],p[2])+135,p[1]+step*sin(pitch));
     if(previous)this.sweep(previous,p,7);
     a.rot=attitude(a.heading,pitch,-atan2(a.turn*a.speed,9.81));
   }
   track(a,dt){
-    if(!a.npc&&(!a.ammo||a.base)){a.target=null;a.lock=0;return}
+    // Reacquire during the final part of reload. This preserves the firing
+    // cadence without advertising a firm lock several seconds too early.
+    const seconds=a.npc?this.aiLockSeconds:!this.battle&&this.tier===0?.65:.85;
+    if(!a.ammo||(a.npc?a.servicePhase||a.cooldown>=seconds:a.base)){a.target=null;a.lock=0;return}
     const f=direction(a.rot);
     let target=null,best=-Infinity;
     if(this.active(a))for(const b of this.actors.values()){
       if(a.team===b.team||!this.active(b)||(a.designated&&a.designated!==b.id))continue;
       if(a.npc&&this.time<=max(a.npcReadyAt,b.npcReadyAt))continue;
       const d=dist(a.pos,b.pos);
-      if(d<80||d>(a.npc?3000:5200))continue;
+      // Only advertise a lock on an interceptor in a useful firing
+      // window. A five-kilometre head-on lock was a near-certain miss.
+      if(d<80||d>(a.npc?3000:b.npc?this.skill.playerRange:5200))continue;
       const facing=f.reduce((sum,x,i)=>sum+x*(b.pos[i]-a.pos[i]),0)/d;
       // Prefer the assigned pilot only inside the normal firing cone.
       // A missing, screened or out-of-range pilot leaves other valid shots.
       const score=facing+(a.npc&&b.id===a.assignment?.1:0);
-      if(facing<(a.npc?.91:.948)||score<=best||!this.clear(a.pos,b.pos,d))continue;
+      // A little extra room to hold an existing co-op track prevents
+      // controller jitter at the edge of the sight from restarting it.
+      const cone=a.npc?.91:b.npc&&a.target===b.id?.925:.948;
+      if(facing<cone||score<=best||!this.clear(a.pos,b.pos,d))continue;
       best=score;target=b;
     }
     if(a.target!==target?.id)a.lock=0;
     a.target=target?.id??null;
     if(!target)return;
-    if(a.npc)dt=min(dt,this.time-max(a.npcReadyAt,target.npcReadyAt));
+    if(a.npc)dt=min(dt,seconds-a.cooldown,this.time-max(a.npcReadyAt,target.npcReadyAt));
     const before=a.lock;
-    // Difficulty changes time to commit, never seeker geometry, line of
-    // sight, the initial protected interval or the flight of a missile.
-    a.lock=min(1,a.lock+dt/(a.npc?2.4*this.skill.fireDelay:.85));
+    // A wingman waits for the previous attack on this pilot to clear.
+    // Keep the pending radar contact below the tracking alarm threshold.
+    if(a.npc){
+      const lead=target.interceptor;
+      if(this.time-target.lastIncoming<1.8*this.skill.fireDelay||
+         lead&&lead!==a&&lead.alive&&lead.target===target.id&&lead.lock>.3){
+        a.lock=min(.3,a.lock+dt/seconds);return;
+      }
+      if(a.lock+dt/seconds>.3)target.interceptor=a;
+    }
+    a.lock=min(1,a.lock+dt/seconds);
     if(target.npc&&before<.4&&a.lock>=.4&&(!target.warning||this.time-target.warning.time>4))
       target.warning={time:this.time,side:Math.sign(target.turn)||1};
     if(a.npc&&a.lock===1&&!a.cooldown)this.fire(a.id,target.id,a.life);
   }
   fire(id,to,life,pose){
+    if(this.paused)return false;
     const a=this.actors.get(id),b=this.actors.get(to);
     if(this.battle&&(to==='base:bomb'||to==='base:missile')){
       // A single network interval can shift a release by half the deck's
@@ -366,22 +457,25 @@ export class Match{
     }
     if(this.won||!this.active(a)||!this.active(b)||a.team===b.team||life!==a.life||
       a.target!==to||a.lock<1||a.cooldown>0)return false;
-    if(a.npc&&this.time<=max(a.npcReadyAt,b.npcReadyAt))return false;
+    if(a.npc&&(a.servicePhase||this.time<=max(a.npcReadyAt,b.npcReadyAt)))return false;
     if(!a.npc)this.track(a,0);
-    if(a.target!==to)return false;
-    if(!a.npc){
-      if(!a.ammo||a.base)return false;
-      a.ammo--;
-    }
+    if(a.target!==to||!a.ammo||a.base)return false;
+    a.ammo--;
     a.cooldown=a.npc?6*this.skill.fireDelay:3;a.lock=0;
     const range=dist(a.pos,b.pos),duration=clamp(range/1550,1.15,3.4);
     const axis=unit(b.pos.map((x,i)=>x-a.pos[i]));
-    const lead=across(direction(a.rot),axis).map(x=>x*range);
-    if(b.npc&&this.time-b.breakAt>1.45){
+    const course=direction(b.rot);
+    const seeker=a.npc?fromNpc[this.tier]:b.npc?versusNpc[this.tier]:versusPilot;
+    // Experienced pilots anticipate steady transverse motion at launch.
+    // A change of course after launch can still defeat that prediction.
+    const predicted=(seeker.predict??0)*duration*b.speed;
+    const lead=across(direction(a.rot).map((x,i)=>x*range+course[i]*predicted),axis);
+    if(b.npc&&!b.servicePhase&&this.time-b.breakAt>1.45){
       b.breakAt=this.time+.42*this.skill.reaction;b.breakSide=-(Math.sign(b.turn)||1);
     }
-    this.shots.push({id:++this.serial,from:id,to,life:b.life,origin:[...a.pos],pos:[...a.pos],rot:[...a.rot],
-      mark:[...b.pos],course:direction(b.rot),axis,lead,sample:[...b.pos],decoy:[0,0,0],duration,age:0});
+    if(a.npc)b.lastIncoming=this.time;
+    this.shots.push({id:++this.serial,from:id,to,life:b.life,origin:[...a.pos],pos:[...a.pos],rot:[...a.rot],seeker,
+      mark:[...b.pos],course,axis,lead,sample:[...b.pos],decoy:[0,0,0],duration,age:0});
     this.event('fire',id,to,a.pos);
     return true;
   }
@@ -395,19 +489,21 @@ export class Match{
     breakTurn(s,b,offset);
     // Guidance corrects most initial pointing error, but cannot fully
     // chase a crossing target or a sudden departure from its launch track.
-    const aim=b.pos.map((x,i)=>x+.07*(t*s.lead[i]-crossing[i])-.48*offset[i]-.6*s.decoy[i]);
+    const {pointing,crossing:drift,turn}=s.seeker??versusPilot;
+    const aim=b.pos.map((x,i)=>x+pointing*t*s.lead[i]-drift*crossing[i]-turn*(.48*offset[i]+.6*s.decoy[i]));
     const p=s.origin.map((x,i)=>x+(aim[i]-x)*t);
     const [dx,dy,dz]=p.map((x,i)=>x-s.pos[i]);
     this.sweep(s.pos,p,5);
     s.rot=attitude(atan2(dx,-dz),atan2(dy,hypot(dx,dz)));s.pos=p;
-    const blocked=p[1]<=this.ground(p[0],p[2]);
+    const floor=max(0,this.ground(p[0],p[2])),blocked=p[1]<=floor;
     if(t<1&&!blocked)return true;
+    if(blocked)p[1]=floor;
     if(!blocked&&dist(p,b.pos)<16)this.down(b,this.actors.get(s.from));
     else this.event('miss',s.from,b.id,p);
     return false;
   }
   step(dt){
-    if(this.battle&&this.won)return;
+    if(this.paused||this.battle&&this.won)return;
     this.time+=dt;
     for(const a of this.actors.values()){
       if(!a.alive){
@@ -415,7 +511,7 @@ export class Match{
         if(this.descending.has(a)){
           // Keep one absolute expiry. No amount of incoming traffic can
           // extend the glide or skip the loss delay at a tick boundary.
-          a.respawn=max(0,canopyLimit-(this.time-a.downAt));
+          a.respawn=max(0,a.canopy.limit-(this.time-a.downAt));
           if(!a.respawn)this.settle(a,'lost');
           continue;
         }
@@ -438,13 +534,17 @@ export class Match{
   frame(){
     const actors=Array.from(this.actors.values(),a=>({
       id:a.id,name:a.name,team:a.team,npc:a.npc,pos:rounded(a.pos,a.relaunch?100:10),rot:rounded(a.rot,10000),
-      speed:a.speed,burner:sec(a.burner),gear:sec(a.gear),alive:a.alive,life:a.life,
-      respawn:sec(a.respawn),target:a.target,lock:floor(a.lock*100)/100,
+      speed:a.npc?sec(a.speed):a.speed,burner:sec(a.burner),gear:sec(a.gear),alive:a.alive,life:a.life,
+      respawn:sec(a.respawn),target:a.target,
+      lock:floor((a.npc?hostileTrack(a.lock,this.aiLockSeconds):a.lock)*100)/100,
       cooldown:Math.ceil(a.cooldown*100)/100,kills:a.kills,deaths:a.deaths,
       ...(!a.npc&&{ammo:a.ammo,service:floor(a.service*10)/10,refills:a.refills}),
       ...(a.relaunch&&{relaunch:true}),
       ...(a.canopy&&{rescue:{status:a.canopy.status,pos:rounded(a.canopy.pos),heading:sec(a.canopy.heading),
-        bank:sec(a.canopy.bank),deploy:sec(a.canopy.deploy)}})
+        bank:sec(a.canopy.bank),deploy:sec(a.canopy.deploy),brake:sec(a.canopy.brake),flare:sec(a.canopy.flare),
+        ...(a.canopy.time!=null&&{time:sec(a.canopy.time),freefall:a.canopy.freefall,dive:sec(a.canopy.dive),
+          openAt:a.canopy.openAt==null?null:sec(a.canopy.openAt)})}}),
+      ...(a.npc&&a.alive&&a.servicePhase&&{servicePhase:a.servicePhase})
     }));
     const shots=this.shots.map(s=>({id:s.id,from:s.from,to:s.to,pos:rounded(s.pos),rot:rounded(s.rot,10000)}));
     return {match:this.match,time:this.time,actors,shots,events:this.events,scores:this.scores,

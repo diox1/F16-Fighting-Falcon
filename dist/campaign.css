@@ -52,9 +52,44 @@
 #readyFlight .bevel{margin:1.2em 0 .4em;width:min(100%,380px)}
 #readyFlight .entryClock{font:600 1em Raj,sans-serif;color:#d8e0ec;letter-spacing:.045em}
 body:has(#shade.handoff:not([hidden])) #flight{visibility:hidden}
-#flight.recovering>:not(.flightbar,#touch,.battleResult),#flight.recovering .flightbar button:not(#pause),
+#flight.recovering>:not(.flightbar,#touch,.battleResult,#canopyControls),#flight.recovering .flightbar button:not(#pause),
 #flight.recovering #touch>:not(#stick),#flight.imaging #touch>:not(#stick),#flight.imaging #fuelReadout{display:none!important}
 body.touchDevice #flight:is(.recovering,.imaging) #stick{display:grid!important}
+/* Align with the approach panel in rescue-hud.js. Leave room for the left
+   thumb on narrow screens by stacking the two holds beside the stick. */
+#flight #canopyControls{
+  --edge-gap:clamp(10px,3.3vmin,40px);
+  position:absolute;right:max(var(--edge-gap),var(--right,0px));bottom:max(var(--edge-gap),var(--bottom,0px));
+  width:clamp(241px,min(24.1vw,37.7vh),441px);
+  display:grid;grid-template-columns:1fr 1fr;gap:6px;
+}
+#flight #canopyControls button{
+  --cue:#96ffc9;
+  height:54px;gap:.34em;padding:0 3px;
+  color:var(--cue);background:#061623eb;border:1px solid #96ffc95e;border-radius:3px;
+  font:700 clamp(15px,1.23vw,21px)/1 Cond,sans-serif;
+  letter-spacing:.018em;text-transform:uppercase;touch-action:none;
+}
+#flight #canopyControls #cutChute{--cue:#ffb895;border-color:#ffb89566}
+#flight #canopyControls button:is(:hover,:focus-visible){border-color:var(--cue)}
+#flight #canopyControls button[aria-pressed=true]{background:#123640fa;border-color:var(--cue);box-shadow:inset 0 0 0 1px var(--cue)}
+#flight #canopyControls #cutChute[aria-pressed=true]{background:#4b2119fa}
+#canopyControls kbd{font-size:.77em;padding:4px;min-width:1.75em;text-transform:none}
+#canopyControls small{display:block;color:#e4f1fa;font:600 .82em/1.2 Raj,sans-serif;text-transform:none;letter-spacing:0;margin-top:2px;white-space:nowrap}
+#canopyControls progress{
+  grid-area:1/2;align-self:end;width:100%;min-width:0;height:4px;pointer-events:none;
+  z-index:1;border:0;background:#ffb89540;appearance:none;accent-color:#ff985f;
+}
+#canopyControls #cutChute{grid-area:1/2}
+#canopyControls progress::-webkit-progress-bar{background:transparent}
+#canopyControls progress::-webkit-progress-value{background:#ff985f}
+#canopyControls progress::-moz-progress-bar{background:#ff985f}
+body.touchDevice #canopyControls:not(.gamepad) kbd{display:none}
+@media(max-width:499px){
+  body.touchDevice #flight.recovering #stick{left:var(--left);bottom:var(--bottom);width:min(114px,var(--stick));height:min(114px,var(--stick))}
+  body.touchDevice #flight #canopyControls{grid-template-columns:1fr;width:min(43vw,150px)}
+  body.touchDevice #flight #canopyControls :is(#cutChute,progress){grid-area:2/1}
+}
 #flight.imaging #flightKit button:not(#weapon),#flight.imaging #look{display:none!important}
 @media(max-aspect-ratio:9/10){
  #shade.dispatch .roster{width:100%;align-self:stretch}
@@ -76,3 +111,17 @@ body.touchDevice #flight:is(.recovering,.imaging) #stick{display:grid!important}
  #content #readyFlight p{font-size:16px}
  #readyFlight .bevel{font-size:19px;min-height:40px;margin-top:.65em}
 }
+
+#ejectHold{
+  position:absolute;left:50%;bottom:23%;transform:translateX(-50%);
+  z-index:9;pointer-events:none;width:min(86vw,294px);box-sizing:border-box;
+  padding:11px 15px 13px;letter-spacing:.04em;color:#ffbc85;background:#07131cef;
+  font:700 16px Cond,sans-serif;clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);
+}
+#ejectHold:not([hidden]){display:flex;align-items:center;justify-content:space-between}
+#ejectHold strong{text-transform:uppercase}
+#ejectHold span{font-size:14px;color:#e8eff5}
+#ejectHold progress{appearance:none;position:absolute;bottom:0;left:0;width:100%;height:4px;border:none;background:#465568}
+#ejectHold progress::-webkit-progress-bar{background:transparent}
+#ejectHold progress::-webkit-progress-value{background:#ff995d}
+#ejectHold progress::-moz-progress-bar{background:#ff995d}

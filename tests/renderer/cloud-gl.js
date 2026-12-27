@@ -1,16 +1,6 @@
-// Read the same shader as the flight renderer without importing or executing
-// the module. Fail clearly if a change to the source invalidates the trial.
-async function cloudShader(){
-  const response=await fetch('/dist/atmosphere.js');
-  if(!response.ok)throw Error('Cloud shader source unavailable ('+response.status+')');
-  const source=await response.text();
-  function section(marker){
-    const start=source.indexOf(marker);
-    const end=source.indexOf('`;',start+marker.length);
-    if(start<0||end<0)throw Error('Missing shader section '+marker);
-    return source.slice(start+marker.length,end);
-  }
-  const shader=section('const common=`')+section('const clouds=common+`');
+// Use the final composed source, including the shared weather functions.
+import {clouds as shader} from '../../dist/atmosphere.js';
+function cloudShader(){
   const cutoff='float raw=readDepth(vUv);';
   if(!shader.includes(cutoff))throw Error('Cloud depth expression changed');
   return `#version 300 es
@@ -31,7 +21,7 @@ void main(){
 }`;
 
 export async function create(width,height,volume,timers=true,transform=source=>source){
-  const fragment=transform(await cloudShader());
+  const fragment=transform(cloudShader());
   const canvas=document.createElement('canvas');
   canvas.width=canvas.height=1;
   const gl=canvas.getContext('webgl2',{
@@ -67,7 +57,7 @@ export async function create(width,height,volume,timers=true,transform=source=>s
     const location=key=>gl.getUniformLocation(program,key);
     const matrix=location('rayMatrix');
     const vectors=['eye','sun','sunlight','haze','ambient'];
-    const floats=['clock','storm','deckStorm','cloud','base','gold','flash','frameOffset','steps'];
+    const floats=['clock','storm','deckStorm','cloud','base','gold','flash','frameOffset','steps','variable'];
     const vectorLocations=vectors.map(location),floatLocations=floats.map(location);
 
     gl.bindTexture(gl.TEXTURE_2D,color);
@@ -101,7 +91,7 @@ export async function create(width,height,volume,timers=true,transform=source=>s
     function draw(frame){
       gl.uniformMatrix4fv(matrix,false,frame.rayMatrix);
       for(let i=0;i<vectors.length;i++)gl.uniform3fv(vectorLocations[i],frame[vectors[i]]);
-      for(let i=0;i<floats.length;i++)gl.uniform1f(floatLocations[i],frame[floats[i]]);
+      for(let i=0;i<floats.length;i++)gl.uniform1f(floatLocations[i],frame[floats[i]]??0);
       const query=available.pop();
       if(query)gl.beginQuery(timer.TIME_ELAPSED_EXT,query);
       gl.drawArrays(gl.TRIANGLES,0,3);

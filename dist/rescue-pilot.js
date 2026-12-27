@@ -1,0 +1,474 @@
+// Positions are local to the recovery rig. The canopy uses the same four
+// hard points as the articulated figure so the lines cannot leave its hands.
+import * as T from './three.module.js';
+import {createPlume} from './seat-plume.js';
+import {seatSeconds,ignitionSeconds,burnoutSeconds} from './rescue-limits.js';
+import {ejectionSeat} from './rescue-seat.js';
+const {sin,cos,sqrt,max,min,abs,PI}=Math;
+const tau=PI*2, sides=[-1,1];
+const vec=(...p)=>new T.Vector3(...p);
+const sat=x=>max(0,min(1,x));
+const smooth=x=>(x=sat(x),x*x*(3-2*x));
+const pairs=()=>[vec(),vec()];
+
+// One skinned draw, with separate responses for the nylon, painted shell,
+// visor, rubber seals and buckles. The seat can be culled after separation.
+const suit=0x626a4f,nylon=0x555e44,web=0x303629,knot=0x867f58,olive=0x48503c,
+  rubber=0x202322,slate=0x434948,steel=0x999f9d,white=0xe1e0ce,ivory=0xa4a9a1,
+  brass=0xb29559,amber=0xe9a92f,red=0xb33725,black=0x14191a;
+const textile=[.86,.01],leather=[.59,.05],iron=[.34,.61],shell=[.33,.14],glass=[.115,.68];
+const pow=(x,k)=>Math.sign(x)*abs(x)**k;
+function material(){
+  const mat=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide});
+  mat.userData.burn={value:0};
+  mat.customProgramCacheKey=()=>'rescue-suit';
+  mat.onBeforeCompile=s=>{
+    s.uniforms.seatBurn=mat.userData.burn;
+    s.vertexShader='attribute vec2 finish; varying vec2 reflectance; varying float bounce; uniform float seatBurn;\n'+s.vertexShader
+      .replace('#include <color_vertex>','#include <color_vertex>\n reflectance=finish;')
+      .replace('#include <project_vertex>',`
+        #include <project_vertex>
+        // Warm reflected light from the nearer exhaust, evaluated on
+        // articulated vertices during the launch without a scene light.
+        bounce=0.;
+        if(seatBurn>0.){
+          vec3 toward=vec3(.135*sign(transformed.x),.36,-.074)-transformed;
+          float d2=dot(toward,toward)+.001;
+          float incidence=dot(normalize(transformedNormal),mat3(modelViewMatrix)*toward)*inversesqrt(d2);
+          bounce=seatBurn*(.19+max(0.,incidence))/(.52+11.*d2);
+        }
+      `);
+    s.fragmentShader='varying vec2 reflectance; varying float bounce;\n'+s.fragmentShader
+      .replace('#include <roughnessmap_fragment>','float roughnessFactor=reflectance.x;')
+      .replace('#include <metalnessmap_fragment>','float metalnessFactor=reflectance.y;')
+      .replace('#include <opaque_fragment>',`
+        vec3 view=normalize(vViewPosition);
+        float rim=1.-clamp(dot(normal,view),0.,1.);
+        rim*=rim;
+        // Soft sky glints keep the hardware legible against the ground.
+        outgoingLight+=vec3(.61,.79,1.)*(rim*(.028+.084*reflectance.y)+.12*diffuseColor.rgb);
+        outgoingLight+=bounce*vec3(1.,.38,.09)*(.13+.43*reflectance.y+1.7*diffuseColor.rgb);
+        // Curved smoked visor. The sky reflection follows the pilot's head.
+        if(reflectance.x<.15){
+          vec3 ray=inverseTransformDirection(reflect(-view,normal),viewMatrix);
+          float sky=smoothstep(-.07,.19,ray.y);
+          vec3 tint=mix(vec3(.032,.059,.084),vec3(.20,.13,.064),sky);
+          outgoingLight+=tint*(.07+.18*sky+rim+.21*exp(-14.*abs(ray.y-.04)));
+        }
+        #include <opaque_fragment>
+      `);
+  };
+  return mat;
+}
+
+function tailor(){
+  const p=[],rgb=[],idx=[],finish=[],bones=[],joint=[],weights=[];
+  const c=new T.Color();
+  let bone=0,mixed=0,blend=0;
+  function part(name){
+    const b=new T.Bone();b.name=name;
+    mixed=bone=bones.push(b)-1;blend=0;
+    return b;
+  }
+  function vertex(x,y,z,gain,mat){
+    p.push(x,y,z);rgb.push(c.r*gain,c.g*gain,c.b*gain);
+    finish.push(...mat);
+    if(bones.length){
+      joint.push(bone,mixed,0,0);
+      weights.push(1-blend,blend,0,0);
+    }
+  }
+  function surface(color,mat,n,rows,point,wrap=true){
+    c.setHex(color);
+    for(let i=0;i<rows;i++){
+      for(let k=0;k<n;k++){
+        const j=p.length/3,h=!k?j+n-1:j-1;
+        point(i,k,k/(wrap?n:n-1),mat);
+        if(i&&(wrap||k))idx.push(h-n,h,j,j,j-n,h-n);
+      }
+    }
+  }
+  // Transverse patterns, with pinched fabric where a web or cuff bears
+  // against the garment. Rows are [height, halfWidth, halfDepth, z, x, profile].
+  function loft(color,rows,n=12,mat=textile,crease=0){
+    surface(color,mat,n,rows.length,(i,k,u)=>{
+      const [y,w,d,z=0,x=0,e=.86]=rows[i],a=u*tau;
+      const fold=crease*min(1,w*100,d*100)*(.61*sin(127*y+3*sin(2*a))+.41*cos(192*y-3*cos(3*a)));
+      const gain=.95+.225*fold+.042*cos(4*a+i)+(i===0||i===rows.length-1?-.31:0);
+      vertex(x+(w+.005*fold)*pow(sin(a),e),y,z+(d+.004*fold)*pow(cos(a),e),gain,mat);
+    });
+  }
+  function pad(col,x,y,z,w,h,d,mat=textile){
+    const rows=[];
+    for(const [y1,f] of [[-1,.01],[-.98,.86],[-.74,1],[.75,1],[.98,.86],[1,.01]])
+      rows.push([y+h*y1*.5,w*f*.5,d*f*.5,z,x,.31]);
+    loft(col,rows,8,mat);
+  }
+  // Continuous sweeps around guide curves. Carry the local transverse
+  // frame around each bend to avoid rolling a flat strap upside down.
+  function tube(col,path,radius,mat=leather,n=7,axis,ratio=1){
+    const points=path.map(a=>vec(...a)),dir=vec(),side=axis?vec(...axis):vec(1,0,0),cross=vec();
+    surface(col,mat,n,path.length,(i,k,u)=>{
+      const a=u*tau,q=points[i];
+      if(!k){
+        dir.subVectors(points[min(i+1,path.length-1)],points[max(0,i-1)]).normalize();
+        if(abs(side.dot(dir))>.995)abs(dir.y)>.95?side.set(1,0,0):side.set(0,1,0);
+        cross.crossVectors(dir,side).normalize();
+        side.crossVectors(cross,dir).normalize();
+      }
+      const r=typeof radius==='function'?radius(i):radius;
+      const x=cos(a)*r,y=sin(a)*r*ratio;
+      vertex(q.x+x*side.x+y*cross.x,q.y+x*side.y+y*cross.y,q.z+x*side.z+y*cross.z,
+        ratio<.45?.74+.29*abs(sin(a)):1,mat);
+    });
+  }
+  const strap=(col,path,w,axis)=>tube(col,path,w/2,textile,8,axis,.14);
+  function disc(col,x,y,z,w,h,mat=iron){
+    const a=[x,y,z],b=[x,y,z+h*.1],d=[x,y,z+h*.88],e=[x,y,z+h];
+    tube(col,[a,b,d,e],i=>i===3?.00005:w*(i?.98:.91),mat,12);
+  }
+  function mesh(name){
+    const g=new T.BufferGeometry();
+    for(const [label,a,size] of [['position',p,3],['color',rgb,3],['finish',finish,2]])
+      g.setAttribute(label,new T.Float32BufferAttribute(a,size));
+    g.setIndex(idx);g.computeVertexNormals();
+    let result;
+    if(bones.length){
+      g.setAttribute('skinIndex',new T.Uint16BufferAttribute(joint,4));
+      g.setAttribute('skinWeight',new T.Float32BufferAttribute(weights,4));
+      result=new T.SkinnedMesh(g,material());
+      result.add(...bones);
+      result.bind(new T.Skeleton(bones));
+    }else result=new T.Mesh(g,material());
+    result.name=name;result.frustumCulled=false;
+    return result;
+  }
+  return {part,loft,pad,tube,strap,disc,surface,vertex,mesh,
+    mix(other,w){mixed=bones.indexOf(other);blend=w}};
+}
+
+// Keep pack, life preserver and riser anchors together as the torso banks.
+function vest(g){
+  const {loft,pad,strap,disc,tube}=g;
+  const chest=g.part('Survival vest');
+  loft(suit,[[.812,.008,.008],[.82,.135,.108],[.883,.194,.144],[.938,.199,.146],
+    [.989,.179,.132],[1.018,.165,.127],[1.06,.18,.138],[1.087,.174,.134],[1.116,.186,.141],
+    [1.18,.182,.135],[1.307,.212,.153],[1.372,.226,.15],[1.423,.232,.132],
+    [1.461,.205,.121],[1.489,.114,.105],[1.491,.015,.011]],18,textile,.77);
+  loft(web,[[.971,.173,.124],[.978,.191,.147],[1.027,.184,.143],[1.029,.16,.121]],18);
+  loft(rubber,[[1.455,.139,.129],[1.478,.131,.119],[1.53,.111,.117],[1.59,.104,.108],[1.597,.01,.01]],16,leather);
+  // Center zip and map pocket stay underneath the Y harness.
+  strap(web,[[0,1.155,-.154],[0,1.315,-.161],[0,1.415,-.155],[0,1.48,-.128]],.021);
+  strap(knot,[[0,1.155,-.156],[0,1.315,-.163],[0,1.415,-.157],[0,1.48,-.13]],.005);
+  pad(brass,0,1.4,-.159,.015,.036,.006,iron);
+  pad(olive,.062,1.316,-.148,.084,.127,.025);
+  pad(web,.062,1.351,-.16,.081,.032,.005);
+  pad(0xc5b781,.061,1.351,-.164,.053,.007,.003);
+  // Survival pack with an overlapping flap and compressing cinches.
+  pad(web,0,1.247,.177,.362,.484,.158);
+  pad(olive,0,1.243,.237,.329,.388,.093);
+  pad(0x787b57,0,1.321,.259,.331,.183,.076);
+  pad(web,0,1.261,.294,.305,.019,.014);
+  pad(rubber,0,1.35,.299,.136,.05,.007);
+  pad(white,0,1.354,.303,.096,.017,.004);
+  pad(amber,0,1.336,.304,.062,.005,.003);
+  for(const s of sides){
+    const x=s*.122;
+    strap(web,[[x,1.447,.23],[x,1.403,.292],[x,1.369,.30],[x,1.264,.302],
+      [x,1.211,.289],[x,1.105,.284],[x,1.047,.246],[x,1.034,.177]],.033);
+    pad(slate,x,1.18,.29,.048,.058,.023,leather);
+    pad(knot,x,1.18,.303,.026,.038,.008);
+    strap(web,[[x,1.102,.252],[x,1.046,.226],[.144*s,1.008,.137],
+      [.156*s,.973,.109],[.101*s,.894,.132],[.059*s,.849,.11]],.049);
+    tube(rubber,[[.153*s,1.086,.25],[.166*s,1.154,.266],[.169*s,1.276,.275],
+      [.165*s,1.37,.281],[.152*s,1.404,.269],[.132*s,1.423,.232]],.005,leather);
+    // Inflatable collar, load-bearing harness, adjuster and belt pouch.
+    tube(0x7b805a,[[.1*s,1.442,.125],[.143*s,1.485,.066],[.157*s,1.49,-.055],
+      [.146*s,1.425,-.12],[.131*s,1.346,-.147],[.125*s,1.29,-.145],
+      [.123*s,1.272,-.135]],i=>i===6?.008:.054,textile,10);
+    const route=[[.139*s,1.076,.207],[.155*s,1.417,.182],[.161*s,1.515,.112],
+      [.16*s,1.543,.03],[.16*s,1.534,-.069],[.154*s,1.461,-.166],
+      [.126*s,1.338,-.201],[.095*s,1.221,-.164],[.027*s,1.139,-.159]];
+    strap(web,route,.062);
+    strap(knot,route.slice(5).map(([x,y,z])=>[x,y,z-.007]),.032);
+    pad(steel,.135*s,1.376,-.199,.066,.04,.022,iron);
+    pad(web,.17*s,1.47,.135,.075,.076,.067);
+    pad(olive,.124*s,1.232,-.131,.088,.167,.065);
+    strap(web,[[.173*s,1.136,-.099],[.177*s,1.158,-.144],[.151*s,1.251,-.173],[.137*s,1.334,-.181]],.029);
+    pad(web,.135*s,1.376,-.211,.038,.028,.005);
+    pad(steel,.166*s,1.482,-.136,.056,.05,.039,iron);
+    disc(rubber,.166*s,1.483,-.154,.014,-.009);
+    strap(web,[[0,1.129,-.163],[s*.105,1.063,-.16],[s*.162,.981,-.121],
+      [s*.155,.911,-.109],[s*.128,.85,-.088]],.051);
+    pad(nylon,.167*s,1.053,-.062,.092,.149,.18);
+    pad(olive,.17*s,1.095,-.144,.087,.064,.036);
+    disc(brass,.17*s,1.079,-.164,.007,-.004);
+  }
+  pad(web,0,1.146,-.155,.122,.089,.022,leather);
+  disc(steel,0,1.146,-.16,.042,-.025);
+  disc(slate,0,1.146,-.183,.029,-.008);
+  pad(brass,0,1.146,-.191,.019,.046,.005,iron);
+  pad(rubber,-.143,1.175,-.143,.079,.105,.048,leather);
+  disc(steel,-.143,1.185,-.163,.028,-.02);
+  strap(red,[[.134,1.273,-.162],[.157,1.26,-.187],[.163,1.194,-.177],[.153,1.188,-.168]],.028);
+  disc(brass,.152,1.259,-.185,.006,-.003);
+  return chest;
+}
+
+function helmet(g,chest){
+  const {loft,pad,disc,tube,strap,surface,vertex}=g;
+  const head=g.part('Helmet');
+  loft(ivory,[[1.549,.008,.008],[1.551,.089,.091,.01],[1.571,.112,.112,.01],
+    [1.611,.125,.128,.015],[1.684,.136,.154,.009],[1.739,.13,.15,.006],
+    [1.774,.111,.132,.007],[1.806,.078,.091,.009],[1.821,.047,.054,.008],
+    [1.828,.001,.001,.008]],24,shell);
+  // Opaque curved visor, rubber surround and painted brow.
+  function lens(col,w,d,lo,hi,finish){
+    surface(col,finish,23,7,(i,k,u)=>{
+      const a=2.52*(u-.5),v=i/6,curve=sin(v*PI),side=sin(a)**2;
+      const y=lo+(hi-lo)*v+.019*side*(1-1.5*v)+.016*(1-v)*Math.exp(-a*a*25);
+      vertex((w+.006*curve)*sin(a),y,-.011-(d+.013*curve)*cos(a),
+        .65+v*.55+.1*sin(4*a),finish);
+    },false);
+  }
+  lens(rubber,.14,.168,1.617,1.751,leather);
+  lens(0x283d50,.141,.172,1.628,1.733,glass);
+  lens(0xc4c7b9,.14,.158,1.734,1.755,shell);
+  for(const s of sides){
+    pad(rubber,.128*s,1.632,.004,.043,.119,.126,leather);
+    pad(slate,.141*s,1.644,.006,.031,.11,.116,shell);
+    pad(steel,.146*s,1.688,-.038,.027,.038,.071,iron);
+    strap(rubber,[[.134*s,1.68,-.054],[.142*s,1.697,-.028],[.136*s,1.716,.019]],.026,[0,1,0]);
+    strap(white,[[.056*s,1.666,.157],[.056*s,1.726,.155],[.056*s,1.763,.137],
+      [.052*s,1.795,.109],[.05*s,1.816,.067],[.05*s,1.822,.015]],.026);
+    strap(olive,[[.151*s,1.61,.025],[.147*s,1.609,-.059],[.114*s,1.595,-.107],
+      [.052*s,1.59,-.155]],.029,[0,1,0]);
+    pad(steel,.109*s,1.593,-.119,.028,.034,.019,iron);
+  }
+  pad(slate,0,1.652,.15,.084,.031,.009,leather);
+  pad(white,0,1.653,.156,.065,.01,.004);
+  loft(0x414946,[[1.534,.001,.001,-.118],[1.542,.043,.042,-.133],
+    [1.564,.064,.05,-.144],[1.601,.068,.046,-.151],
+    [1.636,.043,.029,-.166],[1.658,.019,.018,-.174],[1.66,.001,.001,-.17]],14,leather);
+  disc(rubber,0,1.59,-.194,.027,-.014);
+  disc(slate,0,1.59,-.207,.018,-.004);
+  // The corrugated oxygen hose interpolates between the helmet and chest
+  // bones, keeping the connection seated when the pilot looks into a turn.
+  const start=vec(-.012,1.564,-.176),end=vec(-.143,1.185,-.168);
+  const path=new T.CatmullRomCurve3([start,vec(-.02,1.522,-.218),
+    vec(-.047,1.392,-.25),vec(-.085,1.25,-.229),vec(-.134,1.18,-.199),end]).getPoints(56);
+  tube(rubber,path.map(v=>v.toArray()),i=>{
+    g.mix(chest,smooth(i/56));
+    return i%2?.015:.02;
+  },leather,9);
+  g.mix(chest,0);
+  return head;
+}
+
+function limbs(g,s){
+  const {part,loft,tube,pad,strap}=g,side=s<0?'Left ':'Right ';
+  const thigh=part(side+'thigh');
+  loft(suit,[[.086,.01,.01],[.069,.077,.078],[.016,.091,.108],
+    [-.048,.095,.114],[-.082,.089,.105],[-.12,.093,.105],[-.178,.099,.115],
+    [-.241,.088,.102],[-.293,.091,.101],[-.323,.079,.089],[-.341,.083,.093],
+    [-.387,.073,.076],[-.439,.066,.065],[-.466,.011,.01]],13,textile,.86);
+  loft(web,[[-.061,.09,.108],[-.067,.098,.116],[-.115,.096,.113],[-.118,.089,.103]],14);
+  pad(olive,.084*s,-.231,-.02,.068,.185,.143);
+  pad(0x787c5b,.11*s,-.178,-.02,.032,.066,.137);
+  strap(knot,[[.122*s,-.185,-.044],[.117*s,-.221,-.044],[.114*s,-.289,-.044]],.018,[0,0,1]);
+  const shin=part(side+'shin');
+  loft(nylon,[[.073,.004,.004],[.057,.058,.067],[.01,.076,.084],
+    [-.048,.072,.078],[-.067,.067,.075],[-.109,.071,.084,.012],[-.149,.073,.077,.011],
+    [-.173,.068,.072,.011],[-.204,.067,.071],[-.23,.059,.065],
+    [-.24,.063,.065],[-.25,.058,.062],[-.266,.066,.067],[-.287,.049,.05],[-.31,.001,.001]],12,textile,.97);
+  loft(web,[[-.032,.074,.08],[-.041,.077,.082],[-.074,.074,.079],[-.079,.069,.075]],12);
+  pad(web,0,-.021,-.061,.13,.163,.077);
+  pad(olive,0,-.011,-.083,.109,.118,.046,leather);
+  const boot=part(side+'boot');
+  loft(rubber,[[-.067,.06,.142,-.058,0,.59],[-.034,.065,.143,-.058,0,.6],
+    [.004,.064,.136,-.056],[.019,.061,.115,-.032],[.05,.06,.088,-.011],
+    [.103,.058,.071],[.133,.068,.071],[.154,.066,.068],[.159,.019,.021]],12,leather);
+  loft(black,[[-.096,.001,.001],[-.095,.066,.145,-.059,0,.57],
+    [-.063,.068,.148,-.059,0,.57],[-.055,.057,.13,-.059,0,.57]],12,leather);
+  // Seen heel-first in freefall. Cut a central drainage channel through
+  // the shallow chevrons, keeping the tread flush at ground contact.
+  for(let i=0;i<9;i++){
+    const z=-.177+.029*i;
+    for(const h of sides){
+      const w=h*(.052-.011*(abs(4-i)/4)**2);
+      tube(0x343736,[[h*.007,-.091,z],[w*.75,-.091,z-.009],[w,-.091,z-.009]],
+        .009,leather,6,[0,0,1],.65);
+    }
+  }
+  for(let j=0;j<4;j++){
+    const y=.038+.024*j,z=-.111+.011*j;
+    tube(slate,[[-.043,y,z+.027],[0,y+.008,z],[.043,y,z+.027]],.004,leather,4, [0,1,0]);
+  }
+  loft(black,[[.095,.059,.073],[.101,.069,.079],[.139,.073,.081],[.149,.068,.072]],12,leather);
+  const arm=part(side+'sleeve');
+  loft(suit,[[.075,.002,.002],[.068,.05,.049],[.031,.074,.083],
+    [-.015,.087,.094],[-.051,.086,.09],[-.087,.081,.086],[-.128,.072,.082],
+    [-.186,.074,.079],[-.201,.079,.08],[-.214,.068,.071],[-.232,.074,.076],[-.246,.065,.069],
+    [-.279,.063,.067],[-.32,.058,.06],[-.342,.022,.021]],14,textile,1.03);
+  pad(olive,.071*s,-.131,0,.041,.143,.124);
+  pad(web,.088*s,-.126,0,.018,.095,.091);
+  const badge=s>0?0xca8a50:knot;
+  pad(badge,.097*s,-.122,0,.011,.071,.068);
+  strap(web,[[.104*s,-.121,-.031],[.105*s,-.111,0],[.104*s,-.121,.031]],.012,[0,1,0]);
+  strap(web,[[.104*s,-.14,-.031],[.105*s,-.13,0],[.104*s,-.14,.031]],.012,[0,1,0]);
+  const forearm=part(side+'cuff');
+  loft(suit,[[.061,.012,.012],[.046,.044,.043],[.013,.061,.063],
+    [-.048,.069,.066],[-.081,.064,.066],[-.099,.068,.068],[-.142,.058,.06],
+    [-.166,.059,.053],[-.18,.055,.054],[-.191,.064,.055],
+    [-.207,.052,.049],[-.218,.047,.047],[-.234,.048,.046],[-.266,.039,.038],
+    [-.279,.035,.033],[-.29,.01,.01]],12,textile,1.11);
+  loft(web,[[-.198,.043,.046],[-.208,.056,.055],[-.235,.05,.05],[-.241,.044,.045]],12);
+  loft(rubber,[[-.237,.047,.047],[-.249,.048,.046],[-.298,.039,.039],[-.31,.028,.028]],12,leather);
+  const fingers=part(side+'fingers'),hand=part(side+'glove');
+  pad(0x373e33,0,-.01,.014,.098,.094,.072,leather);
+  pad(rubber,0,-.017,.044,.088,.059,.018,leather);
+  for(let i=0;i<4;i++){
+    const x=(i-1.5)*s*.022,h=.049-.004*abs(i-1);
+    tube(0x353932,[[x,.011,.033],[x,h-.008,.019],[x,h,-.004],
+      [x,h-.009,-.026],[x,h-.029,-.037],[x,h-.048,-.024]],j=>{
+        g.mix(fingers,j>=4?1:j===3?.48:j===2?.1:0);
+        return j===5?.006:.012;
+      },leather,7);
+  }
+  g.mix(fingers,0);
+  tube(olive,[[-s*.035,-.019,.005],[-s*.051,-.026,-.014],[-s*.046,-.016,-.042],
+    [-s*.029,.005,-.044],[-s*.017,.008,-.038]],i=>.019-.002*i,leather,8);
+  const toggle=part(side+'brake toggle');
+  tube(amber,[[-.078,0,0],[-.074,0,0],[.074,0,0],[.078,0,0]],i=>i%3?.014:.003,leather,8,[0,1,0]);
+  strap(amber,[[-.067,.003,0],[-.062,.037,0],[0,.084,0],[.062,.037,0],[.067,.003,0]],.018,[0,0,1]);
+  return {thigh,shin,boot,arm,forearm,hand,fingers,toggle};
+}
+
+const down=vec(0,-1,0),pelvis=vec(0,.934,-.02),neck=vec(0,1.522,0),knuckles=vec(0,.047,-.003);
+const seatCenter=vec(0,1.24,.18);
+function pivot(bone,origin){
+  bone.position.copy(origin).applyQuaternion(bone.quaternion).negate().add(origin);
+}
+
+export function createRescuePilot(group){
+  const g=tailor(),chest=vest(g),head=helmet(g,chest),joints=sides.map(s=>limbs(g,s));
+  const pilot=g.mesh('Flight suit'),seat=ejectionSeat(tailor());
+  // Patterns are authored in their joint's own local frame. The bind pose
+  // puts every joint at zero. Only the small bone palette changes each frame.
+  chest.add(head);
+  for(const {arm,forearm,hand,fingers,toggle} of joints){
+    chest.add(arm,forearm,hand);
+    hand.add(fingers,toggle);
+  }
+  group.add(pilot,seat);
+  const plume=createPlume(seat);
+  const anchors={grips:pairs(),shoulders:pairs()};
+  const direction=vec(),bend=vec(),tmp=vec();
+  function moveSeat(t,r){
+    seat.visible=t<2.7&&r.status==='descending';
+    if(!seat.visible)return;
+    const d=max(0,t-seatSeconds);
+    // The release kicks the seat aft. Give the harness time to clear
+    // the headbox before the empty chair starts tumbling.
+    const spin=d*smooth(d/.33);
+    seat.rotation.set(2.76*spin,.69*spin,-1.63*spin);
+    pivot(seat,seatCenter);
+    seat.position.x-=1.17*d+1.64*d*d;
+    seat.position.y-=1.64*d+5.81*d*d;
+    seat.position.z+=4.28*d+2.1*d*d;
+    plume(t);
+  }
+  function aim(bone,target){
+    direction.subVectors(target,bone.position).normalize();
+    bone.quaternion.setFromUnitVectors(down,direction);
+  }
+  function arms({arm,forearm,hand,fingers,toggle},s,grip,raise,pull,cut,stand,t,sky,dive,spread,steer){
+    arm.position.set(s*.203,1.406,0);
+    grip.set(.057*s,1.069,-.279)
+      .lerp(tmp.set(s*(.324+.041*pull),1.794-.585*pull,-.259-.028*pull),raise)
+      .lerp(tmp.set(s*.296,.891,-.129),stand)
+      .lerp(tmp.set(.718*s,1.549+.038*sin(7*t+s),-.268+.022*sin(5*t+s)),cut);
+    // In the belly arch the elbows stay out and the hands frame the
+    // helmet. Sweep the forearms aft to track, or present more area to
+    // the wind when spreading. Lead with the inside shoulder on a bank.
+    if(sky>0){
+      const beat=.017*sin(7.7*t+2*s)+.008*sin(13.1*t+s);
+      const x=.61+.126*spread-.276*dive;
+      const y=1.706-.091*spread-.78*dive+.062*steer*s+beat;
+      const z=.071+.075*dive-.052*spread-.087*steer*s+beat;
+      grip.lerp(tmp.set(x*s,y,z),sky);
+    }
+    // Fixed lengths avoid telescoping sleeves as the hand moves from the
+    // ejection handle onto the toggle. Keep the elbow outboard of the pack.
+    direction.subVectors(grip,arm.position);
+    const length=direction.length();
+    direction.multiplyScalar(1/length);
+    bend.set(s*.82,-.91,.63+sky*(.89*dive-.34));
+    bend.addScaledVector(direction,-bend.dot(direction)).normalize();
+    const reach=.5*(length+(.313**2-.326**2)/length);
+    forearm.position.copy(arm.position).addScaledVector(direction,reach)
+      .addScaledVector(bend,sqrt(max(0,.313**2-reach**2)));
+    aim(arm,forearm.position);aim(forearm,grip);
+    hand.position.copy(grip);
+    hand.rotation.set(.39*stand-.12*pull+.23*sky,-s*(.14+.29*sky),
+      s*(.135*raise-.11*pull-(.48+2.18*dive+.49*spread)*sky));
+    fingers.rotation.x=2.04*sky;
+    pivot(fingers,knuckles);
+    // Collapse the toggles into the glove until the hands reach the risers.
+    toggle.scale.setScalar(max(.001,smooth((raise-.44)*2.5)*(1-stand)*(1-sat(cut*4))));
+    grip.applyQuaternion(chest.quaternion).add(chest.position);
+  }
+  function legs({thigh,shin,boot},s,t,seated,lift,cut,stand,steer,settle,drop,sky,dive,spread){
+    const swing=lift*(.104*sin(3.16*t+s)+.085*s*steer);
+    // Knees trail the hips, heels above them. Extend and bring the
+    // legs together in a dive. Offset the feet to trim the turn.
+    const trim=sky*(.056*sin(4*t+s)+.137*s*steer);
+    const a=seated*1.43+lift*.855+swing+settle*.60-(.72+.1*sin(4*t+s))*cut+
+      sky*(-1.71-.38*dive+.09*spread)+.48*trim;
+    const b=-.228*lift+.59*swing-settle*.68-(1.77+.14*cos(4*t+s))*cut+
+      sky*(-2.56+.28*dive-.12*spread)+trim;
+    thigh.position.set(.108*s,pelvis.y-drop,pelvis.z);
+    thigh.rotation.set(a,0,s*(.012+.226*lift+.32*cut+sky*(.39-.29*dive+.18*spread)));
+    shin.position.set(0,-.441,0).applyQuaternion(thigh.quaternion).add(thigh.position);
+    shin.rotation.set(b,0,s*(-.057*lift+.096*cut+sky*(.138-.115*dive+.17*spread)));
+    boot.position.set(0,-.397,0).applyQuaternion(shin.quaternion).add(shin.position);
+    boot.rotation.set(-.193*lift-.09*seated-1.45*cut+sky*(-2.19-.13*spread)+trim,
+      -s*(.1+.06*stand+.07*sky),s*(.045*lift+.125*sky));
+  }
+  return (r,t,fall)=>{
+    moveSeat(t,r);
+    const burn=smooth((t-ignitionSeconds-.056)/.051)*sat((burnoutSeconds-t)/.175)*(.95+.05*sin(79*t));
+    pilot.material.userData.burn.value=seat.material.userData.burn.value=burn;
+    // Reconstruct both stages from the rescue clock so replay scrubbing
+    // has no effect on pose. Low exits transfer directly to the risers.
+    const release=smooth((r.time-seatSeconds)/.72);
+    const free=r.openAt===null?release:r.openAt>seatSeconds?smooth((r.openAt-seatSeconds)/.72):0;
+    const sky=free*(1-smooth((r.deploy||0)/.46));
+    const tension=release-sky;
+    const stand=smooth(1.4*fall),steer=r.steer||0,brake=max(r.brake||0,r.flare||0);
+    const dive=sat(r.dive||0),spread=sat(brake);
+    const cut=r.status==='cut'&&r.openAt!==null?smooth((r.elapsed||0)/.69):0;
+    const lift=tension*smooth(r.agl/16)*(1-stand)*(1-cut);
+    const sway=sin(3.45*t)*.026*lift;
+    // Bend both knees on a clean touchdown. Derive hip travel from the
+    // shortening of both leg segments so the boots stay on the surface.
+    const age=r.elapsed||0;
+    const settle=r.status==='safe'?smooth(age/.16)*(1-smooth((age-.16)/.65)):0;
+    const drop=.441*(1-cos(.60*settle))+.397*(1-cos(.68*settle));
+    chest.rotation.set(.133*lift+.059*brake*(1-stand)+sway-1.13*cut-.21*settle+
+      sky*(-1.37-.71*dive+.14*spread+.022*sin(4.17*t)),
+      -.076*steer*lift+sky*(.336*steer+.031*sin(2.56*t)),
+      -.13*steer*lift+(.043+.075*sin(4*t))*cut-.084*sky*steer);
+    pivot(chest,pelvis);chest.position.y-=drop;
+    head.rotation.set(-.133*lift-.053*brake+.48*cut+.03*cos(2.21*t)+sky*(.49-.13*dive),
+      -.32*steer+.082*sin(1.72*t)*release,.046*steer);
+    pivot(head,neck);
+    for(let i=0;i<2;i++){
+      const s=sides[i],pull=sat(brake+.78*max(0,steer*s));
+      arms(joints[i],s,anchors.grips[i],tension,pull,cut,stand,t,sky,dive,spread,steer);
+      legs(joints[i],s,t,1-release,lift,cut,stand,steer,settle,drop,sky,dive,spread);
+      anchors.shoulders[i].set(.166*s,1.482,-.136).applyQuaternion(chest.quaternion).add(chest.position);
+    }
+    return anchors;
+  };
+}

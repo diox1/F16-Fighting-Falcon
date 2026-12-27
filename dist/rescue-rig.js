@@ -1,6 +1,11 @@
 // Recovery is built on first use. Distances are metres from the pilot's feet.
-// All of the moving hard parts, straps and lines use three shared batches.
+// The pilot, fabric, straps and cords each take a single draw in flight.
 import * as T from './three.module.js';
+import {createRescueCamera} from './rescue-camera.js';
+import {placeHarness} from './seat-release.js';
+import {seatSeconds} from './rescue-limits.js';
+import {createRescuePilot} from './rescue-pilot.js';
+import {wing,sail} from './rescue-canopy.js';
 import {ground} from './terrain.js';
 import {onDeck,carrier} from './airfields.js';
 
@@ -11,125 +16,60 @@ const sat=x=>max(0,min(1,x));
 function ease(x){x=sat(x);return x*x*(3-2*x)}
 const fabric=()=>new T.MeshStandardMaterial({vertexColors:true,roughness:.83,side:T.DoubleSide});
 const canvas=0x626947,olive=0x414b35,strap=0x252c22,web=0x9f986d,parker=0x353c3b;
-const trim=0xdcdccc,steel=0x767e7e,ebony=0x151b1e,amber=0xf9b52d,orange=0xea4b13;
+const trim=0xdcdccc,steel=0x767e7e,ebony=0x151b1e,amber=0xe99f36,orange=0xea4b13;
 
-// A seven-cell ram-air wing. Both skins bow away from the rib tapes.
-// Leave the cell mouths open and join the two skins at the trailing edge.
-const cells=7;
-function wing(across=8,along=12){
-  const xyz=[],rgb=[],index=[],bend=[],stitches=[],color=new T.Color();
-  const stride=along+1,row=(across+1)*stride;
-  const stitch=(a,b,c,d)=>index.push(a,b,d,b,c,d);
-  for(let cell=0;cell<cells;cell++){
-    const start=xyz.length/3;
-    for(let skin=0;skin<2;skin++){
-      for(let i=0;i<=across;i++){
-        // The first two stations form the folded nose of the upper skin.
-        const section=.5-.5*cos(PI*i/across),u=2*(cell+section)/cells-1,tip=u*u;
-        const crown=sin(PI*section)**.65;
-        for(let j=0;j<=along;j++){
-          const v=.5-.5*cos(PI*j/along);
-          const chord=(v-.48)*(3.42-.51*tip)+.43*tip;
-          const pressure=(.9+.2*sin(v*PI))*(1-v**1.7);
-          const foil=skin?-.11-.092*crown:
-            .13+.28*sin(PI*v)**.58+.116*crown;
-          const seamTension=(1-.67*crown)*sin(23*v+7*u)*.015;
-          const y=8.25-1.82*tip-.19*v*v+foil*pressure+seamTension;
-          const x=u*(4.34+(skin?0:.19)*pressure);
-          const k=xyz.length/3;
-          xyz.push(x,y,chord);
-          const seam=i===0||i===across;
-          const pigment=cell===0||cell===6?0x34444b:cell===2||cell===4?0xe8e5da:0xf45c21;
-          // Reinforced edges and the alternating panels stay legible even
-          // at a distance where the small folds are less than one pixel.
-          color.setHex(j===along||j===0?0x453934:pigment);
-          const fold=1+.038*sin(29*v+9*u)+.044*cos(63*u+v*11);
-          color.multiplyScalar((skin?.64:1)*(seam?.27:.68+.34*crown)*(.91+.08*cos(PI*v))*fold);
-          rgb.push(color.r,color.g,color.b);
-          bend.push(u,v);
-          if(i&&j){
-            if(skin)stitch(k-stride-1,k-1,k,k-stride);
-            else stitch(k-stride-1,k-stride,k,k-1);
-          }
-        }
-      }
-    }
-    for(const i of [0,across]){
-      for(let j=1;j<=along;j++){
-        const k=start+i*stride+j;
-        if(i)stitch(k-1,k,k+row,k+row-1);
-        else stitch(k-1,k+row-1,k+row,k);
-      }
-      const k=start+row+i*stride;
-      stitches.push([k+Math.round(along*.28),k+Math.round(along*.57),k+along]);
-    }
-  }
-  const geo=new T.BufferGeometry();
-  geo.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
-  geo.setAttribute('color',new T.Float32BufferAttribute(rgb,3));
-  geo.setIndex(index);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return {geo,xyz:new Float32Array(xyz),bend:new Float32Array(bend),stitches};
+// A cord is often narrower than a pixel. Expand a camera-facing strip at
+// the current render resolution and integrate that pixel's coverage. Thin
+// cylinders would flicker as their highlights crossed the sample centers.
+function cordMaterial(){
+  const height={value:1080};
+  const material=new T.MeshBasicMaterial({transparent:true,depthWrite:false,side:T.DoubleSide});
+  material.forceSinglePass=true;
+  material.onBeforeRender=renderer=>{
+    height.value=renderer.getRenderTarget()?.height||renderer.domElement.height;
+  };
+  material.onBeforeCompile=shader=>{
+    shader.uniforms.cordHeight=height;
+    const decl='varying vec2 vEdge;\n';
+    shader.vertexShader=decl+'uniform float cordHeight;\n'+shader.vertexShader.replace('#include <project_vertex>',`
+      vec4 mvPosition=modelViewMatrix*instanceMatrix*vec4(0.,position.y,0.,1.);
+      vec3 axis=(modelViewMatrix*instanceMatrix[1]).xyz;
+      float z=max(-mvPosition.z,.01);
+      axis.xy+=mvPosition.xy*axis.z/z;
+      vec2 perpendicular=vec2(axis.y,-axis.x)/max(.00001,length(axis.xy));
+      float pixels=max(.001,projectionMatrix[1][1]*cordHeight*.5/z);
+      float width=max(.66,pixels*length(instanceMatrix[0].xyz));
+      vEdge=vec2(position.x*(width+1.4),width*.5);
+      mvPosition.xy+=perpendicular*vEdge.x/pixels;
+      gl_Position=projectionMatrix*mvPosition;
+    `);
+    shader.fragmentShader=decl+shader.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      diffuseColor.a*=1.-smoothstep(vEdge.y-.66,vEdge.y+.66,abs(vEdge.x));
+    `);
+  };
+  return material;
 }
 
-function sail(group){
-  const {geo,xyz,bend,stitches}=wing();
-  const mesh=new T.Mesh(geo,fabric());
-  mesh.name='Recovery canopy';
-  mesh.frustumCulled=false;
-  group.add(mesh);
-  const pos=geo.attributes.position.setUsage(T.DynamicDrawUsage),pts=pos.array;
-  // A single shared simulation bends the skin and its actual attachment
-  // vertices. Pulling one brake curls only that side of the trailing edge.
-  function deform(r,fall,t){
-    mesh.visible=r.deploy>.001&&fall<.999;
-    if(!mesh.visible)return;
-    const brake=r.flare||0,steer=r.steer||0;
-    const opening=ease((r.deploy-.13)/.85);
-    const width=(.048+.952*opening)*(1-fall*.39);
-    const rise=ease(r.deploy*2.1);
-    const flutter=.028+.20*(1-opening)+.21*fall;
-    const puff=sin(6*t),wind=cos(4.1*t),roll=(r.bank||0)*.42*opening;
-    for(let j=0,k=0;j<pts.length;j+=3,k+=2){
-      const u=bend[k],v=bend[k+1];
-      const drag=brake*.7+max(0,u*steer)*.78;
-      const curl=drag*v*v*v;
-      const ripple=flutter*(sin(16*u+7*t+3*v)+.44*sin(31*u-10*t))*v;
-      const x=xyz[j]*width;
-      const up=(xyz[j+1]-1.57)*rise+.09+puff*.032+wind*u*.043;
-      pts[j]=x+up*roll*(1-fall)+ripple*.23;
-      pts[j+1]=1.57+(up-x*roll-curl+ripple)*(1-fall)-1.3*fall;
-      pts[j+2]=xyz[j+2]*(.22+.78*opening)+.3*(1-rise)+
-        .13*wind+.6*brake-.33*curl+fall*(3.4+.64*sin(5*u));
-    }
-    pos.needsUpdate=true;
-  }
-  return {deform,mesh,stitches,pts};
-}
-
-// Reused for the suit, harness, seat, risers and branching suspension lines.
-// No per-frame geometry creation or scene-graph traversal per buckle.
+// All riser webbing and cords share two instance buffers. No geometry is
+// allocated while flying, and no scene traversal is needed per buckle.
 function fittings(group){
   const material=new T.MeshStandardMaterial({roughness:.69,metalness:.11});
   const matrix=new T.Matrix4(),orientation=new T.Quaternion(),scale=V(),v=V(),p=V();
   const color=new T.Color(),euler=new T.Euler();
-  let frame=null;
-  function batch(geometry,capacity,label){
-    const mesh=new T.InstancedMesh(geometry,material,capacity);
+  function batch(geometry,capacity,label,mat=material){
+    const mesh=new T.InstancedMesh(geometry,mat,capacity);
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
     mesh.name=label;mesh.frustumCulled=false;
     mesh.palette=[];group.add(mesh);
     return mesh;
   }
-  const round=batch(new T.SphereGeometry(.5,12,8),60,'Flight suit');
-  const square=batch(new T.BoxGeometry(),100,'Seat and webbing');
-  const rod=batch(new T.CylinderGeometry(.5,.5,1,5),64,'Suspension lines');
-  const batches=[round,square,rod];
+  const square=batch(new T.BoxGeometry(),64,'Riser webbing');
+  const rod=batch(new T.PlaneGeometry(),120,'Suspension lines',cordMaterial());
+  const batches=[square,rod];
   function put(mesh,c,x,y,z,w,h,d){
     const i=mesh.count++;
     matrix.compose(p.set(x,y,z),orientation,scale.set(w,h,d));
-    if(frame)matrix.premultiply(frame);
     mesh.setMatrixAt(i,matrix);
     if(mesh.palette[i]!==c){
       mesh.setColorAt(i,color.setHex(c));mesh.palette[i]=c;
@@ -140,134 +80,73 @@ function fittings(group){
     orientation.setFromEuler(euler.set(rx,ry,rz));
     put(square,c,x,y,z,w,h,d);
   }
-  function ball(c,x,y,z,w,h,d,rx=0,rz=0){
-    orientation.setFromEuler(euler.set(rx,0,rz));
-    put(round,c,x,y,z,w,h,d);
-  }
   function join(mesh,c,x,y,z,a,b,d,width,depth=width){
     v.set(a-x,b-y,d-z);
     const length=v.length();
     orientation.setFromUnitVectors(Y,v.normalize());
-    put(mesh,c,(a+x)*.5,(b+y)*.5,(d+z)*.5,width,length+(mesh===round?width*.69:0),depth);
+    put(mesh,c,(a+x)*.5,(b+y)*.5,(d+z)*.5,width,length,depth);
   }
-  const limb=(...args)=>join(round,...args);
-  const line=(...args)=>join(rod,...args);
-  const band=(...args)=>join(square,...args);
-  return {ball,box,limb,line,band,
-    transform(matrix){frame=matrix},
-    begin(){for(const mesh of batches)mesh.count=0},
+  const line=(c,x,y,z,a,b,d,w)=>join(rod,c,x,y,z,a,b,d,w);
+  const band=(c,x,y,z,a,b,d,w,h)=>join(square,c,x,y,z,a,b,d,w,h);
+  return {box,line,band,
+    begin(w){
+      if(w?.ambient&&w.sunlight)rod.material.color.copy(w.ambient).multiplyScalar(.65).add(color.copy(w.sunlight).multiplyScalar(.24));
+      else rod.material.color.setScalar(.61);
+      for(const mesh of batches)mesh.count=0;
+    },
     end(){for(const mesh of batches){mesh.visible=!!mesh.count;mesh.instanceMatrix.needsUpdate=true}}
   };
 }
 
-function seat(g,t,agl){
-  const {box,ball,line}=g;
-  if(t>2.7)return;
-  // Guide rails, head box, pack, oxygen cylinder and yellow leg restraints.
-  box(parker,0,1.18,.254,.48,.91,.18);
-  box(ebony,0,.77,-.078,.48,.127,.53);
-  box(olive,0,.845,-.086,.443,.073,.46);
-  box(ebony,0,1.7,.276,.39,.371,.25);
-  box(0x434c42,0,1.684,.13,.346,.3,.09);
-  box(0x56604f,0,1.29,.37,.38,.48,.125);
-  box(steel,0,1.717,.405,.24,.117,.012);
-  box(ebony,0,1.732,.413,.207,.065,.008);
-  for(const s of sides){
-    box(steel,.206*s,1.25,.354,.042,1.112,.05);
-    box(parker,.242*s,.876,-.007,.056,.211,.53);
-    box(amber,.251*s,.91,-.136,.047,.046,.142);
-    line(ebony,.172*s,.76,.276,.172*s,1.33,.28,.073);
-    ball(steel,.205*s,1.68,.395,.032,.056,.05);
-    box(ebony,.133*s,.72,-.122,.137,.07,.339);
-    if(t<.46&&agl>2){
-      const plume=(1-t/.46)*(.58+.085*cos(84*t));
-      ball(0xffe1a1,.133*s,.654-plume*.28,-.097,.074,.58*plume,.087);
-    }
-  }
-}
-
-function pilot(g,r,sail,t,fall){
-  const {ball,box,line,limb,band}=g;
-  const tension=ease((r.time-.65)/.86),seated=1-tension;
-  const lift=tension*(1-ease((16-r.agl)/16))*(1-fall);
-  const stand=sat(fall*1.4);
-  const lean=.104*lift;
-  // Jacket, buoyancy collar, head shell, visor, regulator and pack.
-  ball(olive,0,1.215,0,.47,.65,.316,lean);
-  ball(canvas,0,1.337,.006,.505,.398,.327,lean);
-  ball(olive,0,.94,-.023,.423,.26,.304);
-  box(strap,0,1.012,0,.418,.084,.29);
-  ball(0x282c29,0,1.515,.018,.361,.162,.294);
-  ball(0x85897d,0,1.688,.022,.308,.349,.348);
-  ball(0xb1b1a3,0,1.745,.015,.297,.25,.36);
-  ball(0x0c1923,0,1.691,-.077,.303,.204,.266);
-  ball(0x343c38,0,1.601,-.143,.165,.156,.137);
-  box(strap,0,1.71,.186,.16,.062,.02,.1);
-  box(0xefdd9f,0,1.713,.199,.101,.024,.005,.1);
-  line(ebony,0,1.58,-.19,-.08,1.405,-.251,.042);
-  line(ebony,-.08,1.405,-.251,-.18,1.18,-.136,.042);
-  box(0x383e2c,0,1.278,.16,.355,.439,.174,lean);
-  box(web,0,1.314,.236,.305,.21,.064,lean);
-  box(olive,0,1.159,.228,.308,.097,.055,lean);
-  box(ebony,0,1.346,.272,.21,.057,.013);
-  box(trim,0,1.346,.28,.121,.022,.007);
-  box(steel,0,1.123,-.174,.079,.073,.024);
-  const steer=r.steer||0,flare=r.flare||0;
-  for(const s of sides){
-    ball(parker,.145*s,1.672,.009,.043,.151,.143);
-    box(steel,.158*s,1.693,-.031,.018,.052,.077,.2);
-    box(trim,.085*s,1.777,.153,.034,.108,.016,-.52);
-    ball(0x777750,.173*s,1.442,-.017,.121,.241,.345,-.33);
-    band(strap,.179*s,1.488,.075,.167*s,1.012,.151,.054,.046);
-    band(strap,.178*s,1.464,-.127,.037*s,1.126,-.172,.063,.027);
-    band(web,.177*s,1.447,-.142,.053*s,1.147,-.182,.032,.022);
-    box(steel,.155*s,1.39,-.174,.068,.049,.027,0,0,-.31*s);
-    box(olive,.219*s,1.021,.019,.066,.143,.184);
-    band(ebony,.145*s,1.014,-.112,.095*s,.864,.091,.073,.063);
-    band(ebony,.128*s,1.456,.242,.13*s,1.119,.247,.025,.044);
-    // Knees tuck up until the final flare. Boots extend on short final.
-    const kick=(.5+.5*sin(3.13*t+s))*lift;
-    const thigh=seated*1.43+lift*.84+.17*kick;
-    const shin=-.27*lift+.11*kick;
-    const hip=.112*s,kx=(.129+.052*lift)*s,ky=.941-.463*cos(thigh),kz=-.46*sin(thigh)-.03+.039*s*stand;
-    const ax=kx-.029*s,ay=ky-.413*cos(shin),az=kz-.413*sin(shin);
-    limb(canvas,hip,.933,-.02,kx,ky,kz,.226,.227);
-    limb(olive,kx,ky,kz,ax,ay,az,.158,.163);
-    ball(0x393e31,kx,ky,kz-.059,.157,.203,.114);
-    box(0x6e7257,hip+.092*s,(.93+ky)*.5,(kz-.03)*.5,.052,.192,.134,thigh);
-    ball(ebony,ax,ay+.063,az,.144,.206,.161);
-    ball(0x282c29,ax,ay+.009,az-.059,.154,.133,.267);
-    box(0x151918,ax,ay-.049,az-.048,.147,.037,.267,0,-.07*s);
-    // A pulled toggle shortens the control stroke on the same side as
-    // the trailing-edge deflection above. Lower both arms at touchdown.
-    const pull=flare*.55+max(0,steer*s)*.51;
-    const reach=tension*(1-stand);
-    const ex=s*(.299+.133*reach),ey=1.183+.29*reach-.11*pull,ez=-.015-.046*reach;
-    const gx=s*(.289+.063*reach),gy=1.01+.738*reach-.34*pull,gz=-.173-.066*reach;
-    limb(canvas,.215*s,1.423,.011,ex,ey,ez,.158,.164);
-    limb(olive,ex,ey,ez,gx,gy,gz,.135,.129);
-    ball(strap,gx,gy,gz,.104,.138,.142);
-    const sleeveX=(ex*.39+.215*s*.61)+.073*s;
-    ball(strap,sleeveX,1.33+.11*reach,-.015,.03,.109,.095,0,-.45*s);
-    ball(s===1?0xbf8349:web,sleeveX+.009*s,1.335+.11*reach,-.014,.03,.059,.064,0,-.45*s);
-    if(reach>.1)box(amber,gx,gy+.025,gz-.018,.16,.021,.034,0,0,-.1*s);
-    if(!sail.mesh.visible)continue;
-    const rx=.32*s,ry=1.555+.63*reach,rz=-.15;
-    band(0x39342a,.178*s,1.432,-.128,rx,ry,rz,.043,.022);
-    ball(steel,rx,ry,rz,.045,.066,.048);
-    const {pts,stitches}=sail;
-    // Four lower lines on each side fork at a cascade fitting. Each line
-    // ends on the underside rib even while cloth is opening or deflating.
-    for(let j=0;j<4;j++){
-      const rib=stitches[s>0?7+j*2:6-j*2];
-      const q=rib[0]*3;
-      const mx=rx+(pts[q]-rx)*.39,my=ry+(pts[q+1]-ry)*.39,mz=rz+pts[q+2]*.15;
-      line(parker,rx,ry,rz,mx,my,mz,.021);
-      for(let branch=0;branch<3;branch++){
-        const k=rib[branch]*3;
-        if(branch===2&&j<2)continue;
-        const brake=branch===2;
-        line(brake?0xcc8638:0xb5ac8f,brake?gx:mx,brake?gy:my,brake?gz:mz,pts[k],pts[k+1],pts[k+2],.016);
+// A/B and C/D lines fork at the cascades. The rear control fan runs
+// through a fairlead to the pilot's animated hands. All attachment points
+// on the cloth are read after deformation, including the collapsing tips.
+function suspension(g,r,cloth,pose,fall,t){
+  if(!cloth.mesh.visible)return;
+  const {band,line,box}=g,{stitches,pts}=cloth;
+  const cut=r.status==='cut',loose=cut?ease(r.elapsed/.77):0;
+  const tension=ease(r.deploy*2.24)*(1-fall);
+  for(let side=0;side<2;side++){
+    const sign=sides[side],hand=pose.grips[side],shoulder=pose.shoulders[side];
+    const slip=loose*(.74+.26*sin(t*27+side));
+    const rootX=shoulder.x+sign*slip*.77,rootY=shoulder.y+loose*5.6,rootZ=shoulder.z+.44*slip+.31*(1-ease(r.deploy*4.2));
+    const x=rootX+sign*(.085+.082*tension)+.084*(r.bank||0);
+    const y=rootY+.11+.56*tension;
+    for(let rear=0;rear<2;rear++){
+      const z=rootZ+(rear?.18:-.19)*tension+.086*slip;
+      band(strap,rootX,rootY,rootZ,x,y,z,.052,.019);
+      band(0x7e7857,rootX,rootY,rootZ,x,y,z,.033,.022);
+      for(const p of [.18,.84]){
+        const bx=rootX+(x-rootX)*p,by=rootY+(y-rootY)*p,bz=rootZ+(z-rootZ)*p;
+        box(parker,bx,by,bz,.067,.075,.029,0,0,-sign*.19);
+        box(web,bx,by,bz,.052,.046,.036,0,0,-sign*.19);
+      }
+      box(steel,x,y,z,.066,.056,.032);
+      box(ebony,x,y,z,.04,.029,.034);
+      for(let j=0;j<4;j++){
+        const rib=stitches[side?4+j:3-j];
+        const a=3*rib[rear*2],b=3*rib[rear*2+1];
+        const mx=x*.53+.235*(pts[a]+pts[b])+.11*slip*sin(t*18+j);
+        const my=y*.53+.235*(pts[a+1]+pts[b+1])-.32*fall;
+        const mz=z*.53+.235*(pts[a+2]+pts[b+2])+.19*slip;
+        line(0x585549,x,y,z,mx,my,mz,.018);
+        line(0xc4bc9d,mx,my,mz,pts[a],pts[a+1],pts[a+2],.013);
+        line(0xaaa389,mx,my,mz,pts[b],pts[b+1],pts[b+2],.013);
+        line(web,pts[a],pts[a+1],pts[a+2],pts[a]*.968+mx*.032,
+          pts[a+1]*.968+my*.032,pts[a+2]*.968+mz*.032,.031);
+      }
+      if(!rear)continue;
+      const gx=x+.034*sign,gy=y-.055,gz=z+.018;
+      box(steel,gx,gy,gz,.029,.052,.041);
+      const stowed=cut||r.deploy<.08;
+      line(amber,stowed?rootX:hand.x,stowed?rootY:hand.y,stowed?rootZ:hand.z,gx,gy,gz,.018);
+      const central=stitches[side?6:1][4]*3;
+      const mx=gx*.42+pts[central]*.58,my=gy*.42+pts[central+1]*.58-.26*fall;
+      const mz=gz*.42+pts[central+2]*.58;
+      line(amber,gx,gy,gz,mx,my,mz,.016);
+      for(let j=1;j<=3;j++){
+        const k=stitches[side?4+j:3-j][4]*3;
+        line(0xf4c886,mx,my,mz,pts[k],pts[k+1],pts[k+2],.013);
       }
     }
   }
@@ -287,23 +166,11 @@ function beacon(group){
     depthWrite:false,toneMapped:false}));
   glow.name='Beacon flash';glow.position.set(.224,1.464,.148);
   group.add(glow);
-  const exhaust=sides.map(s=>{
-    const flare=new T.Sprite(glow.material.clone());
-    flare.name='Seat motor';flare.position.set(.132*s,.5,-.071);
-    group.add(flare);return flare;
-  });
   return (r,g)=>{
-    for(const flare of exhaust){
-      flare.visible=r.time<.46&&r.agl>2&&r.status==='descending';
-      if(!flare.visible)continue;
-      const strength=1-r.time/.46;
-      flare.material.opacity=strength*(.95+.05*cos(r.time*54));
-      flare.scale.set(.69,2*strength,.7);
-    }
     glow.visible=r.status==='safe';
     if(!glow.visible)return;
     g.box(ebony,.224,1.435,.14,.063,.109,.052);
-    g.ball(orange,.224,1.47,.162,.05,.067,.047);
+    g.box(orange,.224,1.47,.162,.05,.067,.047);
     g.line(ebony,.217,1.476,.132,.27,1.859,.18,.009);
     const phase=r.elapsed%1.23;
     const flash=exp(-11*phase)+exp(-26*abs(phase-.25));
@@ -344,58 +211,66 @@ function footprint(group){
   };
 }
 
-function localRig(scene){
+// A soft shadow near touchdown gives the rider a cue for height and
+// closure. Project the moving front and back edges along the actual sun.
+function canopyShadow(rig){
+  const nx=7,nz=4,geo=new T.PlaneGeometry(1,1,nx,nz),rgba=[];
+  const pos=geo.attributes.position.setUsage(T.DynamicDrawUsage);
+  for(let j=0;j<=nz;j++)for(let i=0;i<=nx;i++)
+    rgba.push(0,0,0,i&&i<nx&&j&&j<nz?1:0);
+  geo.setAttribute('color',new T.Float32BufferAttribute(rgba,4));
+  const mat=new T.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false,
+    side:T.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-3});
+  mat.forceSinglePass=true;
+  const shadow=new T.Mesh(geo,mat);
+  shadow.name='Canopy shadow';shadow.frustumCulled=false;
+  rig.add(shadow);
+  return (r,cloth,w,fall)=>{
+    shadow.visible=!!w?.sun&&w.sun.y>.09&&r.agl<34&&r.status!=='cut'&&cloth.mesh.visible;
+    if(!shadow.visible)return;
+    const a=cos(r.heading),b=sin(r.heading),pts=cloth.pts;
+    const sx=(a*w.sun.x+b*w.sun.z)/w.sun.y,sz=(a*w.sun.z-b*w.sun.x)/w.sun.y;
+    for(let i=0;i<=nx;i++){
+      const front=3*cloth.stitches[i][0],rear=3*cloth.stitches[i][4];
+      for(let j=0;j<=nz;j++){
+        const v=j/nz;
+        const h=r.agl+pts[front+1]*(1-v)+pts[rear+1]*v;
+        const x=pts[front]*(1-v)+pts[rear]*v-sx*h;
+        const z=pts[front+2]*(1-v)+pts[rear+2]*v-sz*h;
+        const y=floorAt(r.pos.x+a*x-b*z,r.pos.z+b*x+a*z);
+        pos.setXYZ(j*(nx+1)+i,x,y+.046-r.pos.y,z);
+      }
+    }
+    pos.needsUpdate=true;
+    mat.opacity=.32*(1-ease(r.agl/34))*(1-fall)*r.deploy*(1-.8*(w.storm||0))*ease((w.sun.y-.09)/.24);
+  };
+}
+
+function localRig(scene,close){
   const rig=new T.Group();
   rig.name='Ejected pilot';scene.add(rig);
   const g=fittings(rig),cloth=sail(rig),lamp=beacon(rig),shadow=footprint(rig);
-  const aim=V(),eye=V(),falling=new T.Matrix4(),turn=new T.Euler();
-  const update=(r,camera)=>{
+  const cameraPath=createRescueCamera(floorAt),flyer=createRescuePilot(rig),shade=canopyShadow(rig);
+  const update=(r,camera,w,f)=>{
     rig.visible=!!r;
     if(!r)return;
-    const t=r.time+r.elapsed,depart=max(0,t-.64);
-    const landed=r.status!=='descending';
+    const t=r.time+r.elapsed,cut=r.status==='cut';
+    const landed=r.status!=='descending'&&!cut;
     const settle=landed?ease(r.elapsed/1.6):0;
-    const time=ease((t-.48)/1.11);
-    rig.position.copy(r.pos);rig.rotation.y=-r.heading;
+    // Share the airframe depth buffer through the launch so the cockpit
+    // sill, glass, exhaust and pilot occlude one another in the right order.
+    const layer=t<2.85&&r.status==='descending'?close:scene;
+    if(rig.parent!==layer)layer.add(rig);
+    placeHarness(rig,r,f);
     // Water takes the harness below the surface. If a tree or structure
     // arrests the descent, leave the lines under partial tension.
     const fall=landed&&r.agl>4 ? .24*settle : settle;
     if(r.status==='lost'&&r.pos.y<=.01)rig.position.y-=1.58*settle;
     cloth.deform(r,fall,t);shadow(r);
-    g.begin();pilot(g,r,cloth,t,fall);lamp(r,g);
-    if(t<2.7&&!landed){
-      // Cast the empty seat behind and to port, retaining the initial
-      // motion through separation before air drag pulls it away.
-      falling.makeRotationFromEuler(turn.set(-2.86*depart,.37*depart,-1.38*depart));
-      falling.setPosition(-1.67*depart-.77*depart*depart,-4.9*depart*depart,2.7*depart*depart);
-      g.transform(falling);seat(g,t,r.agl);g.transform(null);
-    }
-    g.end();
-    // Track heading rather than velocity. At altitude the vertical part
-    // of the glide is compressed, which would point a velocity rig down.
-    // Leave room for a full brake turn on tall phone screens.
-    const ratio=max(1,1.02/camera.aspect);
-    const end=landed?ease(r.elapsed/2):0;
-    const yaw=1.17*(1-time)+end*2.17+(r.bank||0)*.12;
-    const range=(4.28+8.49*time-8.4*end)*ratio;
-    const height=(2.76+8.7*time-9.5*end)*ratio;
-    const y=1.18+2.08*time-2.24*end;
-    eye.set(sin(yaw)*range,height,cos(yaw)*range).applyQuaternion(rig.quaternion).add(r.pos);
-    // Raise the eye if the pilot banks along a cliff or a deck edge.
-    let correction=0;
-    for(let i=1;i<=4;i++){
-      const k=i/4;
-      const x=r.pos.x+(eye.x-r.pos.x)*k,z=r.pos.z+(eye.z-r.pos.z)*k;
-      const floor=floorAt(x,z);
-      correction=max(correction,(floor+.72-r.pos.y-y)/k+y-height);
-    }
-    eye.y+=correction;
-    camera.position.copy(eye);
-    aim.copy(r.pos);aim.y+=y;
-    camera.up.copy(Y);camera.lookAt(aim);
-    camera.fov=43+6*time-8*end;camera.near=1.15;camera.far=72000;
-    camera.userData.speedRush=0;
-    camera.updateProjectionMatrix();camera.updateMatrixWorld();
+    shade(r,cloth,w,fall);
+    const pose=flyer(r,t,fall);
+    g.begin(w);suspension(g,r,cloth,pose,fall,t);lamp(r,g);g.end();
+    cameraPath(camera,r,rig,f);
   };
   return update;
 }
@@ -452,15 +327,22 @@ function remoteRigs(scene){
   const matrix=new T.Matrix4(),q=new T.Quaternion(),rotation=new T.Euler(),scale=V();
   const point=V(),head=V(),end=V(),diff=V(),link=new T.Quaternion();
   function draw(r){
-    const amount=r.deploy;
+    const amount=r.deploy,brake=max(r.brake||0,r.flare||0);
     point.fromArray(r.pos);
-    q.setFromEuler(rotation.set(0,-r.heading,-r.bank*.17,'YXZ'));
+    // Once clear of the chair a closed canopy means a prone skydiver.
+    // Rotate the body about the harness, then swing under the opening wing.
+    const prone=r.status==='descending'?ease(((r.time||0)-seatSeconds)/.63)*(1-ease(amount/.37)):0;
+    const pitch=-(1.37+.47*(r.dive||0)-.26*brake)*prone;
+    q.setFromEuler(rotation.set(pitch,-r.heading,-r.bank*.17,'YXZ'));
+    point.y+=.94;
+    point.addScaledVector(diff.copy(Y).applyQuaternion(q),-.94);
     matrix.compose(point,q,scale.setScalar(1));
     bodies.setMatrixAt(bodies.count++,matrix);
     if(amount<.08||r.status!=='descending')return;
     head.copy(point);head.y+=1.43;
     point.y+=(1-amount)*1.57;
-    q.setFromEuler(rotation.set(0,-r.heading,-r.bank*.42,'YXZ'));
+    point.x-=sin(r.heading)*.51*brake;point.z+=cos(r.heading)*.51*brake;
+    q.setFromEuler(rotation.set(.145*brake,-r.heading,-r.bank*.42,'YXZ'));
     matrix.compose(point,q,scale.set(max(.08,amount),amount,amount));
     mesh.setMatrixAt(mesh.count++,matrix);
     for(const x of [-4.3,-1.79,1.79,4.3]){
@@ -477,17 +359,17 @@ function remoteRigs(scene){
   }};
 }
 
-export function createRescueRig(landscape){
+export function createRescueRig(landscape,close=landscape){
   let local,remote;
-  return (r,camera,dt,frame,playerId)=>{
-    if(r&&!local)local=localRig(landscape);
-    local?.(r,camera,dt);
+  return (r,camera,dt,frame,playerId,w,f)=>{
+    if(r&&!local)local=localRig(landscape,close);
+    local?.(r,camera,w,f);
     remote?.begin();
     if(frame?.actors){
       let count=0;
       for(const actor of frame.actors){
         const pilot=actor.rescue;
-        if(!pilot||actor.id===playerId||pilot.status==='lost'||count===10)continue;
+        if(!pilot||actor.id===playerId||pilot.status==='lost'||pilot.status==='cut'||count===10)continue;
         if(!remote){remote=remoteRigs(landscape);remote.begin()}
         remote.draw(pilot);count++;
       }

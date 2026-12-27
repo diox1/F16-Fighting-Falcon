@@ -1,6 +1,6 @@
 import * as T from './three.module.js';
 import {clamp,DEG,RAD,NM,FT,headingText} from './flight.js';
-import {weaponLabel} from './payload.js';
+import {weaponLabel,lowFuel,criticalFuel} from './payload.js';
 import {baseTarget,battleWeapon,battleCue} from './battle-hud.js';
 import {guidance,waypoint,waypointCue} from './navigation.js';
 
@@ -241,6 +241,7 @@ export function projector(deck){
         }
       }
     }
+    if(!m.id&&f.fuel<=lowFuel)text((f.fuel<=criticalFuel?'MIN ':'FUEL ')+Math.ceil(f.fuel),225,-175,21);
     text(f.g.toFixed(1)+' G',-230,-175,23);
     text('M '+f.mach.toFixed(2),-221,175,24);
     text('R '+round(f.agl*FT),224,175,24);
@@ -274,7 +275,8 @@ export function projector(deck){
       c.clearRect(-216,-100,432,50);
       text(m.warning.replace(/  ·  .*/,''),0,-74,31);
     }else if(m.sandbox&&m.incoming)text('MISSILE INBOUND',0,-74,27);
-    else if(m.sandbox&&m.threat>.18)text('ENEMY LOCKING ON '+round(m.threat*100)+'%',0,-74,23);
+    else if(m.sandbox&&m.threat>=1)text('ENEMY LOCK',0,-74,27);
+    else if(m.sandbox&&m.threat>.18)text('ENEMY LOCKING ON '+Math.floor(m.threat*100)+'%',0,-74,23);
     else if(f.damage>.01)text('SYS '+round(100-f.damage*100),0,206,24);
     else if(m.id===5&&m.cooldown>0)text('WAIT '+m.cooldown.toFixed(1)+' S',0,209,21);
     else if(m.battle)text(battleWeapon(m,' '),0,209,21);

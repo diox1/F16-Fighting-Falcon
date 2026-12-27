@@ -25,6 +25,23 @@ Environment=FALCON_PATCH_FILE=/opt/falcon-rollouts/pending.json
 
 If a reverse proxy serves the game separately, use `/opt/falcon-rollouts/current/dist` as the document root. Configure revalidation of HTML, JavaScript, CSS and other unversioned assets on every load. Disable proxy caches for the multiplayer and admin endpoints. Pass through the `X-Falcon-Build` header. The built-in server uses `Cache-Control: no-store` for these requests.
 
+## Prepare a version and release notes
+
+Before staging each new game update, run these commands in the source checkout. Replace the example notes with a few short, player-facing changes. Each quoted argument becomes a bullet.
+
+```sh
+npm run release:prepare -- --dry-run "Improved cockpit visibility in rain." "Fixed missing river spray."
+npm run release:prepare -- "Improved cockpit visibility in rain." "Fixed missing river spray."
+npm run build
+npm test
+```
+
+The preparation command reads the HTTPS homepage configured in `package.json` and checks its build ID against `/multiplayer/update`. For a fork, set the homepage to your own live deployment first. The service must be ready and the checkout must match the live version or its next patch. The dry run previews the number and notes without writing files.
+
+Preparation increments the live patch number and updates `package.json`, the homepage badge, the README and `CHANGELOG.md` together. Retrying against the same live build reuses the pending version and skips duplicate notes. Keep the changelog and version changes with the release source. Ordinary builds, staging, activation and rollback leave the version alone.
+
+After activation, check that the public homepage shows the prepared version and its stamped build ID matches the ready service. Share the version and brief notes with players.
+
 ## Queue a patch
 
 Run the tool from the new tested checkout with the same release root and loopback port. Supply the local process manager's restart command after `--`. The example assumes the operator can restart the existing systemd unit. The tool runs that program directly without a shell.

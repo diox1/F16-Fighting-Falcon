@@ -24,7 +24,7 @@ const restrictions={
   ip:['IP address',64,'A shared address may affect several pilots.'],
   region:['Region',64,'Use a two-letter country code, such as US. Everyone matching that region will be disconnected. Country estimates may be inaccurate.'],
   server:['Server title',32,'Close every server with this exact title and prevent reuse.'],
-  word:['Word',80,'Filter chat containing this term.']
+  word:['Word',80,'Filter pilot names, public and private server names, and team and global chat.']
 };
 const views={
   live:['Live servers','Server, code or pilot',{all:'All servers',playing:'In flight',lobby:'Lobby',private:'Private'}],

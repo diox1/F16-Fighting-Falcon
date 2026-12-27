@@ -23,7 +23,8 @@ export function precipitation(scene){
       varying float brightness;
       varying vec2 coord;
       void main(){
-        vec3 wind=vec3(6.,-11.-6.*particle.w,-2.5);
+        // Carry the shower in the same direction as its parent cloud.
+        vec3 wind=vec3(-8.,-11.-6.*particle.w,-2.5);
         vec3 pos=mod(particle.xyz*29.+clock*wind-cameraPosition,29.)-14.5;
         vec3 a=mat3(viewMatrix)*pos;
         float shutter=mix(.004,.011,particle.w);
@@ -39,7 +40,8 @@ export function precipitation(scene){
         vec4 rect=mix(p,q,.5+.5*position.y);
         rect.xy+=normal*position.x*rect.w*width*1.57/size;
         coord=position.xy;
-        brightness=(.13+.28*particle.w)*rain*(1.-smoothstep(8.,15.,length(pos)));
+        float fade=smoothstep(particle.w-.22,particle.w-.1,rain);
+        brightness=(.13+.28*particle.w)*rain*fade*(1.-smoothstep(8.,15.,length(pos)));
         gl_Position=rect;
       }
     `,
@@ -55,12 +57,15 @@ export function precipitation(scene){
   const rain=new T.Mesh(geometry,material);
   rain.frustumCulled=false;rain.renderOrder=28;
   scene.add(rain);
-  return (f,w,width,height,external)=>{
+  return (f,w,width,height,external,rescue)=>{
     rain.visible=external&&(w.rain||0)>.016;
     if(!rain.visible)return;
     uniforms.size.value.set(width,height);
     uniforms.rain.value=w.rain;
-    uniforms.clock.value=f.time;
-    uniforms.velocity.value.copy(f.forward).multiplyScalar(f.speed);
+    // The aircraft clock stops on breakup. Rain should keep falling past
+    // the pilot at canopy speed through the entire descent.
+    uniforms.clock.value=f.time+(rescue?f.crashTime:0);
+    if(rescue?.vel)uniforms.velocity.value.copy(rescue.vel);
+    else uniforms.velocity.value.copy(f.forward).multiplyScalar(f.speed);
   };
 }

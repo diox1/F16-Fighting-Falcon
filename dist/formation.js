@@ -1,11 +1,13 @@
 import {Vector3,Quaternion} from './three.module.js';
 import {combatEvent} from './ga-combat.js';
 
-import {airport,carrier} from './airfields.js';
-import {capacity} from './payload.js';
+import {duelSkill} from './difficulty.js';
+import {serviceDestination} from './fuel-guide.js';
+import {refuel} from './payload.js';
 import {clearWaypoint,setWaypoint,waypoint} from './navigation.js';
 import {loseRescue} from './rescue.js';
 import {selectBaseMode,updateBaseRounds,baseEvent,aimBase} from './base-sortie.js';
+import {splash,waterContact} from './impact-surface.js';
 
 // The room decides locks, shots, hits and life transitions. The local
 // aircraft keeps its normal flight model and supplies display poses.
@@ -80,7 +82,9 @@ export function createFormation(net){
         if(e.type==='kill'&&e.from===id){play('splashDrone');toast('Jet down')}
       }else if(e.type==='miss'){
         m.burst=new Vector3().fromArray(e.pos);m.burstTime=now-age;m.bombMiss=false;
-        if(e.from===id){play('airBurst');toast('Missile missed')}
+        m.burstWater=waterContact(m.burst,f.ground);
+        if(m.burstWater)splash(m,m.burst,m.burstTime,'missile',e.id);
+        if(e.from===id){if(!m.burstWater)play('airBurst');toast('Missile missed')}
         else if(e.to===id){m.dodges=(m.dodges||0)+1;play('gate');toast('Missile evaded')}
       }else if(e.type==='fire'&&e.from===id){
         m.shots++;play('missile');
@@ -155,14 +159,17 @@ export function createFormation(net){
       if(r){
         m.respawn=null;
         if(me.rescue?.status==='lost'&&r.status!=='lost'){
-          if(r.status==='descending')loseRescue(m,r.time>=48?'Rescue timed out':'Canopy struck');
+          if(r.status==='descending')loseRescue(m,'Canopy struck or recovery timed out');
           else Object.assign(r,{status:'lost',elapsed:0,beacon:false,reason:'Recovery unsuccessful'});
+        }
+        if(me.rescue?.status==='cut'&&r.status!=='cut'){
+          Object.assign(r,{status:'cut',elapsed:0,beacon:false,reason:'Canopy released',cutProgress:1});
         }
         if(r.status==='descending'){
           m.code='CHUTE';m.text='Steer to clear land';return;
         }
         if(!me.rescue||me.rescue.status==='descending'){
-          m.text=r.status==='safe'?'Beacon transmitting':'Pilot lost';return;
+          m.text=r.status==='safe'?'Beacon transmitting':r.status==='cut'?'Releasing canopy':'Pilot lost';return;
         }
       }
       const seconds=Math.ceil(me.respawn);
@@ -177,13 +184,16 @@ export function createFormation(net){
     if(me.ammo!=null&&m.loadout){
       const kit=m.loadout,empty=kit.missiles>0&&!me.ammo;
       kit.missiles=me.ammo;
+      // The server confirms a stop even when the magazine was already
+      // full. Consume that confirmation once, including during relaunch.
+      const serviced=me.refills>refills;
+      if(serviced){refills=me.refills;refuel(f)}
       if(life>1&&f.grounded&&f.time<8&&me.ammo===4){
         m.code='LAUNCH';m.text=me.team==='red'?'Catapult  ·  Hold afterburner':
           'Runway 36  ·  Afterburner, pull up at 145 kt';
         return;
       }
-      if(me.refills>refills){
-        refills=me.refills;f.fuel=capacity(kit,f.losses);f.dry=false;
+      if(serviced){
         if(autoMark&&autoMark===waypoint(f))clearWaypoint(f);
         autoMark=null;markedEmpty=false;play('select');
         toast('Refueled and rearmed  ·  4 missiles'+(m.battle?' and 2 bombs':''),3);
@@ -194,15 +204,13 @@ export function createFormation(net){
         return;
       }
       if(!me.ammo&&!kit.bombs){
-        const distance=p=>Math.hypot(p.x-f.pos.x,p.z-f.pos.z);
-        const atSea=m.battle?m.team==='red':distance(carrier)<distance(airport);
-        const base=atSea?carrier:airport;
+        const {field:base,name,range}=serviceDestination(f,m);
         if(empty||m.battle&&!markedEmpty){
           markedEmpty=true;
           if(!waypoint(f)){setWaypoint(f,base.x,base.z,base.y);autoMark=waypoint(f)}
           toast((m.battle?'Weapons':'Missiles')+' empty  ·  Land and stop for 5 s to rearm',4);
         }
-        m.code='RTB';m.text='Rearm  ·  '+(base===carrier?'Carrier':'Airport')+'  '+(distance(base)/1852).toFixed(1)+' NM';
+        m.code='RTB';m.text='Rearm  ·  '+name+'  '+(range/1852).toFixed(1)+' NM';
         return;
       }
       if(!me.ammo&&!strike){
@@ -229,10 +237,14 @@ export function createFormation(net){
     m.ready=m.aim>=1&&!m.cooldown&&!waiting;
     m.code=m.cooldown?'COOL':m.ready?'LOCK':'SEEK';
     m.button='Fire';
+    const range=contact.npc?duelSkill(net.room?.difficulty).playerRange:5200;
     const cue=m.cooldown?'Next shot  ·  '+m.cooldown.toFixed(1)+' s':
       m.ready?'Locked  ·  Fire':waiting?'Launching':m.aim?'Hold for lock':
-      f.pos.distanceTo(m.target)>5200?'Close in':'Center target';
-    m.text=contact.name+'  ·  '+cue;
+      f.pos.distanceTo(m.target)>range?'Close in':'Center target';
+    const phase=contact.servicePhase;
+    const status=phase==='return'?'Returning to base':phase==='approach'?'Landing':
+      phase==='refuel'?'Refueling':phase==='launch'?'Taking off':phase==='rejoin'?'Rejoining':'';
+    m.text=contact.name+'  ·  '+(status?status+'  ·  ':'')+cue;
     if(m.ready&&!ready)play('locked');
     if(!action)return;
     if(!m.ready){toast(cue,1.2);return}

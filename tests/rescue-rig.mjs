@@ -22,11 +22,10 @@ test('empty recovery costs no draw calls, deployed rig uses four shared batches 
   const {scene,draw}=setup();
   draw();assert.equal(scene.children.length,0);
   draw(pilot(0));
-  const wing=scene.getObjectByName('Recovery canopy'),seat=scene.getObjectByName('Seat and webbing');
-  const seated=seat.count;
-  assert.ok(!wing.visible);
+  const wing=scene.getObjectByName('Recovery canopy'),seat=scene.getObjectByName('Ejection seat');
+  assert.ok(!wing.visible&&seat.visible);
   draw(pilot(4));
-  assert.ok(wing.visible&&seat.count<seated);
+  assert.ok(wing.visible&&!seat.visible);
   let draws=0;
   scene.traverseVisible(o=>{
     if(!o.isMesh)return;

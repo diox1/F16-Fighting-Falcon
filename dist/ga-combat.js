@@ -137,12 +137,12 @@ export function combat(f,m){
   }
   if(m.formationWon||m.done)return resolve(s,'complete');
   if(m.code==='CONTACT')return resolve(s,'collision');
-  if(f.failure||f.crashed)return resolve(s,'failure');
   if(!m.online&&m.tags>s.tags){
     s.tags=m.tags;
     resolve(s,'loss');
     return;
   }
+  if(f.failure||f.crashed)return resolve(s,'failure');
   if(f.grounded)return resolve(s,'disengaged');
   const other=opponent(m);
   if(other)engage(s,other);

@@ -1,4 +1,5 @@
 import {voxels} from './cloud-noise.js';
+import {frontStrength,frontStorm,frontCover,showerStrength,weatherFieldGLSL} from './weather-field.js';
 import * as T from './three.module.js';
 import {windshield} from './windscreen.js';
 import {clamp} from './flight.js';
@@ -14,7 +15,7 @@ export const fronts=[
   {name:'Alpenglow',brief:'Peach skies and sunlit peaks',icon:'sunset',sun:v(.71,.345,.604),sunlight:c(2.00,1.33,.718),ambient:c(.427,.441,.52),haze:c(0xcdc1bf),zenith:c(0x244879),fog:.000025,storm:0,cloud:.414,base:2350,gold:.684}
 ];
 export function weather(id){
-  const w={...fronts[id]};
+  const w={...fronts[id],variable:id===3?1:0};
   for(const k of ['sun','sunlight','ambient','haze','zenith'])w[k]=w[k].clone();
   return w;
 }
@@ -29,19 +30,15 @@ export function observerWeather(w,altitude){
   if(factor<.001)return w;
   for(const k of ['sunlight','ambient','haze','zenith'])highSky[k].copy(w[k]).lerp(fronts[0][k],factor);
   highSky.sun.copy(w.sun);
-  highSky.sun.y+=.235*factor;highSky.sun.normalize();
+  highSky.sun.y+=.235*factor*(1-(w.variable||0));highSky.sun.normalize();
   highSky.storm=w.storm*(1-exposure);highSky.deckStorm=w.storm;
   highSky.fog=w.fog+(fronts[0].fog-w.fog)*factor;
-  for(const k of ['mist','wet','rain','cloud','base','gold','condition'])highSky[k]=w[k];
+  for(const k of ['mist','wet','rain','cloud','base','gold','condition','variable'])highSky[k]=w[k];
   return highSky;
 }
 const keys=['sun','sunlight','ambient','haze','zenith'];
 const numbers=['fog','storm','cloud','base','gold'];
-function mixWeather(to,src,t){
-  for(const k of keys)to[k].lerp(src[k],t);
-  for(const k of numbers)to[k]+=(src[k]-to[k])*t;
-  return to;
-}
+const localWeather=weather(3);
 // The elevated decks share the small weather volume, but have different
 // winds, aspect ratios and world bearings. Keep the flight sampler and the
 // three optical layers above the local cumulus on the same footprints.
@@ -55,7 +52,7 @@ function liquidFraction(w,y){
   const top=Math.min(w.base+5340,upperBase);
   return 1-smooth(top-1090,top,y);
 }
-function upperDensity(sample,x,y,z,t,w,index){
+function upperDensity(sample,x,y,z,t,cloud,index){
   const layer=cloudLayers[index],ice=index===2,bank=index===0;
   const h=(y-layer.height)/layer.radius;
   if(Math.abs(h)>=1)return 0;
@@ -63,23 +60,23 @@ function upperDensity(sample,x,y,z,t,w,index){
   const u=x*.0000167+z*.00000912,v=.17+x*.0000047-z*.00000635,r=z*.0000121-x*.0000065;
   const a=u+(ice?.43:bank?.83:0),b=v+(ice?.61:bank?.18:0),c=r+(ice?.11:bank?.37:0);
   const band=sample(a,b,c,0),moist=sample(a,b,c,1),curl=sample(a,b,c,2);
-  const front=smooth(bank?.527:.49,.724,.62*moist+.38*band+.11*(w.cloud-.46));
+  const front=smooth(bank?.527:.49,.724,.62*moist+.38*band+.11*(cloud-.46));
   if(!ice&&front<(bank?.11:.012))return 0;
   const q=u*(ice?2.91:bank?2.63:3.43)+.24*(moist-.5);
   const s=v*(bank?3.63:2.83)+.16*(curl-.5)+(ice?0:.077*h);
   const j=r*(ice?7.7:bank?3.64:4.81)+.38*(band-.5);
   const f=sample(q,s,j,0),g=sample(q,s,j,1),p=sample(q,s,j,2);
   const lace=sample(q*5.81+.17*g,s*5.14+.17*p,j*6.57+.17*f,1);
-  if(ice)return .09*smooth(.583,.756,.56*band+.44*moist+.48*(g-.5)+.28*(lace-.5)+.1*(w.cloud-.46))*(1-smooth(.23,.98,Math.abs(h)));
+  if(ice)return .09*smooth(.583,.756,.56*band+.44*moist+.48*(g-.5)+.28*(lace-.5)+.1*(cloud-.46))*(1-smooth(.23,.98,Math.abs(h)));
   const crest=.88*(band-.5)+.6*(curl-.49);
   const depth=(1-smooth(.16+.16*front,.42+.43*front,Math.abs(h-crest)))*(1-smooth(.8,1,Math.abs(h)));
   const field=.72*f+.28*g+.42*(p-.49)+.39*(lace-.5);
   return bank?smooth(.11,.84,front)*depth*smooth(.543,.67,field):.8*front*depth*smooth(.503,.68,field);
 }
 // Quantities are looked up in the same periodic field that the GPU raymarches.
-export function sampleCloud(tex,x,y,z,t,w){
+function cloudSampler(tex){
   const data=tex.image.data,N=64;
-  const sample=(x,y,z,ch)=>{
+  return (x,y,z,ch)=>{
     const a=x*N-.5,b=y*N-.5,d=z*N-.5;
     const i=Math.floor(a),j=Math.floor(b),k=Math.floor(d),fx=a-i,fy=b-j,fz=d-k;
     let f=0;
@@ -89,11 +86,23 @@ export function sampleCloud(tex,x,y,z,t,w){
     }
     return f/255;
   };
-  if(y>=upperBase)return upperDensity(sample,x,y,z,t,w,
+}
+export function sampleCloud(tex,x,y,z,t,w){
+  return densityAt(cloudSampler(tex),x,y,z,t,w);
+}
+function densityAt(sample,x,y,z,t,w,local){
+  if(y<=w.base)return 0;
+  const u=(x+14*t)*.000063,v=y*.000066,r=(z+4*t)*.000063;
+  let cloud=w.cloud,storm=w.deckStorm??w.storm;
+  if(w.variable){
+    const front=local??frontStrength(sample,u,r,t);
+    cloud+=(frontCover(front)-cloud)*w.variable;
+    storm+=(frontStorm(front)-storm)*w.variable;
+  }
+  if(y>=upperBase)return upperDensity(sample,x,y,z,t,cloud,
     y>cloudLayers[2].height-cloudLayers[2].radius?2:y>cloudLayers[1].height-cloudLayers[1].radius?1:0);
   const h=(y-w.base)/5340;
   if(h<=0||h>=1)return 0;
-  const u=(x+14*t)*.000063,v=y*.000066,r=(z+4*t)*.000063;
   const cover=sample(u*.36-.32,v*.12-.32,r*.36-.32,1);
   const type=sample(u*.36-.32,v*.12-.32,r*.36-.32,0);
   const shear=smooth(.12,.38,h);
@@ -101,36 +110,64 @@ export function sampleCloud(tex,x,y,z,t,w){
   const j=r+shear*.27*(sample(u*.36-.32,v*.12-.32,r*.36-.32,3)-.5);
   const s=v+.137-.393*q-.208*j+shear*.13*(sample(u*.36-.32,v*.12-.32,r*.36-.32,2)-.5);
   const billow=sample(q,s,j,2);
-  const field=sample(q,s,j,0)*.71+sample(q,s,j,1)*.29+cover*.32-.968+.49*w.cloud+.16*(billow-.51);
-  const tower=smooth(.31,.735,type+.115*w.storm);
-  const foot=(.007+.041*(1-tower)+.033*(1-cover))*(1-.68*w.storm);
-  const depth=.24+.51*tower+.115*w.storm+.13*cover;
+  const field=sample(q,s,j,0)*.71+sample(q,s,j,1)*.29+cover*.32-.968+.49*cloud+.16*(billow-.51);
+  const tower=smooth(.31,.735,type+.115*storm);
+  let foot=(.007+.041*(1-tower)+.033*(1-cover))*(1-.68*storm);
+  if(w.variable){
+    // Growth spreads over the existing floor. The base does not sink
+    // toward the ground as the heart of the tower fills in overhead.
+    const floorTower=smooth(.31,.735,type);
+    foot+=((.007+.041*(1-floorTower)+.033*(1-cover))*.62-foot)*w.variable;
+  }
+  const depth=.24+.51*tower+.115*storm+.13*cover;
   const p=smooth(foot,foot+.071,h)*(1-smooth(.24*depth,depth,h));
   return smooth(-.022,.082,field*p-.146*(1-p));
 }
 export function blendWeather(w,id,dt,f,tex){
-  let target=fronts[id],a=1-Math.exp(-dt*.93);
+  const {x,y,z}=f.pos,t=f.time,sample=cloudSampler(tex);
+  let target=fronts[id],front=0;
+  const variable=id===3?1:0,a=1-Math.exp(-dt*(variable?.42:.93));
+  // Fade a manually changed preset. Traversing a storm does not change
+  // this weight, or move the entire sky to the pilot's local weather.
+  w.variable=(w.variable||0)+(variable-(w.variable||0))*a;
+  if(Math.abs(w.variable-variable)<.0001)w.variable=variable;
+  if(w.variable)front=frontStrength(sample,(x+14*t)*.000063,(z+4*t)*.000063,t);
   if(id===3){
-    const {x,z}=f.pos,t=f.time;
-    const shifts=.47+.27*Math.sin(x*.00022-z*.00027+t*.042)+.18*Math.sin(z*.00043+x*.00017-t*.067)+.13*Math.cos((x+z)*.00053+t*.09);
-    const over=sampleCloud(tex,x,w.base+535,z,t,w);
-    const local=clamp(shifts*.91+over*.09);
-    const sunset=smooth(.61,1,Math.sin(.00017*x+.00013*z+.021*t));
-    target=mixWeather(weather(0),fronts[1],sunset);
-    mixWeather(target,fronts[2],smooth(.47,.84,local));
-    target.cloud=.355+.62*local;
-    target.storm=smooth(.49,.865,local);
-    a=1-Math.exp(-dt*.44);
+    // Keep the sun and deck altitude anchored. Thicken the parcel in
+    // place while the light at the observer responds to its own column.
+    target=localWeather;
+    const storm=frontStorm(front);
+    for(const k of ['sunlight','ambient','haze','zenith'])
+      target[k].copy(fronts[3][k]).lerp(fronts[2][k],storm*.88);
+    target.fog=fronts[3].fog+(fronts[2].fog-fronts[3].fog)*storm*.71;
+    target.cloud=frontCover(front);
+    target.storm=storm;
   }
-  for(const k of ['sun','sunlight','ambient','haze','zenith'])w[k].lerp(target[k],a);
+  for(const k of keys)w[k].lerp(target[k],a);
   w.sun.normalize();
   for(const k of numbers)w[k]+=(target[k]-w[k])*a;
-  const {x,y,z}=f.pos;
-  const cloud=sampleCloud(tex,x,y,z,f.time,w);
+  const cloud=densityAt(sample,x,y,z,t,w,front);
   w.mist=(w.mist||0)+(cloud-(w.mist||0))*(1-Math.exp(-dt*6.3));
-  const ceiling=sampleCloud(tex,x,w.base+530,z,f.time,w);
-  const rain=smooth(.18,.86,w.storm)*(1-smooth(w.base+750,w.base+2080,y))*(.35+.65*ceiling);
-  w.rain=(w.rain||0)+(rain-(w.rain||0))*(1-Math.exp(-dt*2.5));
+  let rain=0;
+  if(w.variable<1&&w.storm>.18){
+    const ceiling=densityAt(sample,x,w.base+530,z,t,w,front);
+    rain=smooth(.18,.86,w.storm)*(.35+.65*ceiling);
+  }
+  if(w.variable){
+    // Trace the visible slant of the shower back upwind to its source.
+    // The floor and heart of a tower can both feed the same rain shaft.
+    const drift=.007*Math.max(0,w.base-y),px=x+14*drift,pz=z+4*drift;
+    const source=drift?frontStrength(sample,(px+14*t)*.000063,(pz+4*t)*.000063,t):front;
+    const intensity=showerStrength(source);
+    let column=0;
+    if(intensity>0){
+      column=densityAt(sample,px,w.base+530,pz,t,w,source);
+      if(column<.68)column=Math.max(column,densityAt(sample,px,w.base+1180,pz,t,w,source));
+    }
+    rain+=(intensity*smooth(.025,.68,column)-rain)*w.variable;
+  }
+  rain*=1-smooth(w.base+750,w.base+2080,y);
+  w.rain=(w.rain||0)+(rain-(w.rain||0))*(1-Math.exp(-dt*(2.5-1.5*w.variable)));
   // Ice crystals in the upper decks soften visibility without
   // reapplying the rain film or putting a sunlit jet back in the storm.
   const liquid=Math.max(w.mist*liquidFraction(w,y),w.rain);
@@ -175,6 +212,7 @@ varying vec2 vUv;
 uniform mat4 rayMatrix;
 uniform vec3 eye,sun,haze,zenith,sunlight,ambient;
 uniform float clock,storm,cloud,base,gold,flash,nearZ,farZ;
+uniform float variable;
 uniform sampler2D depthMap;
 uniform vec2 sceneArea,sceneEdge;
 // Coordinates outside the active viewport must never fetch a stale
@@ -184,6 +222,7 @@ vec2 sceneUV(vec2 p){
 }
 float readDepth(vec2 p){return textureLod(depthMap,sceneUV(p),0.).r;}
 uniform sampler3D noiseTex;
+${weatherFieldGLSL}
 // Slice across the voxel cube on a bias. Adjacent 15.9 km tiles now
 // resolve different cells at every height, even just above the cloud base.
 vec3 cloudParcel(vec3 uv){
@@ -202,7 +241,7 @@ float depth(){
 vec3 rayDir(){return (rayMatrix*vec4(vUv*2.-1.,1.,1.)).xyz;}
 float hash(vec2 uv){return fract(52.982*fract(dot(uv,vec2(.06711056,.00583715))));}
 `;
-const clouds=common+`
+export const clouds=common+`
 uniform float steps,deckStorm,frameOffset,historyWeight,historyTime;
 layout(location=1) out highp vec4 rayTravel;
 uniform mat4 historyClip;
@@ -211,24 +250,28 @@ uniform sampler2D historyMap;
 // The coarse volume defines the layer floor, height and local weather.
 // Shadow probes share the large-scale weather of the primary sample.
 const vec3 frequency=vec3(.000063,.000066,.000063);
-vec2 verticalExtent(vec2 fronts){
-  float tower=smoothstep(.31,.735,fronts.r+.115*deckStorm);
-  float foot=(.007+.041*(1.-tower)+.033*(1.-fronts.g))*(1.-.68*deckStorm);
-  float height=.24+.51*tower+.115*deckStorm+.13*fronts.g;
-  return vec2(foot,height);
+vec3 verticalExtent(vec2 fronts,vec2 local){
+  float tower=smoothstep(.31,.735,fronts.r+.115*local.y);
+  float foot=(.007+.041*(1.-tower)+.033*(1.-fronts.g))*(1.-.68*local.y);
+  if(variable>0.){
+    float floorTower=smoothstep(.31,.735,fronts.r);
+    foot=mix(foot,(.007+.041*(1.-floorTower)+.033*(1.-fronts.g))*.62,variable);
+  }
+  float height=.24+.51*tower+.115*local.y+.13*fronts.g;
+  return vec3(foot,height,local.x);
 }
-float shape(vec3 uv,float humidity,vec2 bounds,float h){
+float shape(vec3 uv,float humidity,vec3 bounds,float h){
   // No lookup can change the result beyond the local cloud's top and foot.
   if(h<=bounds.x||h>=bounds.y)return -.146;
   float profile=smoothstep(bounds.x,bounds.x+.071,h)*(1.-smoothstep(.24*bounds.y,bounds.y,h));
   // Even a completely full voxel cannot influence the densest sun
   // probe when the vertical envelope attenuates it this far.
-  if(profile*(.2564+.32*humidity+.49*cloud)<.034)return -.146;
+  if(profile*(.2564+.32*humidity+.49*bounds.z)<.034)return -.146;
   vec4 n=textureLod(noiseTex,cloudParcel(uv),0.);
-  float field=n.x*.71+n.y*.29+humidity*.32-.968+.49*cloud+.16*(n.b-.51);
+  float field=n.x*.71+n.y*.29+humidity*.32-.968+.49*bounds.z+.16*(n.b-.51);
   return field*profile-.146*(1.-profile);
 }
-float shadowProbe(vec3 uv,float humidity,vec2 bounds,float h,float dist){
+float shadowProbe(vec3 uv,float humidity,vec3 bounds,float h,float dist){
   return shape(uv+sun*frequency*dist,humidity,bounds,h+dist*sun.y/5340.);
 }
 vec3 upperUV(vec2 pos){
@@ -259,12 +302,52 @@ void absorb(float opacity,float t,vec3 lit,inout vec3 light,inout float T,inout 
   moment+=amount*min(50000.,t);
   T-=amount;
 }
+// Visible showers occupy only the space between their parent cell and
+// the first solid surface. Use the same moving columns as the rain on
+// the glass. A slight downwind lean breaks up the edges of the curtains.
+void showers(vec3 d,float limit,float jitter,inout vec3 light,inout float T,inout float moment){
+  if(T<.025)return;
+  float ceiling=base+470.;
+  float top=(ceiling-eye.y)/max(abs(d.y),.0001);
+  float start=d.y<0.?max(0.,-top):0.;
+  float end=min(min(16500.,limit),d.y<0.?eye.y/max(-d.y,.0001):top);
+  if(end<=start+80.)return;
+  // A few stratified samples at cloud resolution. Clear columns skip
+  // the entire ceiling test. No extra geometry or screen pass.
+  float width=(end-start)*.2;
+  float total=0.,weighted=0.;
+  for(int i=0;i<5;i++){
+    float t=start+(float(i)+.5+.34*(fract(jitter+.618*float(i))-.5))*width;
+    vec3 p=eye+d*t;
+    vec2 source=p.xz+vec2(14.,4.)*(clock+.007*max(0.,base-p.y));
+    vec2 uv=source*.000063;
+    float front=frontStrength(noiseTex,uv,clock);
+    float rain=showerStrength(front);
+    if(rain<.01)continue;
+    vec3 probe=vec3(uv.x,(base+530.)*.000066,uv.y);
+    vec4 broad=textureLod(noiseTex,probe*vec3(.36,.12,.36)-.32,0.);
+    vec3 bounds=verticalExtent(broad.rg,stormColumn(front));
+    float density=shape(probe,broad.g,bounds,530./5340.);
+    if(density<.06){
+      probe.y+=650.*.000066;
+      vec3 shear=(broad.rba-.5)*vec3(.19,.13,.27)*smoothstep(.12,.38,1180./5340.);
+      density=max(density,shape(probe+shear,broad.g,bounds,1180./5340.));
+    }
+    rain*=smoothstep(.025,.68,smoothstep(-.022,.082,density));
+    rain*=1.-smoothstep(base+120.,ceiling,p.y);
+    rain*=1.-smoothstep(8500.,16500.,t);
+    total+=rain;weighted+=t*rain;
+  }
+  if(total<.01)return;
+  vec3 color=.43*ambient+vec3(.042,.055,.076)+.08*sunlight*max(0.,dot(d,sun));
+  absorb(variable*(1.-exp(-total*width*.000115)),weighted/total,color,light,T,moment);
+}
 // Continue the low cloud volume around the curved horizon at a coarser
 // spacing. Use the same wind and field through the overlap with the local
 // march. Large weather fronts change coverage without stretching the cells.
 void distantDeck(vec3 d,float limit,float reach,float jitter,inout vec3 light,inout float T,inout float moment){
   if(T<.015||limit<=reach*.69)return;
-  float rangeLimit=148000.+deckStorm*70000.;
+  float rangeLimit=148000.+mix(deckStorm,.45,variable)*70000.;
   vec2 span=shell(base+1710.,1670.,d.y,rangeLimit);
   float start=max(span.x,.69*reach),end=span.y;
   if(start>=min(limit,end))return;
@@ -282,7 +365,8 @@ void distantDeck(vec3 d,float limit,float reach,float jitter,inout vec3 light,in
     vec3 uv=pos*frequency;
     float h=(pos.y-base)/5340.;
     vec4 fronts=textureLod(noiseTex,uv*vec3(.36,.12,.36)-.32,0.);
-    vec2 bounds=verticalExtent(fronts.rg);
+    vec2 local=cloudFront(noiseTex,uv.xz,clock,variable,vec2(cloud,deckStorm));
+    vec3 bounds=verticalExtent(fronts.rg,local);
     if(h<=bounds.x||h>=bounds.y)continue;
     float coverage=smoothstep(.69*reach,reach,t)*smoothstep(0.,min(1800.,width),limit-t);
     float farBlend=smoothstep(31000.,87000.,t);
@@ -290,11 +374,11 @@ void distantDeck(vec3 d,float limit,float reach,float jitter,inout vec3 light,in
     uv=cloudParcel(uv+shear);
     vec3 n=textureLod(noiseTex,uv,0.).rgb;
     float profile=smoothstep(bounds.x,bounds.x+.071,h)*(1.-smoothstep(.24*bounds.y,bounds.y,h));
-    float field=dot(n,vec3(.71,.29,.16))+.32*fronts.g+.49*cloud-1.0496;
+    float field=dot(n,vec3(.71,.29,.16))+.32*fronts.g+.49*local.x-1.0496;
     field=field*profile-.146*(1.-profile);
     vec2 axis=mat2(.823,.568,-.568,.823)*uv.xz;
     vec2 synoptic=textureLod(noiseTex,vec3(axis.x*.089,dot(axis,vec2(.052,-.069)),axis.y*.147)+vec3(.53,.11,.62),0.).rg;
-    field+=coverage*profile*(dot(synoptic-.5,vec2(.31,.18))-.038+.03*deckStorm);
+    field+=coverage*profile*(dot(synoptic-.5,vec2(.31,.18))-.038+.03*local.y);
     if(field<-.14)continue;
     vec3 fine=uv*4.07+.123*n.gbr;
     vec3 f=farBlend==1.?vec3(.5):textureLod(noiseTex,fine,0.).rgb;
@@ -304,7 +388,7 @@ void distantDeck(vec3 d,float limit,float reach,float jitter,inout vec3 light,in
     float opacity=coverage*(1.-exp(-density*min(2.4,width*.0045)))*(1.-smoothstep(46000.,rangeLimit,t));
     vec3 lit=farBlend==1.?vec3(.5):textureLod(noiseTex,fine+.045*sun,0.).rgb;
     float relief=dot(f-lit,vec3(.69,.49,.56));
-    float top=clamp(.08+.46*h/bounds.y+1.04*field+.24*(n.b-.5)+(1.-farBlend)*(.18*(f.g-.5)+.85*relief)+deckStorm*.055,0.,1.);
+    float top=clamp(.08+.46*h/bounds.y+1.04*field+.24*(n.b-.5)+(1.-farBlend)*(.18*(f.g-.5)+.85*relief)+local.y*.055,0.,1.);
     vec3 shade=ambient*.57+vec3(.045,.063,.084);
     vec3 sunlit=sunlight*.81+vec3(.16,.19,.22);
     vec3 col=mix(shade,sunlit,top);
@@ -326,9 +410,12 @@ void upperDeck(int level,vec3 d,float limit,float jitter,inout vec3 light,inout 
   // midpoint can move tens of kilometres as the horizon turns one pixel.
   float path=min(span.y-span.x,22000.);
   float bend=smoothstep(4200.,14000.,path)*(1.-smoothstep(0.,14000.,span.x));
-  vec3 uv=upperUV(origin+d.xz*(span.x+path*(.5-.25*bend)));
+  vec2 center=d.xz*(span.x+path*(.5-.25*bend));
+  vec3 uv=upperUV(origin+center);
+  vec2 column=(eye.xz+center+vec2(14.,4.)*clock)*.000063;
+  float cover=cloudFront(noiseTex,column,clock,variable,vec2(cloud,deckStorm)).x;
   vec3 band=textureLod(noiseTex,uv+(ice?vec3(.43,.61,.11):bank?vec3(.83,.18,.37):vec3(0.)),0.).rgb;
-  float front=smoothstep(bank?.527:.49,.724,dot(band.rg,vec2(.38,.62))+.11*(cloud-.46));
+  float front=smoothstep(bank?.527:.49,.724,dot(band.rg,vec2(.38,.62))+.11*(cover-.46));
   if(!ice&&front<(bank?.11:.012))return;
   float crest=.88*(band.r-.5)+.6*(band.b-.49);
   int count=ice?1:4;
@@ -349,7 +436,7 @@ void upperDeck(int level,vec3 d,float limit,float jitter,inout vec3 light,inout 
     vec3 cell=textureLod(noiseTex,flow,0.).rgb;
     float lace=textureLod(noiseTex,flow*vec3(5.81,5.14,6.57)+.17*cell.gbr,0.).g;
     float field=dot(cell.rg,vec2(.72,.28))+.42*(cell.b-.49)+.39*(lace-.5);
-    float density=ice?.105*smoothstep(.583,.756,dot(band.rg,vec2(.56,.44))+.48*(cell.g-.5)+.28*(lace-.5)+.1*(cloud-.46)):
+    float density=ice?.105*smoothstep(.583,.756,dot(band.rg,vec2(.56,.44))+.48*(cell.g-.5)+.28*(lace-.5)+.1*(cover-.46)):
       bank?5.5*smoothstep(.11,.84,front)*profile*smoothstep(.543,.67,field):1.72*front*profile*smoothstep(.503,.68,field);
     if(density<.002)continue;
     float ds=width*mix(1.,2.*f,bend);
@@ -368,19 +455,21 @@ void main(){
   vec3 un=rayDir(),d=normalize(un);
   rayTravel=vec4(0.);
   // Looking away from the entire atmosphere needs no depth fetch.
-  bool missesSky=(d.y<0.&&eye.y<base)||(d.y>=0.&&eye.y>11230.);
+  bool missesSky=(d.y<0.&&eye.y<base&&variable<=0.)||(d.y>=0.&&eye.y>11230.);
   if(missesSky){gl_FragColor=vec4(0.);return;}
   float invY=(d.y<0.?-1.:1.)/max(1.e-6,abs(d.y));
   float lo=(base-eye.y)*invY,hi=(min(6050.,base+5340.)-eye.y)*invY;
   // Keep the horizontal reach fixed during a zoom climb. A slant range
   // that grows with altitude caused a second bank to emerge ahead.
-  float reach=mix(26400.,49800.,deckStorm);
+  // Do not slide the coarse/fine handoff as the aircraft crosses a front.
+  float reach=mix(26400.,49800.,mix(deckStorm,.45,variable));
   float maxDist=min(50000.,reach/max(.41,length(d.xz)));
   float a=max(0.,min(lo,hi)),endCloud=min(maxDist,max(lo,hi));
   float raw=readDepth(vUv);
   float limit=raw>=1.?220000.:nearZ*farZ/(farZ-raw*(farZ-nearZ))*length(un);
   float b=min(limit,endCloud);
-  if(limit<max(base-eye.y,eye.y-11230.)||(b<=a&&eye.y<base&&limit<maxDist*.69)){
+  bool below=eye.y<base;
+  if(!(below&&variable>0.)&&(limit<max(base-eye.y,eye.y-11230.)||(b<=a&&below&&limit<maxDist*.69))){
     gl_FragColor=vec4(0.);return;
   }
   // Scramble along the viewing ray. The strata are anchored at cloud
@@ -391,6 +480,7 @@ void main(){
   float jitter=fract((seed.x+seed.y)*seed.z+frameOffset+.5*abs(pair.x-pair.y)+pair.y*.25);
   float rangeMoment=0.,t=a,T=1.;
   vec3 light=vec3(0.);
+  if(variable>0.&&below)showers(d,limit,jitter,light,T,rangeMoment);
   if(d.y<0.&&eye.y>6050.){
     for(int k=2;k>=0;k--)upperDeck(k,d,limit,jitter,light,T,rangeMoment);
   }
@@ -409,6 +499,7 @@ void main(){
   // use the same altitude slices, leaving rings across a distant storm.
   float logStep=log2(1.+span/scale)/steps;
   float shift=fract(jitter+.31*pair.x+.73*pair.y)-.5;
+  float maxStorm=mix(deckStorm,1.,variable);
   for(int i=0;i<128;i++){
     if(t>=b||T<.012||float(i)>=steps)break;
     float bin=float(i)+1.;
@@ -416,9 +507,12 @@ void main(){
     float dt=nextT-t;
     vec3 center=(eye+drift+d*(t+.5*dt))*frequency;
     float levelAtCenter=(center.y/.000066-base)/5340.;
-    if(levelAtCenter<=.007*(1.-.68*deckStorm)||levelAtCenter>=.88+.115*deckStorm){t=nextT;continue;}
+    if(levelAtCenter<=.007*(1.-.68*maxStorm)||levelAtCenter>=.88+.115*maxStorm){t=nextT;continue;}
+    // Reuse one local weather lookup for the entire segment, including
+    // the fine-density samples and all three shadow taps in each.
+    vec2 local=cloudFront(noiseTex,center.xz,clock,variable,vec2(cloud,deckStorm));
     vec4 fronts=textureLod(noiseTex,center*vec3(.36,.12,.36)-.32,0.);
-    vec2 bounds=verticalExtent(fronts.rg);
+    vec3 bounds=verticalExtent(fronts.rg,local);
     vec3 shear=(fronts.rba-.5)*vec3(.19,.13,.27)*smoothstep(.12,.38,levelAtCenter);
     float coarse=shape(center+shear,fronts.g,bounds,levelAtCenter);
     if(coarse<(dt<49.?-.073:-.105)){t=nextT;continue;}
@@ -469,7 +563,7 @@ void main(){
       vec3 direct=sunlight*(.009+.106*bounce+(.069+powder*.68+forward*.45)*scatter+(.16+forward*.43)*rim);
       direct*=clamp(1.+relief+edge*.91,.41,1.63);
       vec3 col=indirect+direct;
-      col*=1.-(deckStorm-storm)*.62*(1.-smoothstep(.32,.88,h));
+      col*=1.-max(0.,local.y-storm)*.62*(1.-smoothstep(.32,.88,h));
       col+=vec3(.71,.77,1.)*flash*(.12+scatter*.6);
       col=mix(col,haze*.88,1.-exp(-max(travel-600.,0.)*.000031));
       segment*=1.-smoothstep(maxDist*.59,maxDist,travel);
@@ -480,6 +574,7 @@ void main(){
     t=nextT;
   }
   distantDeck(d,limit,maxDist,jitter,light,T,rangeMoment);
+  if(variable>0.&&!below&&d.y<0.)showers(d,limit,jitter,light,T,rangeMoment);
   if(d.y>=0.&&T>=.015&&limit+12.>6050.-eye.y){
     for(int k=0;k<3;k++)upperDeck(k,d,limit,jitter,light,T,rangeMoment);
   }
@@ -529,7 +624,10 @@ void main(){
   float limit=raw>=1.?220000.:nearZ*farZ/(farZ-raw*(farZ-nearZ))*length(ray);
   vec3 dir=normalize(ray);
   float invY=(dir.y<0.?-1.:1.)/max(1.e-6,abs(dir.y));
-  float lo=(base-eye.y)*invY,hi=(11230.-eye.y)*invY;
+  // The sparse trace contains the rain below the cloud floor too.
+  // Clipping that volume at the deck would leave a hard horizon line.
+  float floorY=variable>0.?0.:base;
+  float lo=(floorY-eye.y)*invY,hi=(11230.-eye.y)*invY;
   if(limit<=max(0.,min(lo,hi))){gl_FragColor=vec4(0.);return;}
   float moment=texture2D(distances,coord).r;
   // Filter premultiplied square-root range. A thin edge shares a texel
@@ -590,7 +688,8 @@ float visibility(vec3 p){
   vec3 uv=(p+sun*max(0.,dt)+vec3(clock*14.,0.,clock*4.))*vec3(.000063,.000066,.000063);
   vec4 n=texture(noiseTex,cloudParcel(uv));
   float layer=texture(noiseTex,uv*vec3(.36,.12,.36)-.32).g;
-  float density=n.r*.71+n.g*.29+layer*.32-.968+.49*cloud+.16*(n.b-.51);
+  float coverage=cloudFront(noiseTex,uv.xz,clock,variable,vec2(cloud,storm)).x;
+  float density=n.r*.71+n.g*.29+layer*.32-.968+.49*coverage+.16*(n.b-.51);
   return (1.-cover)*(1.-.83*smoothstep(-.038,.099,density)*smoothstep(0.,420.,dt));
 }
 void main(){
@@ -1120,7 +1219,7 @@ export function createAtmosphere(renderer){
   let phase=0;
   const air=new T.WebGLRenderTarget(2,2,{depthBuffer:false});
   const origin=new T.Vector3(),previousView=new T.Quaternion();
-  let owner,last=-1,light=0,offset=0,lastFov=0,lastBase=0,lastCloud=0;
+  let owner,last=-1,light=0,offset=0,lastFov=0,lastBase=0,lastCloud=0,lastVariable=0;
   const lastSun=new T.Color(),lastAmbient=new T.Color();
   function changed(a,b,threshold){
     return Math.max(Math.abs(a.r-b.r),Math.abs(a.g-b.g),Math.abs(a.b-b.b))>=threshold;
@@ -1146,6 +1245,7 @@ export function createAtmosphere(renderer){
     const mesh=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({vertexShader,fragmentShader:frag,uniforms,depthTest:false,depthWrite:false}));
     mesh.frustumCulled=false;return mesh;
   }
+  uniforms.variable={value:0};
   const pass=quad(clouds),compose=quad(composite),fogPass=quad(shafts);
   const flecks=airStreaks(uniforms);
   compose.add(flecks);
@@ -1186,6 +1286,7 @@ export function createAtmosphere(renderer){
       const u=uniforms;
       for(const k in w)if(k in u)u[k].value=w[k];
       u.deckStorm.value=w.deckStorm??w.storm;
+      u.variable.value=w.variable||0;
       u.eye.value.copy(cam.position);
       u.nearZ.value=cam.near;
       u.farZ.value=cam.far;
@@ -1278,7 +1379,7 @@ export function createAtmosphere(renderer){
       // reproject the preceding weather into the new view.
       const stable=owner===f&&!still&&elapsed>0&&elapsed<.105&&origin.distanceToSquared(cam.position)<4900&&Math.abs(flash-light)<.14&&
         Math.abs(previousView.dot(cam.quaternion))>.985&&Math.abs(lastFov-cam.fov)<6&&
-        Math.abs(lastBase-w.base)<120&&Math.abs(lastCloud-w.cloud)<.075&&
+        Math.abs(lastBase-w.base)<120&&Math.abs(lastCloud-w.cloud)<.075&&Math.abs(lastVariable-u.variable.value)<.075&&
         !changed(w.sunlight,lastSun,.18)&&!changed(w.ambient,lastAmbient,.074);
       offset=stable?(offset+.61803399)%1:0;
       u.historyWeight.value=stable?.813:0;
@@ -1320,7 +1421,7 @@ export function createAtmosphere(renderer){
       }
       u.historyClip.value.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse);
       owner=f;last=time;light=flash;origin.copy(cam.position);previousView.copy(cam.quaternion);lastFov=cam.fov;
-      lastSun.copy(w.sunlight);lastAmbient.copy(w.ambient);lastBase=w.base;lastCloud=w.cloud;
+      lastSun.copy(w.sunlight);lastAmbient.copy(w.ambient);lastBase=w.base;lastCloud=w.cloud;lastVariable=u.variable.value;
       const swap=history;history=cloudsRT;cloudsRT=swap;
       u.steps.value=normalSteps;
       renderer.setRenderTarget(null);

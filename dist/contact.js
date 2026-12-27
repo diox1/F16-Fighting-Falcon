@@ -34,6 +34,24 @@ export function droneImpact(p,rotation,observer,ground){
   }
   return null;
 }
+// Shared by glancing drone collisions and hostile missile strikes. Spend
+// the impacted side's skin slots once, in the same order used by the jet.
+export function strikeAirframe(f,side,severity,core){
+  f.damage=clamp(f.damage+severity);
+  f.strike=clamp((f.strike||0)+severity);
+  f.strikeRoll=side*(.58+.92*severity);
+  f.speed*=1-.24*severity;
+  const plan=f.fractures.skin;
+  for(let i=0;i<(core?3:2)&&f.panels<plan.length;i++){
+    const slot=plan[f.panels];
+    const site=i*2+(side>0?1:0);
+    const match=plan.findIndex((s,index)=>index>=f.panels&&s.site===site);
+    if(match>=0)plan[match].site=slot.site;
+    if(!(f.skinMask&(1<<site)))slot.site=site;
+    f.skinMask|=1<<slot.site;f.skinWear=Math.max(f.skinWear,slot.threshold);
+    f.panels++;
+  }
+}
 export function contact(f,m,target,dt,play,toast){
   const p=target.pos||target;
   here.subVectors(p,f.pos);
@@ -72,20 +90,7 @@ export function contact(f,m,target,dt,play,toast){
   // A wing clip peels metal on the contact side, rolls the airplane and
   // costs speed. A high closure crossing or a direct ram can end the run.
   const severity=clamp((core?.42:.115)+speed*(core?.008:.0033));
-  f.damage=clamp(f.damage+severity);
-  f.strike=clamp((f.strike||0)+severity);
-  f.strikeRoll=side*(.58+.92*severity);
-  f.speed*=1-.24*severity;
-  const plan=f.fractures.skin;
-  for(let i=0;i<(core?3:2)&&f.panels<plan.length;i++){
-    const slot=plan[f.panels];
-    const site=i*2+(side>0?1:0);
-    const match=plan.findIndex((s,index)=>index>=f.panels&&s.site===site);
-    if(match>=0)plan[match].site=slot.site;
-    if(!(f.skinMask&(1<<site)))slot.site=site;
-    f.skinMask|=1<<slot.site;f.skinWear=Math.max(f.skinWear,slot.threshold);
-    f.panels++;
-  }
+  strikeAirframe(f,side,severity,core);
   m.blast=impactPoint;m.blastAge=0;m.groundBlast=false;
   m.ready=m.action=false;m.aim=0;m.button='';m.rockets.length=0;
   m.hit=m.blast;m.code='CONTACT';m.text='Midair collision';

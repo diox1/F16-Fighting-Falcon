@@ -2,6 +2,7 @@
 // Decoding is deferred until the user enables audio. An unavailable asset doesn't stop flight.
 const clip = value => Math.min(1, Math.max(0, value));
 import {flightResource} from './assets.js';
+import {ignitionSeconds,burnoutSeconds} from './rescue-limits.js';
 const recording = key => flightResource('sfx/' + key + '.mp3')
   .then(response => response.ok ? response.arrayBuffer() : null).catch(() => null);
 // Start and duration in the controller recording, in seconds.
@@ -45,32 +46,46 @@ function airNoise(ctx) {
   return buffer;
 }
 
-// One original voiced "wah" for the radar receiver. Sweep two resonances
-// across a band-limited buzz, like opening the lips from W to a broad AH.
-// Render once so each cycle has the same rounded attack and a silent seam.
-function receiverPulse(ctx) {
-  const rate=24000,buffer=ctx.createBuffer(1,rate/4,rate);
+// One headset receiver, three states. It loses the gaps as the radar
+// settles on us. Only a confirmed launch gets a continuous fast warble.
+export function receiverCue(ctx,stage) {
+  const rate=24000,tau=2*Math.PI;
+  const seconds=[0,1.52,1.0,1.0][stage];
+  const buffer=ctx.createBuffer(1,Math.round(rate*seconds),rate);
   const data=buffer.getChannelData(0);
   const smooth=x=>{x=clip(x);return x*x*(3-2*x)};
-  let phase=0,body=0;
+  let seed=11545,lo=0,hi=0;
   for(let i=0;i<data.length;i++){
-    const t=i/data.length;
-    const open=smooth(t/.27)*(1-smooth((t-.42)/.41));
-    const envelope=smooth(t/.09)*(1-smooth((t-.48)/.4));
-    const pitch=232+38*open-21*t;
-    const first=345+495*open,second=735+665*open;
-    phase+=2*Math.PI*pitch/rate;
-    let voice=0;
-    for(let k=1;k<=9;k++){
-      const a=(pitch*k-first)/155,b=(pitch*k-second)/210;
-      const resonance=1/(1+a*a)+.78/(1+b*b);
-      voice+=Math.sin(phase*k)*(.13/k+resonance/Math.sqrt(k));
+    const t=i/rate;
+    // Narrow receiver hiss. Keep it phase-quiet across the loop seam.
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    const noise=seed/2147483648-1;
+    hi+=.5*(noise-hi);lo+=.13*(noise-lo);
+    const air=(hi-lo)*smooth(t/.004)*smooth((seconds-t)/.004);
+    let wave;
+    if(stage===1){
+      // Blunt little bursts of a sliced carrier, no pitched melody.
+      const x=t<.785?t:t-.785;
+      const env=smooth(x/.009)*smooth((.164-x)/.045);
+      const scan=Math.sin(tau*591*x+.28*Math.sin(tau*83*x));
+      const grain=.78+.22*Math.cos(tau*133*x);
+      wave=env*(grain*(scan+.31*Math.sin(tau*1182*x)+.18*Math.sin(tau*1773*x))+.19*air);
+    }else if(stage===2){
+      // Stable, centered warning with slight beating. Integer cycles wrap
+      // continuously, while the source gain handles onset and release.
+      const phase=tau*812*t+.11*Math.sin(tau*63*t);
+      wave=.73*Math.sin(phase)+.21*Math.sin(2*phase)+.13*Math.sin(3*phase)+.115*Math.sin(tau*821*t)+.087*air;
+    }else{
+      // A rapid change in pulse rate bends the carrier, then cuts away
+      // sharply on each cycle. Leave a little signal in the trough.
+      const sweep=tau*5*t;
+      const phase=tau*1040*t-18*Math.sin(sweep)+.24*Math.sin(tau*89*t);
+      const vent=.15+.85*smooth(.58-.97*Math.cos(sweep+.72));
+      wave=vent*(.87*Math.sin(phase)+.48*Math.sin(phase*.5)+.29*Math.sin(2*phase)+.14*Math.sin(3*phase)+.16*air);
     }
-    // Soften the upper harmonics from saturation before gating the loop.
-    body+=.5*(Math.tanh(1.3*voice)-body);
-    data[i]=envelope*(.42+.58*open)*body;
+    data[i]=Math.tanh(1.24*wave);
   }
-  return buffer;
+  return {buffer,level:[0,.144,.108,.16][stage]};
 }
 
 // Short, scattered pressure step for a weapon detonation.
@@ -164,6 +179,7 @@ export function createSound() {
   let lastPanel = -1, panelNumber = 0, brakeNumber = 0;
   let cold = false, started = -10, nextPuff = 0, relit = -10;
   let lastTouch = -10, buckle = -10;
+  let wreck;
   let scoreName, scoreLevel=0, playing=null, pending=null;
   const cues={lobby:'First-Light',flight:'Slipstream'};
   // The stereo masters are already crossfaded on a bar boundary. Use
@@ -207,7 +223,7 @@ export function createSound() {
       if(error.name!=='AbortError')console.warn('Music unavailable',error);
     }).finally(()=>{if(pending===load)pending=null});
   }
-  let ctx, master, effects, flight, engines, cabin, noise, light, rotor, hiss, buffet, combustion, rattle, rumbleLow, rumbleHigh;
+  let ctx, master, effects, flight, receiverBed, engines, cabin, noise, light, rotor, hiss, buffet, combustion, rattle, rumbleLow, rumbleHigh;
   let runway, airPan, level = .30, lit = false, paused = true, primed = false, cockpit = false;
   let lastTick = -1, lastLight = -10, lastWarn = -1, lastBreak = -1, rpm = 0;
   const jets = [], blades = [], burners = [];
@@ -287,7 +303,8 @@ export function createSound() {
     cabin = filter('lowpass', 16500, -2, pressure);
     airPan = pan(0, cabin);
     // Wind and airframe vibration continue after thrust is lost.
-    flight = gain(0, airPan);
+    receiverBed = gain(1, airPan);
+    flight = gain(0, receiverBed);
     engines = gain(1, flight);
     noise = airNoise(ctx);
     // The pilot hears the mask and canopy directly, inside the cabin filter.
@@ -339,31 +356,31 @@ export function createSound() {
     if (master) master.gain.setTargetAtTime(level, ctx.currentTime, .016);
   }
 
-  // One audio-clock loop on the effects bus, independent of camera
-  // perspective, radio squelch and engine ducking. Keep its phase as
-  // the warning accelerates from tracking to lock to missile launch.
+  // Start each cue on its first attack. Fade and retire the old source on
+  // the audio clock, including during a pause, when frames stop arriving.
+  const receiverCues=[];
   let receiver,warningMode=0;
   function warn(threat=0,inbound=false){
-    // The AI launches as soon as it completes a lock. The shot takes
-    // priority even when the shooter has already reset its lock meter.
+    // A live missile takes priority even if the shooter's lock meter resets.
     const locked=threat>=(warningMode===2?.95:1);
     const mode=inbound?3:locked?2:threat>=(warningMode?.18:.32)?1:0;
     if(mode===warningMode)return;
     const t=ctx.currentTime;
-    const cadence=mode===3?1.4:mode===2?1:.75;
-    if(!receiver){
-      const output=gain(0,effects);
-      const pulse=source(receiverPulse(ctx),cadence,output,true);
-      receiver={volume:output.gain,rate:pulse.playbackRate};
+    // Clear a little space under the headset. Radio and missile
+    // effects bypass this dip, and the engine returns gradually.
+    receiverBed.gain.setTargetAtTime([1,.97,.86,.74][mode],t,mode>warningMode?.03:.16);
+    if(receiver){
+      receiver.output.gain.setTargetAtTime(0,t,.007);
+      receiver.node.stop(t+.05);
+      receiver=null;
     }
-    const {volume,rate}=receiver;
-    volume.cancelScheduledValues(t);
-    if(!mode){
-      volume.setTargetAtTime(0,t,.012);
-      volume.setValueAtTime(0,t+.1);
-    }else{
-      rate.setTargetAtTime(cadence,t,.024);
-      volume.setTargetAtTime(mode===3?.25:mode===2?.196:.126,t,.014);
+    if(mode){
+      const {buffer,level}=receiverCues[mode]??=receiverCue(ctx,mode);
+      const output=gain(0,effects);
+      const node=source(buffer,1,output,true);
+      output.gain.setTargetAtTime(level,ctx.currentTime,.006);
+      node.onended=()=>{node.disconnect();output.disconnect()};
+      receiver={node,output};
     }
     warningMode=mode;
   }
@@ -588,45 +605,84 @@ export function createSound() {
     }
   }
   function seatRelease(t) {
-    // Over the departing jet's blast, two rail latches and a rising
-    // rush of air move past the pilot's helmet.
+    warn();
+    silence();
+    // Follow the pilot away from the wreck, including its recorded fire
+    // and delayed metal impacts. A ground crash keeps the full blast.
+    if(wreck)wreck.gain.setTargetAtTime(0,t+.025,.16);
+    // Cockpit latches part before the seat moves. Wind catches the lid
+    // and sweeps it away to one side.
     for(const side of [-1,1]){
-      const rail=pan(side*.73,effects),start=t+(side<0?.012:.043);
-      spray(start,3550,1610,.52,.002,.006,.19,1.4,rail);
-      tone(start,842,481,.054,.008,.12,rail);
+      const rail=pan(side*.73,effects),start=t+(side<0?0:.029);
+      spray(start,3550,1610,.48,.002,.006,.19,1.4,rail);
+      tone(start,842,481,.058,.008,.12,rail);
     }
-    spray(t+.051,760,4220,.63,.086,.14,.72,.85);
-    spray(t+.09,187,57,1.7,.057,.21,1.1,.57);
+    spray(t+.008,580,210,1.21,.007,.024,.29,.78);
+    spray(t+.024,1650,368,.43,.053,.05,.66,.87,pan(.54,effects));
+  }
+  function seatIgnite(t) {
+    // Impact at the rails, a brief jet under the seat, then a taper
+    // at burnout. The motor is quiet before the harness unlocks.
+    const burn=burnoutSeconds-ignitionSeconds;
+    tone(t,137,44,.175,.019,.37);
+    spray(t,1540,363,.84,.005,.01,.39,.69);
+    spray(t+.003,284,92,2.12,.014,.048,.69,.66);
+    spray(t+.026,103,53,1.29,.048,burn-.2,.51,.73);
+    for(const side of [-1,1]){
+      spray(t+.031,711+side*74,1860+side*330,.32,.086,burn-.29,.54,.96,pan(side*.6,effects));
+    }
+  }
+  function seatDetach(t) {
+    // Harness links and the seat falling away. The pilot can stay in
+    // freefall for some time before releasing the parachute.
+    for(const side of [-1,1]){
+      const at=t+(side<0?0:.023),link=pan(side*.52,effects);
+      spray(at,2720,990,.26,.003,.004,.091,1.26,link);
+      tone(at,922+side*119,517,.028,.006,.084,link);
+    }
+    spray(t+.015,460,123,.56,.018,.023,.34,.85);
   }
   function canopyOpen(t) {
-    // Let the cells fill in sequence and tension both risers at once.
-    spray(t,352,110,1.95,.021,.063,.59,.67);
-    tone(t+.028,128,47,.118,.018,.23);
+    // Lines pay out, air rolls across the fabric, then the risers come taut.
+    spray(t,510,2370,.22,.059,.044,.39,1.27,pan(-.24,effects));
     for(let i=0;i<5;i++){
       const crease=pan(i%2?.59:-.59,effects);
-      spray(t+i*.044,2140-i*206,404,.61-i*.07,.005,.01,.16,.97,crease);
+      spray(t+i*.038,1850-i*223,382,.32-i*.034,.009,.009,.18,.97,crease);
     }
-    spray(t+.152,440,1630,.36,.047,.112,.76,1.29);
+    spray(t+.112,357,107,1.37,.027,.046,.52,.67);
+    tone(t+.137,113,51,.079,.014,.28);
+    spray(t+.179,410,1070,.19,.072,.094,.68,1.29);
   }
-  function canopyAir(t,opened=0,bank=0) {
-    const cells=clip(opened),turn=Math.abs(bank);
-    const wind=pan(bank*.61,effects);
-    // Overlap the gusts. Each starts at a different place in the wind
-    // buffer, so the canopy doesn't turn into a short, audible loop.
-    spray(t,412+turn*177,205,.97-.44*cells+.23*turn,.19,.27,1.22,.65,wind);
-    if(cells>.55){
-      const flap=t+.057+Math.random()*.12;
-      for(let i=0;i<3;i++){
-        spray(flap+i*.033,641+Math.random()*703,323,(.21+.17*turn)/(i+1),.006,.011,.167,1.14,wind);
-      }
-    }
+  function canopyAir(t,opened=0,bank=0,sink=0) {
+    // Overlapping, gently panned wisps. No repeating cloth hits or low
+    // engine-like rumble. The compressed descent clock never raises gain.
+    const lean=Math.max(-1,Math.min(1,bank)),turn=Math.abs(lean);
+    // Speed builds as the pilot dives. Soften the high frequencies as
+    // the cells fill, even if the body still has downward momentum.
+    const fall=1-clip(opened),rush=fall*clip(sink/85)**1.4;
+    const air=.048+.036*fall+.185*rush+.014*turn;
+    const wind=pan(.41*lean+.21*(Math.random()-.5),effects);
+    const wisp=(delay,hz,level)=>{
+      const start=t+delay,end=start+1.12+Math.random()*.28;
+      const bus=gain(0,wind);
+      bus.gain.setValueAtTime(0,start);
+      bus.gain.linearRampToValueAtTime(level,start+.44);
+      bus.gain.linearRampToValueAtTime(0,end);
+      const band=filter('bandpass',hz,.85,bus);
+      band.frequency.setValueAtTime(hz,start);
+      band.frequency.linearRampToValueAtTime(hz*(.68+.54*Math.random()),end);
+      source(noise,1,band,true,Math.random()*3,start).stop(end+.01);
+    };
+    wisp(0,372+turn*112+238*rush+Math.random()*121,air);
+    wisp(.087,1370+580*rush+Math.random()*510,air*(.31+.12*rush));
   }
   function crash(t, water) {
     warn();
     silence();
     // The aircraft bed fades on impact, so the breakup and its tail run
     // on the effects bus. Separate tearing metal from the fuel burst.
-    const shell = filter('lowpass', water?3800:10600, -1, effects);
+    wreck = gain(1,effects);
+    const shell = filter('lowpass', water?3800:10600, -1, wreck);
     for (const side of [-1,1]) {
       const at = t+(side>0?.035:0);
       source(panelTear(ctx), .8+.16*side, pan(side*.63,shell), false, 0, at);
@@ -641,13 +697,13 @@ export function createSound() {
       return;
     }
     const blast = t+.069;
-    spray(blast, 1180, 140, 1.46, .003, .044, .89, .74);
-    spray(blast, 245, 59, 3.24, .009, .136, 1.86, .64);
-    spray(blast+.074, 84, 37, 2.8, .046, .23, 2.27, .75);
-    tone(blast, 107, 32, .34, .035, .83);
+    spray(blast, 1180, 140, 1.46, .003, .044, .89, .74, wreck);
+    spray(blast, 245, 59, 3.24, .009, .136, 1.86, .64, wreck);
+    spray(blast+.074, 84, 37, 2.8, .046, .23, 2.27, .75, wreck);
+    tone(blast, 107, 32, .34, .035, .83, wreck);
     if(light)source(light,.73,pulse(shell,blast,.011,.36,2.91,.94),false,0,blast);
     if(motor){
-      const burn = gain(0,filter('lowpass',3240,-.57,effects));
+      const burn = gain(0,filter('lowpass',3240,-.57,wreck));
       burn.gain.setValueAtTime(0,blast);
       burn.gain.linearRampToValueAtTime(.59,blast+.18);
       burn.gain.linearRampToValueAtTime(.3,blast+.76);
@@ -656,7 +712,7 @@ export function createSound() {
     }
     // Pieces skip across the ground, losing energy as they separate.
     for (const delay of [.17,.243,.389,.552,.81,1.12,1.49]) {
-      const bus = pan(1.65*Math.random()-.825,effects);
+      const bus = pan(1.65*Math.random()-.825,wreck);
       const hz=680+2140*Math.random(),level=.71*Math.exp(-1.39*delay);
       spray(t+delay,hz,hz*.39,level,.002,.012,.31,1.9,bus);
       tone(t+delay,hz*.62,hz*.51,level*.083,.007,.36,bus,'triangle');
@@ -742,7 +798,7 @@ export function createSound() {
       else waiting = null;
     };
   }
-  function play(name, index, wing) {
+  function play(name, index, wing, sink) {
     if (!ctx) return;
     if (Object.hasOwn(transmissions, name)) return transmit(name);
     const t = ctx.currentTime + .004;
@@ -771,6 +827,7 @@ export function createSound() {
       case 'launch':
         warn();
         silence();
+        wreck=null;
         lit = primed = false;
         cold = false;
         started = relit = -10;
@@ -807,11 +864,31 @@ export function createSound() {
       case 'seatRelease':
         seatRelease(t);
         break;
+      case 'seatIgnite':
+        seatIgnite(t);
+        break;
+      case 'seatDetach':
+        seatDetach(t);
+        break;
       case 'canopyOpen':
         canopyOpen(t);
         break;
       case 'canopyAir':
-        canopyAir(t,index,wing);
+        canopyAir(t,index,wing,sink);
+        break;
+      case 'canopyBrake':
+        // Tension on the two control lines, then cloth bunching overhead.
+        spray(t,1560,350,.096,.025,.049,.27,1.8);
+        spray(t+.065,445,256,.14,.046,.07,.41,.96);
+        break;
+      case 'canopyCut':
+        for(const side of [-1,1]){
+          const latch=pan(side*.66,effects),at=t+(side<0?0:.047);
+          spray(at,3820,1220,.44,.001,.007,.074,1.48,latch);
+          tone(at+.003,967+side*87,556,.052,.009,.068,latch);
+        }
+        spray(t+.062,710,2570,.72,.026,.047,.36,1.24);
+        spray(t+.092,273,109,.84,.057,.11,.64,.76);
         break;
       case 'pilotLanding':
         spray(t,223,73,index?.81:1.52,.008,.036,.5,.68);

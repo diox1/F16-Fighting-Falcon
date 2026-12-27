@@ -1,8 +1,17 @@
+import {ignitionSeconds,seatSeconds} from './rescue-limits.js';
+
+// The seat events follow the pilot's clock, including slow playback and
+// pauses. The canopy itself is cued by actual inflation, not elapsed time.
+export function seatStages(previous,time,play){
+  if(previous<ignitionSeconds&&time>=ignitionSeconds)play('seatIgnite');
+  if(previous<seatSeconds&&time>=seatSeconds)play('seatDetach');
+}
+
 // Listen at the trailing camera during a shot, then at the aircraft.
 // Physical pressure fronts still reach and buffet the aircraft while the
 // camera is away. Never replay an arrival that the pilot already missed.
 export function createImpactAudio(watch,play){
-  let aircraft,heard=false,earlyCue=false,rescue,open=false,landed=false,flutter=0,ping=0;
+  let aircraft,heard=false,earlyCue=false,rescue,seatTime=0,open=false,landed=false,braking=false,flutter=0,ping=0;
   const airbursts=[];
   function capture(name){
     if(name!=='blastWave'&&name!=='airBurst'&&name!=='splashDrone')return false;
@@ -44,18 +53,27 @@ export function createImpactAudio(watch,play){
     const r=m.rescue;
     if(!r)return;
     if(rescue!==r){
-      rescue=r;open=landed=false;flutter=.24;ping=.3;
+      rescue=r;open=landed=braking=false;seatTime=0;flutter=seatSeconds;ping=.3;
       play('seatRelease');
     }
     if(r.status==='descending'){
+      seatStages(seatTime,r.time,play);seatTime=r.time;
       if(!open&&r.deploy>=.45){play('canopyOpen');open=true}
+      if(open&&r.brake>.4&&!braking){play('canopyBrake');braking=true}
+      if(r.brake<.1)braking=false;
       if(r.time>=flutter){
         const bank=Math.max(-1,Math.min(1,r.bank||0));
-        play('canopyAir',r.deploy,bank);
-        flutter=r.time+.49-.1*Math.abs(bank)+.06*Math.sin(r.time*3.25);
+        // Use the uncompressed descent rate. A fast-forwarded glide
+        // over high terrain should still sound as gentle as final approach.
+        play('canopyAir',r.deploy,bank,r.sink);
+        flutter=r.time+.49+.14*(r.brake||0)-.1*Math.abs(bank)+.06*Math.sin(r.time*3.25);
       }
     }else{
-      if(!landed){play('pilotLanding',r.status==='safe');landed=true}
+      if(!landed){
+        if(r.status==='cut')play('canopyCut');
+        else play('pilotLanding',r.status==='safe');
+        landed=true;
+      }
       if(r.status==='safe'&&r.elapsed>=ping){
         play('rescueBeacon');
         ping=r.elapsed+1.2;

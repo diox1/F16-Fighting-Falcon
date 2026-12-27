@@ -5,7 +5,7 @@ import {Scene} from '../dist/three.module.js';
 import {createTerrain,ground} from '../dist/terrain.js';
 import {Flight} from '../dist/flight.js';
 import {carrier,serviceAt} from '../dist/airfields.js';
-import {attach,capacity,jettison,presets} from '../dist/payload.js';
+import {attach,capacity,consume,coreFuel,externalFuel,jettison,presets} from '../dist/payload.js';
 import {spendWeapon,reloadWeapons} from '../dist/reload.js';
 import {locations,sortie,tick} from '../dist/missions.js';
 import {serviceFreeFlight} from '../dist/service.js';
@@ -96,4 +96,27 @@ test('server and mission stocks stay separate, and solo reload still works in th
   f.speed=0;f.fuel=0;f.losses=3;kit.missiles=0;
   serviceFreeFlight(f,m,5,play,toast);
   assert.equal(kit.missiles,1);assert.equal(f.fuel,capacity(kit,3));
+});
+
+test('only landing replenishes tank fuel, and a damaged rack cannot take a replacement',()=>{
+  for(const index of [1,9]){
+    const {f,m,frame,kit,play,toast}=spawn(index);
+    f.grounded=false;f.time=60;f.throttle=1;f.burner=1;
+    consume(f,60);frame(0);
+    const start=f.fuel,tanks=externalFuel(f);
+    assert.ok(tanks>0&&start<coreFuel);
+    spendWeapon(kit,'missiles',50);
+    assert.ok(reloadWeapons(f,m,play,toast));
+    assert.equal(f.fuel,start);assert.equal(externalFuel(f),tanks);
+    f.losses=1;consume(f,0);assert.ok(jettison(f));
+    const remaining=f.fuel;
+    spendWeapon(kit,'missiles',50);
+    assert.ok(reloadWeapons(f,m,play,toast));
+    assert.equal(f.fuel,remaining);assert.equal(externalFuel(f),0);
+    f.grounded=true;f.speed=0;
+    serviceFreeFlight(f,m,5,play,toast);
+    assert.equal(f.fuel,coreFuel+880);assert.equal(externalFuel(f),880);
+    f.grounded=false;assert.ok(jettison(f));
+    assert.equal(f.fuel,coreFuel);
+  }
 });

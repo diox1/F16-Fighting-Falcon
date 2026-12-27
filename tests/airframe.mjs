@@ -380,3 +380,56 @@ test('oleo travel keeps three tires grounded and a burst carcass stays flat thro
   };
   for(const side of [0,-1,1,0])for(const strut of [0,.13,.29,.31,0])check(side,strut);
 });
+
+test('ejecting uncouples the original canopy and chair and resets the intact jet without copying vertices',async t=>{
+  const {createSeatRelease,placeHarness}=await import('../dist/seat-release.js');
+  const {Flight}=await import('../dist/flight.js');
+  const {beginRescue,stepRescue}=await import('../dist/rescue.js');
+  const jet=aircraft(t),scene=new T.Scene(),rig=new T.Group();
+  scene.add(jet.group);
+  const release=createSeatRelease(scene,jet);
+  const initial=jet.releaseParts.map(({mesh})=>mesh.geometry);
+  const glass=jet.releaseParts.find(({mesh})=>mesh.material.name==='canopy coating').mesh;
+  const pilot=jet.group.getObjectByName('pilot body');
+  assert.ok(glass.visible&&pilot.visible);
+  const ground=()=>10,m={};
+  const f=new Flight({pos:[3000,2300,-1800],speed:262,hdg:21,pitch:-3,throttle:1},ground,()=>{});
+  f.surface='air';
+  const r=beginRescue(f,m,ground,true);
+  const draw=dt=>{
+    stepRescue(f,m,{},dt,ground);
+    release(f,r);
+    placeHarness(rig,r,f);
+    scene.updateMatrixWorld(true);
+  };
+  draw(0);
+  const canopy=scene.getObjectByName('Released canopy');
+  const shell=canopy.getObjectByName('Departing canopy coating');
+  assert.ok(canopy.visible&&!glass.visible&&!pilot.visible);
+  assert.equal(shell.geometry.attributes.position,glass.geometry.attributes.position);
+  assert.equal(shell.material.side,T.DoubleSide);
+  assert.notEqual(shell.material,glass.material);
+  assert.ok(shell.matrixWorld.equals(glass.matrixWorld)||shell.matrixWorld.elements.every((n,i)=>Math.abs(n-glass.matrixWorld.elements[i])<1e-7));
+  for(const [i,{mesh,spans}] of jet.releaseParts.entries()){
+    const original=initial[i];
+    assert.equal(mesh.geometry.attributes.position,original.attributes.position);
+    const removed=spans.reduce((n,s)=>n+s.end-s.start,0);
+    assert.equal(original.index.count-removed,mesh.visible?mesh.geometry.index.count:0);
+  }
+  draw(.15);
+  const local=p=>jet.group.worldToLocal(p.clone());
+  near(local(rig.position),vec(0,-.86,-3.994));
+  const bow=vec(0,.42,-5.45).applyMatrix4(shell.matrixWorld);
+  assert.ok(local(bow).y>3.5);
+  draw(.32);
+  assert.ok(rig.position.y-jet.group.position.y>7);
+  draw(.34);
+  near(rig.position,r.pos);
+  release(f,null);
+  assert.ok(!canopy.visible&&glass.visible&&pilot.visible);
+  for(const [i,{mesh}] of jet.releaseParts.entries())assert.equal(mesh.geometry,initial[i]);
+  release(f,r);
+  assert.equal(scene.getObjectByName('Released canopy'),canopy);
+  r.voluntary=false;
+  assert.ok(release(f,r)>0);
+});

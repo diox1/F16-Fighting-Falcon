@@ -295,7 +295,11 @@ body:not(.touchDevice) #flightKit .icon {display:none}
 .touchDevice #flight #flightKit #reload:enabled {color:#bcffd3;border-color:#aaffc58c}
 .touchDevice #flight #flightKit #reload:enabled:active {color:#16202b}
 .touchDevice #flight #flightKit #reload:disabled {color:#d2d8de;border-color:#fff3}
-.touchDevice #flight #fuelReadout,
+.touchDevice #flight #flightKit #fuelReadout{
+  flex:none;width:auto;height:auto;min-height:var(--tool);font-size:calc(var(--label) + 1px);
+  border:none;align-items:center;justify-content:center;
+}
+.touchDevice #flight #flightKit #fuelReadout,
 .touchDevice #flight #notice {
   position:fixed;
   left:auto;
@@ -329,7 +333,7 @@ body:not(.touchDevice) #flightKit .icon {display:none}
   border-radius:7px;
   line-height:1.14;
 }
-.touchDevice #flight:has(#flightKit:not([hidden]) button:not([hidden])) #orders {
+.touchDevice #flight:has(#flightKit:not([hidden]) button:not(#fuelReadout):not([hidden])) #orders {
   bottom:calc(var(--bottom) + var(--key) + var(--gap));
 }
 .touchDevice #flight #orders b {display:none}
@@ -394,7 +398,7 @@ body:not(.touchDevice) #flightKit .icon {display:none}
   }
   .touchDevice #flight #notice {max-width:38%}
   .touchDevice #flight #orders,
-  .touchDevice #flight:has(#flightKit:not([hidden]) button:not([hidden])) #orders {
+  .touchDevice #flight:has(#flightKit:not([hidden]) button:not(#fuelReadout):not([hidden])) #orders {
     bottom:calc(var(--deck) + max(var(--stick) + var(--tool),3 * var(--key)) + 3 * var(--gap));
   }
 }

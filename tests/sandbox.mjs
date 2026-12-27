@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Scene,PerspectiveCamera} from '../dist/three.module.js';
+import {beginRescue} from '../dist/rescue.js';
 import {weather} from '../dist/atmosphere.js';
 import {recorder} from '../dist/recorder.js';
 import {fleet} from '../dist/fleet.js';
@@ -19,11 +20,12 @@ function practice(options=both,kit={},terrain=()=>-180,start=missions[0].start){
   const f=new Flight(start,terrain,play),m=sortie(0,options);
   attach(f,m,kit);
   tick(f,m,0,play,toast,terrain);
-  function step(seconds=1/60,steer=()=>({})){
+  function step(seconds=1/60,steer=()=>({}),allowShootdown=false){
     for(let i=0;i<Math.round(60*seconds);i++){
       const input=steer(f,m);
       f.step(1/120,input,true,0);f.step(1/120,input,true,0);
       tick(f,m,1/60,play,toast,terrain);
+      if(allowShootdown&&f.crashed&&f.failure.startsWith('Shot down'))return;
       assert.ok(!f.failure,f.failure);
     }
   }
@@ -52,6 +54,41 @@ function pursue(f,m){
 function trackUntilLock(step,m){
   for(let i=0;i<8*60&&!m.ready;i++)step(1/60,pursue);
 }
+test('Free Flight rewards tracking across a mix of inbound, crossing and tail shots',()=>{
+  // Make the same 96 passes per tier. Update the stick six times per
+  // second and wait for a real lock and a simulated trigger reaction.
+  const passes=[[0,750],[0,1600],[30,1800],[80,2500],[145,3100],[180,3700]];
+  const degree=Math.PI/180;
+  const results=[0,1,2,3].map(difficulty=>{
+    let shots=0,kills=0;
+    for(const speed of [180,230,310,420])for(const [course,range] of passes)
+    for(const offset of [-9,12])for(const delay of [.2,.5]){
+      const start={pos:[0,1800,0],speed,throttle:.66};
+      const {m,f,step}=practice({enemies:true,difficulty},{},()=>-100,start);
+      const jet=m.foe;
+      jet.pos.copy(f.pos).addScaledVector(f.forward,range*Math.cos(offset*degree))
+        .addScaledVector(f.right,range*Math.sin(offset*degree));
+      jet.hdg=f.heading+(course+offset)*degree;
+      jet.speed=speed;jet.cool=99;
+      let input,lockedAt;
+      for(let frame=0;frame<15*60;frame++){
+        if(frame%10===0)input=pursue(f,m);
+        if(m.ready)lockedAt??=f.time;else lockedAt=undefined;
+        m.action=lockedAt!==undefined&&f.time-lockedAt>delay;
+        step(1/60,()=>input);
+        if(!m.foe||(m.shots?!m.rockets.length:frame>8*60))break;
+      }
+      shots+=m.shots;kills+=m.kills;
+    }
+    return {shots,kills};
+  });
+  const summary=JSON.stringify(results);
+  assert.ok(results[0].kills>=72&&results[1].kills>=40&&results[3].kills>=10,summary);
+  for(const [i,{shots,kills}] of results.entries()){
+    assert.ok(kills<shots,summary);
+    if(i)assert.ok(kills<results[i-1].kills,summary);
+  }
+});
 function lineUp(step,m){
   for(let i=0;i<900&&!(m.ready&&Math.abs(m.drop.steer)<.5);i++){
     step(1/60,()=>({yaw:Math.max(-1,Math.min(1,m.drop.steer))}));
@@ -113,7 +150,7 @@ test('a pursued jet accelerates out of a closing pass without instantly matching
   assert.ok(lock&&nearest>300&&nearest<500);
   assert.ok(jet.speed>f.speed&&f.pos.distanceTo(jet.pos)>nearest+100);
 });
-test('a jet requires lock, consumes one round, then reappears on a flank',()=>{
+for(const delay of [0,1])test('a jet requires lock, consumes one round, then reappears on a flank, trigger delay '+delay,()=>{
   const {m,f,step,sounds}=practice({enemies:true});
   const first=m.foe;
   m.action=true;step();
@@ -126,19 +163,23 @@ test('a jet requires lock, consumes one round, then reappears on a flank',()=>{
   step(5);assert.ok(m.foe&&m.foe!==first&&!m.ready);
   assert.ok(m.foe.pos.distanceTo(f.pos)>2500&&m.foe.pos.distanceTo(f.pos)<3000);
   assert.ok(sounds.includes('splashDrone'));
-  let peak=0;
+  let peak=0,held=0;
   step(12,(f,m)=>{
     peak=Math.max(peak,Math.abs(f.bank));
     if(!m.foe||m.kills===2)return {};
-    m.action=m.ready;
+    held=m.ready?held+1/60:0;
+    m.action=held>delay;
     return pursue(f,m);
   });
-  // The second contact makes a crossing pass, evading the hurried shot.
-  assert.ok(peak>.58&&m.kills===1&&m.shots===2&&!m.loadout.missiles);
-  assert.ok(sounds.includes('airBurst'));
+  // The second contact crosses the nose. A prompt shot catches it,
+  // but hesitating for a second lets it turn across the firing line.
+  assert.ok(peak>.58&&m.shots===2&&!m.loadout.missiles);
+  assert.equal(m.kills,delay?1:2);
+  assert.equal(sounds.includes('airBurst'),Boolean(delay));
 });
 test('cycling resets lock, bombs ignore mid-flight switching, empty stations auto-select',()=>{
   const {m,f,step}=practice();
+  m.foe.cool=120; // Keep the fighter as a selectable target throughout this bombing test.
   trackUntilLock(step,m);assert.ok(m.air&&m.ready);
   m.switchTarget=true;step();
   assert.ok(!m.air&&!m.ready&&m.aim<.1);
@@ -154,6 +195,7 @@ test('cycling resets lock, bombs ignore mid-flight switching, empty stations aut
 test('auto selection and terrain masking never permit an empty or hidden shot',()=>{
   let ridge=false;
   const {m,step}=practice(both,{tip:'empty'},(x,z)=>ridge&&z>2100&&z<3100?1850:130);
+  m.foe.cool=120; // Isolate terrain masking from incoming fire.
   assert.ok(!m.air&&m.tower&&!m.ships);
   ridge=true;step(1.5);m.action=true;step();
   assert.ok(!m.ready&&!m.shots&&!m.sensor);
@@ -178,20 +220,85 @@ function incoming(tape){
   assert.equal(m.flares.length,0,'launch alone must not release flares');
   return flight;
 }
-test('an enemy shot tags a straight flight without releasing flares or damaging the jet',()=>{
-  const {f,m,step}=incoming();
+test('a direct hostile missile destroys the plane once and starts an airborne rescue',()=>{
+  const {f,m,step,sounds}=incoming();
   step(m.incoming.duration-.1);
   assert.ok(m.incoming&&!m.tags&&!m.flares.length);
-  step(.2);
+  step(.2,undefined,true);
   assert.ok(!m.incoming&&m.tags===1&&!m.done&&!m.button);
-  assert.equal(f.damage,0);
+  assert.equal(f.damage,1);
+  assert.ok(f.crashed&&f.panels>=3&&f.skinMask);
+  assert.equal(f.surface,'air');
+  assert.match(f.failure,/^Shot down/);
+  const pilot=beginRescue(f,m,f.ground);
+  assert.equal(pilot.status,'descending');
+  tick(f,m,.05,()=>{},()=>{},f.ground);
+  assert.equal(beginRescue(f,m,f.ground),pilot);
+  assert.equal(sounds.filter(s=>s==='impact').length,1);
   assert.equal(m.flares.length,0);
+});
+for(const hz of [30,60,120,240])test('Medium confirms and fires during ordinary turns at '+hz+' Hz',()=>{
+  const {m,f}=practice({enemies:true,difficulty:1});
+  const dt=1/hz,sub=Math.ceil(120/hz),quiet=()=>{};
+  let confirmed=0,locks=0,missiles=0,round=null;
+  // Reproduce the case where a 57-degree bank starting at 69% used to
+  // yield six apparent 100% locks and no shots in the first minute.
+  for(let i=0;i<60*hz&&!f.crashed;i++){
+    const bank=m.threat>.69?57*Math.PI/180:0;
+    const input={roll:Math.max(-1,Math.min(1,3.5*(bank-f.bank)))};
+    for(let j=0;j<sub;j++)f.step(dt/sub,input,false,0);
+    tick(f,m,dt,quiet,quiet,f.ground);
+    if(m.threat===1&&!confirmed){confirmed=f.time;locks++}
+    if(m.incoming&&!round){
+      assert.ok(confirmed&&Math.abs(f.time-confirmed-.55)<=dt+.001);
+      assert.ok(m.incoming.hostile&&m.incoming.serial<0);
+      assert.equal(m.rockets.length,0);
+      confirmed=0;missiles++;
+    }
+    if(round&&m.incoming){
+      assert.ok(round.start.distanceTo(round.pos)>0);
+      assert.ok(Math.abs(round.rot.length()-1)<1e-5);
+    }
+    if(round&&!m.incoming){
+      const blast=m.impacts.at(-1);
+      assert.ok(blast.hostile&&blast.serial===round.serial);
+      assert.equal(blast.kind,'air');
+    }
+    round=m.incoming;
+  }
+  assert.ok(missiles>=1&&missiles<=5);
+  assert.ok(f.crashed&&f.damage===1&&m.tags>=1);
+  assert.equal(locks,missiles);
+  assert.equal(m.shots,0);
+});
+test('cover cancels even a confirmed lock, and an intervening ridge catches an airborne shot',()=>{
+  let ridge=Infinity;
+  const ground=(_x,z)=>Math.abs(z-ridge)<30?2800:-180;
+  const {m,f,step}=practice({enemies:true,difficulty:1},{},ground);
+  for(let i=0;i<30*60&&m.threat<1;i++)step();
+  assert.equal(m.threat,1);
+  ridge=(m.foe.pos.z+f.pos.z)*.5;
+  step();
+  assert.ok(!m.incoming&&!m.threat);
+  assert.equal(m.dodges,1);
+  ridge=Infinity;
+  for(let i=0;i<30*60&&!m.incoming;i++)step();
+  assert.ok(m.incoming);
+  const shot=m.incoming;
+  ridge=shot.start.z-300;
+  step(1);
+  assert.equal(m.incoming,null);
+  assert.equal(m.impacts.at(-1).kind,'ground');
+  assert.equal(m.impacts.at(-1).serial,shot.serial);
+  assert.equal(m.tags,0);
+  assert.equal(m.dodges,2);
 });
 for(const side of [-1,1])test('a timely hard bank beats the shot, a gentle turn or late roll cannot, side '+side,()=>{
   for(const [delay,roll,pitch,evaded] of [[0,.25,.08,false],[.8,1,0,true],[1.75,1,.4,true],[2.65,1,.9,false]]){
     const {f,m,step}=incoming(),shot=m.incoming;
-    step(delay);
-    while(m.incoming)step(1/60,()=>({roll:side*roll,pitch}));
+    step(delay,undefined,!evaded);
+    while(m.incoming)step(1/60,()=>({roll:side*roll,pitch}),!evaded);
+    assert.equal(f.damage>0,!evaded);
     assert.equal(m.dodges,Number(evaded));
     assert.equal(m.tags,Number(!evaded));
     if(evaded){
@@ -463,4 +570,39 @@ test('the R-3 extends camera range on both reconnaissance assignments',()=>{
     tick(f,m,1/60,silent,silent,sea);
     assert.ok(id===3?m.lock===0:!m.ready);
   }
+});
+
+for(const hz of [30,60,120,240])test('wing burst on the same pass has consistent damage at '+hz+' Hz',()=>{
+  const {f,m,sounds}=incoming();
+  const shot=m.incoming,dt=1/hz,quiet=()=>{};
+  // The player has displaced six metres to the left of the coasting shot.
+  // Keep the final approach independent of the aim algorithm.
+  shot.pos.copy(f.pos).addScaledVector(f.forward,-20).addScaledVector(f.right,6);
+  shot.velocity.copy(f.forward).multiplyScalar(f.speed+500);
+  shot.duration=.08;
+  shot.last.copy(f.pos);
+  m.flares=[{time:f.time}];
+  for(let i=0;i<hz&&m.incoming;i++){
+    f.time+=dt;f.pos.addScaledVector(f.forward,f.speed*dt);
+    tick(f,m,dt,s=>sounds.push(s),quiet,f.ground);
+  }
+  assert.equal(m.tags,1);
+  assert.ok(!m.incoming&&!f.crashed&&!f.failure);
+  assert.equal(f.panels,2);
+  assert.ok(f.skinMask&&f.strike>0&&f.strikeRoll>0);
+  assert.ok(Math.abs(f.damage-(.4+.32*2/4.75))<.00001);
+  assert.ok(sounds.includes('break'));
+  assert.equal(m.impacts.filter(h=>h.hostile).length,1);
+  assert.equal(beginRescue(f,m,f.ground),null);
+  // The same fragment burst is fatal to an already compromised fighter.
+  const round={...shot,serial:shot.serial-1,time:f.time,age:0};
+  round.pos.copy(f.pos).addScaledVector(f.forward,-20).addScaledVector(f.right,6);
+  round.last.copy(f.pos);
+  m.incoming=round;m.flares=[{time:f.time}];
+  for(let i=0;i<hz&&m.incoming;i++){
+    f.time+=dt;f.pos.addScaledVector(f.forward,f.speed*dt);
+    tick(f,m,dt,quiet,quiet,f.ground);
+  }
+  assert.ok(f.crashed&&f.damage===1&&beginRescue(f,m,f.ground));
+  assert.equal(m.tags,2);
 });

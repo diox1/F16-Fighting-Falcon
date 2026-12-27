@@ -101,7 +101,7 @@ export function createMultiplayerServer({
   // can be found without exposing its roster, flight positions or admin.
   function listing(r){
     const {code,title,phase,mode,scenario,separation}=r;
-    return {code,title,phase,mode,scenario,separation,private:!!r.pin,count:r.players.size,
+    return {code,title,phase,paused:!!r.game?.paused,mode,scenario,separation,private:!!r.pin,count:r.players.size,
       ...(mode==='coop'&&{difficulty:r.difficulty})};
   }
   function describe(r){
@@ -128,9 +128,16 @@ export function createMultiplayerServer({
     }
     if(!res.write(line))p.stalled=Date.now();
   }
+  function syncRoom(p,initial=false){
+    write(p,JSON.stringify(snapshot(p))+'\n',true);
+    // A frozen match sends no periodic frames. Send its exact final pose
+    // on pause, reconnect, roster change and recovery from backpressure.
+    const game=p.room.game;
+    if(game&&(initial||game.paused))write(p,frameLine(game.frame(),p.compact),game.paused);
+  }
   function publish(room){
     room.version++;
-    for(const p of room.players.values())if(p.stream)write(p,JSON.stringify(snapshot(p))+'\n',true);
+    for(const p of room.players.values())if(p.stream)syncRoom(p);
   }
   // An immediate notice on connected streams supplements the browser's
   // status poll. Never enqueue duplicate frames for backpressured streams.
@@ -156,10 +163,9 @@ export function createMultiplayerServer({
     res.on('drain',()=>{
       if(p.stream!==res)return;
       p.stalled=0;
-      if(p.refresh){p.refresh=false;write(p,JSON.stringify(snapshot(p))+'\n',true)}
+      if(p.refresh){p.refresh=false;syncRoom(p)}
     });
-    write(p,JSON.stringify(snapshot(p))+'\n',true);
-    if(p.room.game)write(p,frameLine(p.room.game.frame(),compact));
+    syncRoom(p,true);
     if(registry)write(p,JSON.stringify({type:'history',messages:registry.history(p.room.code,32,p.team)})+'\n');
     if(updates.enabled){
       const update=updates.status();
@@ -252,7 +258,13 @@ export function createMultiplayerServer({
     const r=p.room;
     if(r.admin!==p.id)failure(403,'Only the room admin can do that');
     if(b.match!==r.match)failure(409,'The match changed. Try again');
-    if(action==='lobby'){
+    if(action==='pause'||action==='resume'){
+      if(!r.game||r.game.won)failure(409,'No active match to pause or resume');
+      const paused=action==='pause';
+      if(r.game.paused===paused)return snapshot(p);
+      r.game.paused=paused;
+      if(!paused){r.tickAt=performance.now();r.broadcast=0}
+    }else if(action==='lobby'){
       if(!r.game)failure(409,'Already in the lobby');
       r.game=null;r.phase='lobby';
     }else{
@@ -271,13 +283,13 @@ export function createMultiplayerServer({
       }else{
         if(r.mode==='teams'&&new Set([...r.players.values()].map(q=>q.team)).size<2)
           failure(409,'Assign at least one pilot to each team');
-        r.match++;r.game=new Match(r,ground);r.phase='playing';r.broadcast=0;r.returnAt=0;
+        r.match++;r.game=new Match(r,ground);r.phase='playing';r.broadcast=0;r.returnAt=0;r.tickAt=performance.now();
       }
     }
     publish(r);return snapshot(p);
   }
   const queueActions=new Set(['wait','claim','cancel']);
-  const actions=new Set(['create','join','configure','start','lobby','move','leave','fire','state','chat',...queueActions]);
+  const actions=new Set(['create','join','configure','start','pause','resume','lobby','move','leave','fire','state','chat',...queueActions]);
   async function route(req,res){
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Cache-Control','no-store');
@@ -355,6 +367,7 @@ export function createMultiplayerServer({
     if(action==='state'){
       limit('flight:'+p.id,36,1000);
       if(!room.game||b.match!==room.match)failure(409,'Inactive match');
+      if(room.game.paused)failure(409,'Match paused');
       check(room.game.state(p.id,b),'Invalid flight update');
       return json(res,204);
     }
@@ -366,6 +379,7 @@ export function createMultiplayerServer({
       return json(res,200,{ok:true});
     }
     if(action==='fire'){
+      if(room.game?.paused)failure(409,'Match paused');
       if(!room.game||b.match!==room.match||!room.game.fire(p.id,b.target,b.life,b.pose))
         failure(409,b.target==='base:bomb'||b.target==='base:missile'?
           'Check base range, gear and weapon readiness':'Wait for a lock and a ready missile');
@@ -381,9 +395,9 @@ export function createMultiplayerServer({
         ...(error.update&&{update:error.update})});
     });
   });
-  let last=performance.now(),sweep=0,heartbeat=0;
+  let sweep=0,heartbeat=0;
   const tick=setInterval(()=>{
-    const now=performance.now(),dt=minStep((now-last)/1000);last=now;
+    const now=performance.now();
     if(now>sweep){
       sweep=now+500;
       const stamp=Date.now();
@@ -399,8 +413,11 @@ export function createMultiplayerServer({
       gate.tick();
       for(const [key,row] of limits)if(row.until<=stamp)limits.delete(key);
     }
-    for(const r of rooms.values())if(r.game){
-      if(!r.game.won)r.game.step(dt);
+    for(const r of rooms.values())if(r.game&&!r.game.paused){
+      // Reset the time origin at resume, including a partial first tick.
+      // Transport heartbeats, patch notices and chat keep using wall time.
+      if(!r.game.won)r.game.step(minStep((now-r.tickAt)/1000));
+      r.tickAt=now;
       if(r.game.won){
         if(!r.returnAt)r.returnAt=now+8000;
         if(now>=r.returnAt){
@@ -433,7 +450,8 @@ if(import.meta.main??(process.argv[1]&&existsSync(process.argv[1])&&realpathSync
   const {createRegions}=await import('./regions.mjs');
   const {createHealth}=await import('./health.mjs');
   const {createAdminAuth}=await import('./admin-auth.mjs');
-  const registry=createRegistry(process.env.FALCON_DB||':memory:');
+  const {restrictedWords}=await import('./restricted-words.mjs');
+  const registry=createRegistry(process.env.FALCON_DB||':memory:',restrictedWords);
   const auth=createAdminAuth({path:process.env.FALCON_ACCOUNTS||':memory:'});
   const server=createMultiplayerServer({serveStatic:process.argv.includes('--static'),
     registry,region:createRegions(process.env.FALCON_GEOIP),health:createHealth(),admin:auth,

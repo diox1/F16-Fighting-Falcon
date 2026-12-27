@@ -18,6 +18,7 @@ function protocol(t,reply,loadList=()=>Response.json({rooms:[]})){
     const path=url.split('/').at(-1);
     calls.push({path,...options});
     if(path==='stream')return new Response(new ReadableStream({start(controller){
+      calls.at(-1).publish=message=>controller.enqueue(new TextEncoder().encode(JSON.stringify(message)+'\n'));
       options.signal.addEventListener('abort',()=>controller.close());
     }}));
     if(path==='leave'||path==='cancel')return new Response(null,{status:204});
@@ -32,7 +33,7 @@ function protocol(t,reply,loadList=()=>Response.json({rooms:[]})){
 async function lobby(t,reply,loadList){
   t.mock.timers.enable({apis:['setTimeout','setInterval','Date'],now:1000});
   const calls=protocol(t,reply,loadList);
-  const ui={calls,sounds:0},saved=[];
+  const ui={calls,sounds:0,launches:[],states:[],returns:0},saved=[];
   let fields={};
   const el=id=>fields[id];
   const win=new EventTarget(),globals={document:{getElementById:el},localStorage:{getItem:()=>'',setItem:(k,v)=>saved.push([k,v])},
@@ -65,7 +66,10 @@ async function lobby(t,reply,loadList){
     }
     el('roomPanel').querySelectorAll=key=>key==='select'?Object.values(ui.controls):[];
   }
-  const controller=createLobby({modal,hide(){ui.title=''},notify(){ui.sounds++}});
+  const controller=createLobby({modal,hide(){ui.title=''},notify(){ui.sounds++},
+    launch(net){ui.launches.push(net.room.match)},
+    matchState(room){ui.states.push([room.match,room.admin,room.paused])},
+    returnToMenu(){ui.returns++}});
   t.after(async()=>{
     await controller.leave();
     for(const key of Object.keys(globals)){
@@ -207,6 +211,101 @@ test('only the optional compact victory flag sets won, including a final frame w
     await net.create('Lead',{title:'Test'});await settle();
     assert.equal(net.frame.won,true);assert.equal(net.sample().won,true);assert.equal(frames.length,2);
   }finally{await net.leave()}
+});
+
+test('owner pause keeps one flight, drops state and fire, and snaps to each side of the stop',async t=>{
+  const match=12,playing={phase:'playing',match,admin:'host',paused:false};
+  const ui=await lobby(t,path=>{
+    if(path==='create')return admitted({match:match-1});
+    if(path==='start')return admitted({...playing,version:2});
+    if(path==='pause')return admitted({...playing,version:3,paused:true});
+    if(path==='resume')return admitted({...playing,version:4});
+    if(path==='lobby')return admitted({version:5,match});
+    if(path==='state'||path==='fire')return new Response(null,{status:204});
+    throw new Error('Unexpected request '+path);
+  });
+  let now=100;
+  t.mock.method(performance,'now',()=>now);
+  const {net,calls}=ui,{publish}=calls.find(c=>c.path==='stream');
+  const frame=(time,x)=>publish({compact:[match,time,0,0,[
+    ['host','Pilot',4,[x,300,0],[0,0,0,1],220,0,0,1,0,null,0,0,0,0]
+  ],[],[]]});
+  const f={pos:{x:0,y:300,z:0},rot:{x:0,y:0,z:0,w:1},speed:220};
+  await net.start();
+  frame(1,0);frame(1.1,22);await settle();
+  now+=50;
+  assert.ok(Math.abs(net.sample().actors[0].pos[0]-11)<.01);
+  net.send(f);
+  await net.pause();
+  assert.equal(net.room.paused,true);
+  assert.equal(net.sample().actors[0].pos[0],22);
+  // A same-tick state update can change the pose after the previous
+  // broadcast. Older messages must never rewind it.
+  frame(1.1,24);frame(1,0);await settle();
+  assert.equal(net.sample().actors[0].pos[0],24);
+  now+=20000;
+  net.send(f);await assert.rejects(net.fire('base:bomb',f),{status:409});
+  assert.equal(calls.filter(c=>c.path==='state').length,1);
+  assert.equal(calls.filter(c=>c.path==='fire').length,0);
+  assert.equal(net.sample(),net.frame);
+  await net.resume();
+  publish({room:{...playing,version:3,paused:true}});
+  frame(1.2,46);await settle();
+  assert.equal(net.room.paused,false);
+  assert.equal(net.sample().actors[0].pos[0],46);
+  net.send(f);await net.fire('other');
+  assert.deepEqual(calls.filter(c=>c.path==='state').map(c=>JSON.parse(c.body).seq),[1,2]);
+  assert.equal(calls.filter(c=>c.path==='fire').length,1);
+  frame(1.3,68);await settle();now+=50;
+  assert.ok(Math.abs(net.sample().actors[0].pos[0]-57)<.01);
+  assert.deepEqual(ui.launches,[match]);
+  assert.deepEqual(ui.states,[[match,'host',false],[match,'host',true],[match,'host',false]]);
+  await net.lobby();
+  assert.equal(ui.returns,1);
+  assert.equal(net.frame,null);
+  assert.equal(ui.controls.aiCount.disabled,false);
+  for(const path of ['pause','resume','lobby']){
+    const command=calls.find(c=>c.path===path);
+    assert.equal(command.method,'POST');
+    assert.deepEqual(JSON.parse(command.body),{match});
+  }
+});
+
+test('a guest inherits a paused room and can resume after the owner leaves without relaunching',async t=>{
+  const match=3,playing={phase:'playing',match,paused:false,admin:'first'};
+  const ui=await lobby(t,path=>{
+    if(path==='create')return admitted({admin:'first'});
+    if(path==='resume')return admitted({...playing,admin:'host',version:5});
+    throw new Error('Unexpected request '+path);
+  });
+  const {publish}=ui.calls.find(c=>c.path==='stream');
+  const actor=id=>({id,life:1,alive:true,pos:[0,0,0],rot:[0,0,0,1]});
+  const frozen={match,time:8,shots:[],actors:[actor('first'),actor('host')]};
+  const room={...ui.net.room,...playing};
+  publish({room:{...room,version:2}});
+  publish({room:{...room,version:3,paused:true}});
+  publish({frame:frozen});
+  await settle();
+  assert.equal(ui.net.sample().actors.length,2);
+  const transfer={...room,version:4,admin:'host',paused:true};
+  publish({room:transfer});publish({room:transfer});
+  publish({frame:{...frozen,actors:[actor('host')]}});
+  await settle();
+  assert.equal(ui.net.sample().actors.length,1);
+  assert.equal(ui.net.id,ui.net.room.admin);
+  assert.equal(ui.net.room.paused,true);
+  await ui.net.resume();
+  assert.equal(ui.net.room.paused,false);
+  assert.deepEqual(ui.states,[[3,'first',false],[3,'first',true],[3,'host',true],[3,'host',false]]);
+  assert.deepEqual(ui.launches,[3]);
+  assert.equal(ui.returns,0);
+});
+
+test('a paused match is clearly listed and remains closed to new joins',async t=>{
+  const ui=await lobby(t,null,()=>Response.json({rooms:[{code:'FLIGHT',title:'Patrol',mode:'teams',
+    scenario:'sea',separation:4000,count:2,phase:'playing',paused:true}]}));
+  assert.match(ui.roomsHtml,/data-room="FLIGHT" disabled/);
+  assert.match(ui.roomsHtml,/<b>Paused<\/b>/);
 });
 
 test('new servers default to 8 km and expose all six starting distances',async t=>{

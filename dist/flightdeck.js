@@ -65,7 +65,7 @@ export function flightDeck(renderer,compact=false){
   }));
   glass.frustumCulled=false;
   const ortho=new T.OrthographicCamera(-1,1,1,-1,0,2);
-  const home=new T.Vector3();
+  const home=new T.Vector3(),rest=new T.Vector3();
   let last=-1,owner=null;
   function moveEye(dt,f,cam,vibration){
     inv.setFromAxisAngle(axis,f.aoa).premultiply(f.rot).invert();
@@ -74,7 +74,13 @@ export function flightDeck(renderer,compact=false){
     eye.quaternion.copy(inv).multiply(cam.quaternion);
     const force=clamp((f.g-1)*.004,-.017,.033);
     home.set(-f.yaw*.014-f.roll*.009,-force+vibration*.0029,-f.brake*.018);
-    eye.position.lerp(home,owner!==f||f.time===0?1:1-Math.exp(-dt*8));
+    rest.lerp(home,owner!==f||f.time===0?1:1-Math.exp(-dt*8));
+    // Rise and lean forward to see over the headrest. Apply this after
+    // the G response so a paused replay and a fast pan have identical
+    // clearance, and only the aft hemisphere shifts the design eye.
+    const yaw=cam.userData.panX||0,aft=clamp(-Math.cos(yaw));
+    const reach=aft*aft*(3-2*aft);
+    eye.position.set(rest.x-.12*Math.sin(yaw)*reach,rest.y+.164*reach,rest.z-.10*reach);
     if(owner!==f){last=-1;owner=f}
     eye.updateMatrixWorld();
     cam.userData.eyeOffset=eye.position;

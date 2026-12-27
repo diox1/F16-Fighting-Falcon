@@ -36,7 +36,7 @@ export function battleBrief(show=true){
     '<div class="battleScoring"><span><b>+1</b> Enemy jet</span><span><b>+'+basePoints+'</b> Direct bomb hit</span>'+
     '<span><b>'+maxHp/bombDamage+'</b> Bombs destroy a base</span></div>'+
     '<p><strong>Red</strong> defends the carrier. <strong>Blue</strong> defends North Coast. '+
-    'Use X or the weapon button to switch between dogfighting, bombing and base missiles. '+
+    'Use Q or the weapon button to switch between dogfighting, bombing and base missiles. '+
     bombDamage/missileDamage+' missile hits do as much damage as one bomb. Stop at your own base for 5 seconds to rearm.</p></section>';
 }
 

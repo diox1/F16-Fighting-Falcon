@@ -5,6 +5,8 @@ import {swiftMissile,longbowMissile,podRocket} from './stores.js';
 import {damageScale} from './payload.js';
 import {droneScale} from './contact.js';
 import {airborne} from './airborne.js';
+import {waterImpacts} from './water-impact.js';
+import {gearY} from './airfields.js';
 
 const tau=Math.PI*2,side=[-1,1];
 const V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z);
@@ -14,6 +16,9 @@ const fade=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t)};
 const spow=(x,k)=>Math.sign(x)*Math.abs(x)**k;
 const seeded=seed=>()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
 const drag=(t,k)=>(1-Math.exp(-k*t))/k;
+// In the forward cockpit the airframe stays hidden. The same close camera
+// can still draw a passing missile without changing the world depth range.
+export const inboundLayer=2;
 
 // All surfaces of one vehicle share a batch, with local paint and markings.
 function metalwork(){
@@ -73,12 +78,13 @@ function metalwork(){
     const mesh=new T.Mesh(g,mat);mesh.name=name;
     return mesh;
   }
-  return {surface,panel,hull,tube,disk,wing,finish};
+  return {surface,panel,hull,tube,disk,wing,finish,get count(){return idx.length}};
 }
 
 const black=0x11161c,graphite=0x303b47,steel=0x64717c,red=0xe23824,ivory=0xe7e0c8;
 function drone(){
-  const {hull,tube,disk,surface,panel,wing,finish}=metalwork();
+  const batch=metalwork();
+  const {hull,tube,disk,surface,panel,wing,finish}=batch;
   hull(graphite,0,[
     [-7.39,-.14,.014,.014],[-7.14,-.12,.286,.18,.89,0x474e57],
     [-6.35,-.05,.57,.311,.825,0x343d47],[-5.78,-.033,.67,.381,.768,0x262e36],
@@ -129,8 +135,6 @@ function drone(){
     });
     tube(0x453831,x,-.057,5.47,.426,.394,.452,20);
     disk(black,x,-.057,5.465,.461,20);
-    disk(0xf5501b,x,-.057,5.486,.33,20);
-    disk(0xffbd73,x,-.057,5.49,.174,14);
     // Intake guards, heat shields, wingtip strobes and deck vents.
     for(let j=0;j<6;j++){
       const y=.599-.012*j,z=.961+j*.185;
@@ -140,7 +144,44 @@ function drone(){
     tube(red,7.643*s,.592,5.427,.117,.068,.044);
     disk(0xff6437,7.643*s,.592,5.545,.044);
   }
-  return finish('Kestrel range drone');
+  // Put the hot cores last in the same index buffer. Shutdown can then
+  // expose the dark nozzle throats without another material or draw.
+  const coldCount=batch.count;
+  for(const s of side){
+    disk(0xf5501b,s*1.374,-.057,5.486,.33,20);
+    disk(0xffbd73,s*1.374,-.057,5.49,.174,14);
+  }
+  const jet=finish('Kestrel range drone');
+  jet.userData.coldCount=coldCount;
+  return jet;
+}
+
+// One retractable assembly for the two main wheels and the nose wheel.
+// The service controller positions the jet's origin gearY above the deck.
+function undercarriage(){
+  const {surface,finish}=metalwork();
+  function link(a,b,r,col){
+    const axis=V().subVectors(b,a).normalize();
+    const across=V().crossVectors(axis,V(0,0,1)).normalize().multiplyScalar(r);
+    const along=V().crossVectors(axis,across);
+    surface(col,7,1,(u,v)=>V().copy(v?b:a)
+      .addScaledVector(across,Math.cos(u*tau)).addScaledVector(along,Math.sin(u*tau)).toArray());
+  }
+  for(const s of [-1,0,1]){
+    const radius=s?.34:.25,x=s*1.48,z=s?1.3:-3.57,y=radius-gearY;
+    const profile=[[-.38,0,graphite],[-.38,.44,steel],[-.29,.53,black],[-.32,.8,black],
+      [-.21,1,black],[.21,1,black],[.32,.8,black],[.29,.53,black],[.38,.44,steel],[.38,0,graphite]];
+    surface(black,16,profile.length-1,(u,v,i,j)=>{
+      const [dx,r,paint]=profile[j];
+      return [x+dx*radius,y+r*radius*Math.cos(u*tau),z+r*radius*Math.sin(u*tau),paint];
+    });
+    const axle=V(x-(s||1)*radius*.42,y,z),pivot=V(s*1.02,-.53,z-.38);
+    const collar=V().lerpVectors(pivot,axle,.56);
+    link(pivot,collar,.078,steel);link(collar,axle,.048,ivory);
+    link(axle,V(x,y,z),.068,graphite);
+    link(V(s*.93,-.54,z+.63),collar,.036,steel);
+  }
+  return finish('Kestrel landing gear');
 }
 
 function rocketModel(){
@@ -191,6 +232,7 @@ attribute vec4 origin,tip,style;
 varying vec2 local;
 varying vec4 data;
 varying float alpha;
+varying float sprayLevel;
 void main(){
   vec3 a=(viewMatrix*vec4(origin.xyz,1.)).xyz;
   vec3 b=(viewMatrix*vec4(tip.xyz,1.)).xyz;
@@ -206,6 +248,9 @@ void main(){
   }
   local=q;
   data=style;
+  // For water mist, tip is the strike point. Project the billboard's
+  // height above that surface so its lower edge can dissolve into foam.
+  sprayLevel=origin.y>tip.y?(origin.y-tip.y)/origin.w+dot(viewMatrix[1].xy,q):1.;
   alpha=tip.w*smoothstep(.16,1.9,-p.z);
   gl_Position=projectionMatrix*vec4(p,1.);
 }`;
@@ -236,9 +281,11 @@ void main(){
 
 const cloudFragment=`
 uniform sampler2D eddy;
+uniform vec3 lightTint;
 varying vec2 local;
 varying vec4 data;
 varying float alpha;
+varying float sprayLevel;
 void main(){
   float r2=dot(local,local);
   if(r2>1.)discard;
@@ -260,7 +307,10 @@ void main(){
   flame=mix(flame,vec3(2.,1.63,.783),smoothstep(.741,1.,h));
   vec3 tint=mix(coal,flame,smoothstep(.32,.536,h));
   if(data.w>3.5)tint=mix(vec3(.116,.09,.077),vec3(.58,.476,.36),light);
-  else if(data.w>2.5)tint=ash;
+  else if(data.w>2.5){
+    tint=ash*lightTint;
+    a*=smoothstep(.01,.39,sprayLevel);
+  }
   gl_FragColor=vec4(tint,alpha*a);
   #include <colorspace_fragment>
 }`;
@@ -284,8 +334,10 @@ function billows(parent,count,uniforms,glow,near=false){
   obj.name=glow?'Motor glare and incandescent debris':'Combustion and spray';
   parent.add(obj);
   if(!near)airborne(obj);
+  else obj.layers.enable(inboundLayer);
   let n=0;
   return {
+    get visible(){return obj.visible},
     begin(){n=0},
     add(a,r,opacity,x,y,z,kind=0,b=a){
       if(n>=count||opacity<.003||r<.006)return;
@@ -362,6 +414,7 @@ function ribbons(parent,uniforms,nearby=false){
   const veil=new T.Mesh(g,mat);
   veil.name='Range smoke';veil.frustumCulled=false;veil.visible=false;veil.renderOrder=6;parent.add(veil);
   if(!nearby)airborne(veil);
+  else veil.layers.enable(inboundLayer);
   let n=0,j=0;
   const dir=V(),toward=V(),pos=V(),axis=V(),last=V();
   return {
@@ -488,7 +541,7 @@ function pressureRings(parent,uniforms){
         const cosine=Math.sqrt(1-(r/d)**2);
         band(r*cosine,(9+.055*r)*cosine,0,.38*power);
       }
-      origin.copy(p);origin.y=sea?1.7:e.floor+1.4;
+      origin.copy(p);origin.y=e.water?p.y+.94:sea?1.7:e.floor+1.4;
       x.set(1,0,0);z.set(0,0,1);
       const rad=Math.sqrt(Math.max(0,r*r-(origin.y-p.y)**2));
       band(rad,15+.048*r,sea?1:2,(sea?.93:.68)*power,sea?null:ground);
@@ -506,8 +559,9 @@ function pressureRings(parent,uniforms){
 // The fire front and the fragments move separately. Fast, short-lived
 // sparks trace the first impulse. Larger tumbling panels retain heat and
 // roll off into long dark wakes. Several ship hits may overlap.
-function breakup(parent,fire,glow,uniforms){
+function breakup(parent,fire,glow,uniforms,nearPuff,nearGlow){
   const waves=pressureRings(parent,uniforms);
+  const spray=waterImpacts(parent,uniforms.eddy);
   const random=seeded(77891),dummy=new T.Object3D();
   const steel=new T.BufferGeometry();
   steel.setAttribute('position',new T.Float32BufferAttribute([
@@ -625,13 +679,58 @@ function breakup(parent,fire,glow,uniforms){
       fire.add(at,radius*(.448+.26*part.spread),.94*flame,t,heat,part.seed*14+phase);
     }
   }
-  function render(event,cam,ground){
+  // The practice jet survives a tag. A missile bursting at close range
+  // leaves a tight smoke puff and hot sparks, never a falling wreck.
+  function interception(p,t,size,phase,cam){
+    if(t>=1.6)return;
+    // The landscape camera can clip its first 75 m at altitude. Leave
+    // enough overlap for the whole burst when it reaches that plane.
+    const close=cam.position.distanceTo(p)<cam.near*1.6+18;
+    const light=close?nearGlow:glow,smoke=close?nearPuff:fire;
+    const flash=Math.exp(-18*t),cover=1-fade(.14,1.6,t);
+    light.add(p,(36+96*t)*size,1.47*flash,1,.74,.39);
+    light.add(p,(93+181*t)*size,.59*flash,1,.49,.23,3);
+    for(let i=0;i<18;i++){
+      const part=particles[i],reach=size*(16+61*part.spread)*drag(t,2.4);
+      at.copy(p).addScaledVector(part.dir,reach);
+      at.y+=2*t*t;
+      smoke.add(at,size*(4+13*drag(t,2.1)+7*part.seed),cover*.87,t,
+        (1.05+.39*part.arc)*Math.exp(-5.1*t),phase+part.roll);
+      if(t<.47){
+        tmp.copy(at).addScaledVector(part.dir,size*(5+13*part.seed));
+        light.add(at,1.88*size,1.15*(1-fade(.025,.47,t)),1,.54,.16,1,tmp);
+      }
+    }
+  }
+  function render(event,cam,ground,weather){
     const {surface,sea,miss,forward,p,phase,age:t}=event;
+    if(event.hostile&&!surface)return interception(p,t,event.scale,phase,cam);
     const size=surface?2.18*event.scale:1;
     const flame=1-fade(.097,surface?2.12:1.077,t);
     if(surface){
       waves.add(event,cam,ground);
+      if(event.water){
+        // White mist hangs in the air after the denser jets rain back
+        // into the water. A clear-water detonation has no fuel or panels.
+        const H=100*event.scale**1.16,peak=.35+.96*Math.sqrt(event.scale),q=t/peak;
+        if(q>=3.73||t>=6.1)return;
+        spray.add(p,t,H,peak,phase,weather);
+        const billow=1-Math.exp(-3*q);
+        const opacity=(1-fade(.64,3.73,q))*(1-fade(4.4,6.1,t));
+        const n=Math.max(10,Math.ceil(31/Math.sqrt(budget)));
+        for(let i=0;i<n;i++){
+          const part=particles[i],a=phase+i*2.39996;
+          const rim=i%2,reach=H*billow*(rim?.31+.28*part.seed:.11*part.seed);
+          const y=H*billow*(rim?.042+.049*part.arc:.16+.49*part.spread)*(1-fade(1.38,3.7,q));
+          const wind=t*t*(.71+.66*part.seed);
+          at.set(p.x+reach*Math.sin(a)-wind,p.y+y,p.z+reach*Math.cos(a)-wind*.28);
+          const r=H*(.04+billow*(.092+.17*part.arc+.047*q));
+          fire.add(at,r,opacity*(rim?.67:.54),t*.38,0,part.roll+a,3,p);
+        }
+        return;
+      }
       eruption(event,cam);
+      if(event.hostile)return;
     }else airborne(event,flame);
     // Water thrown up by a hull strike breaks into an irregular fan of
     // bright spray around the lower, black portion of the smoke column.
@@ -693,12 +792,13 @@ function breakup(parent,fire,glow,uniforms){
   }
   let current;
   return {
-    reset(){events.length=0;previous=Infinity;previousMiss=-Infinity;fragments.visible=false;waves.begin()},
-    draw(m,time,cam,ground){
+    reset(){events.length=0;previous=Infinity;previousMiss=-Infinity;fragments.visible=false;waves.begin();spray.begin()},
+    draw(m,time,cam,ground,weather){
       waves.begin();
+      spray.begin();
       const missAge=time-m.burstTime;
       // Free-flight missile strikes already enter the manual impact list.
-      if((m.bombMiss||m.id===5&&m.burstGround)&&m.burst&&missAge>=0&&missAge<3.25&&previousMiss!==m.burstTime){
+      if(!m.burstWater&&(m.bombMiss||m.id===5&&m.burstGround)&&m.burst&&missAge>=0&&missAge<3.25&&previousMiss!==m.burstTime){
         trigger(m,time,missAge,ground,true);
         previousMiss=m.burstTime;
       }
@@ -715,17 +815,19 @@ function breakup(parent,fire,glow,uniforms){
         const age=time-hit.time,p=hit.pos;
         if(age<0||age>6.15)continue;
         if(events.some(e=>Math.abs(e.start-hit.time)<.1&&p.distanceToSquared(e.p)<4))continue;
-        const sea=hit.kind==='ship'||(hit.sea??p.y<1),air=hit.kind==='air';
-        render({p,age,sea,surface:!air,scale:hit.scale??1,phase:tau*Math.sin(p.x*.18+p.z*.3),
-          forward:north,floor:sea?0:ground?.(p.x,p.z)??p.y},cam,ground);
+        const water=hit.kind==='water'||(!hit.kind&&hit.sea);
+        const sea=water||hit.kind==='ship'||(hit.sea??p.y<1),air=hit.kind==='air';
+        render({p,age,sea,water,surface:!air,hostile:hit.hostile,scale:hit.scale??1,phase:tau*Math.sin(p.x*.18+p.z*.3),
+          forward:north,floor:sea?0:ground?.(p.x,p.z)??p.y},cam,ground,weather);
       }
       for(let i=events.length-1;i>=0;i--){
         const ev=events[i];
         if(previous===Infinity||ev!==current)ev.age=Math.max(ev.age,time-ev.start);
         if(ev.age>(ev.miss?3.25:6.15)){events.splice(i,1);continue}
-        render(ev,cam,ground);
+        render(ev,cam,ground,weather);
       }
       waves.end();
+      spray.end();
       fragments.visible=fragments.count>0;
       if(fragments.visible){
         fragments.instanceMatrix.needsUpdate=true;
@@ -742,9 +844,10 @@ export function pursuit(landscape,planeScene){
   const plume=billows(landscape,728,uniform,false);
   const flare=billows(landscape,624,uniform,true);
   const nearby=billows(planeScene,64,uniform,true,true);
+  const nearPuff=billows(planeScene,18,uniform,false,true);
   const smoke=ribbons(landscape,uniform),closeSmoke=ribbons(planeScene,uniform,true);
-  const batches=[plume,flare,nearby,smoke,closeSmoke];
-  const explosion=breakup(landscape,plume,flare,uniform);
+  const batches=[plume,flare,nearby,nearPuff,smoke,closeSmoke];
+  const explosion=breakup(landscape,plume,flare,uniform,nearPuff,nearby);
   const target=drone(),missile=rocketModel();
   target.visible=false;landscape.add(target);
   const tracks=[];
@@ -754,7 +857,7 @@ export function pursuit(landscape,planeScene){
   }
   const flights=new Map(),standard=[],short=[],long=[],pod=[];
   const p=V(),tail=V(),aim=V();
-  let owner=null,previous=-1,counter=0;
+  let owner=null,previous=-1,counter=0,gear;
   function recycle(entry){
     entry.model.visible=false;
     entry.pool.push(entry.model);
@@ -786,13 +889,29 @@ export function pursuit(landscape,planeScene){
     if(m.rotation)target.quaternion.copy(m.rotation);
     else target.rotation.set(0,Math.PI*.5-.34*Math.cos(.046*time),.27*Math.sin(.046*time),'YXZ');
     const d=cam.position.distanceTo(target.position);
-    const scale=droneScale(m.id===5&&observer?observer.distanceTo(pos):d);
+    const jet=m.sandbox?m.foe:null,phase=jet?.servicePhase;
+    const extension=fade(0,1,jet?.gear||0);
+    const scale=mix(droneScale(m.id===5&&observer?observer.distanceTo(pos):d),1,extension);
     target.scale.setScalar(scale);
-    for(const trace of tracks)trace.place(target,time);
+    if(extension>0&&!gear){gear=undercarriage();target.add(gear)}
+    if(gear){
+      gear.visible=extension>0;
+      gear.position.y=.93*(1-extension);
+      gear.scale.y=.86+.14*extension;
+    }
+    const parked=phase==='refuel',cold=parked||jet?.fuel===0;
+    target.geometry.setDrawRange(0,cold?target.userData.coldCount:target.geometry.index.count);
+    if(parked){
+      for(const trace of tracks)trace.nodes.length=0;
+      return;
+    }
+    const power=cold?0:phase==='approach'?.12:phase==='launch'?fade(0,12,jet.speed):
+      phase?.52+.48*(jet.burner||0):1;
+    if(power>.3&&!extension)for(const trace of tracks)trace.place(target,time);
     // Keep the distant burner pair visible without putting a screen-space icon
     // on the range target. Distinct hot cores sit inside a wider exhaust haze.
     for(const s of side){
-      const f=.821+.117*Math.sin(113*time+s)+.062*Math.sin(71*time+s*1.95);
+      const f=power*(.821+.117*Math.sin(113*time+s)+.062*Math.sin(71*time+s*1.95));
       p.set(s*1.374,-.057,5.974).multiplyScalar(scale).applyQuaternion(target.quaternion).add(target.position);
       tail.set(s*1.374,-.057,6.39+f*1.77).multiplyScalar(scale).applyQuaternion(target.quaternion).add(target.position);
       const cone=.742*scale+d*.00083;
@@ -832,23 +951,32 @@ export function pursuit(landscape,planeScene){
   }
   function updateRockets(m,time,cam){
     for(const entry of flights.values())entry.active=false;
-    const active=m.manualShots?.length?[...(m.rockets||[]),...m.manualShots]:m.rockets||[];
-    for(const rocket of active){
-      if(rocket.kind==='bomb')continue;
+    // Network shots already travel in m.rockets. Solo incoming rounds
+    // stay out of the pilot's ammo, lock, follow-camera and release lists.
+    if(m.id===0&&m.sandbox&&!m.networkFrame&&m.incoming?.hostile&&m.incoming.rot&&m.incoming.pos)
+      drawRound(m.incoming,true);
+    if(m.rockets)for(const rocket of m.rockets)drawRound(rocket,false);
+    if(m.manualShots)for(const rocket of m.manualShots)drawRound(rocket,false);
+    function drawRound(rocket,inbound){
+      if(rocket.kind==='bomb')return;
       // Replay can reuse a pose object for a later round from a different rail.
       const pool=rocket.store==='missileLite'?short:rocket.store==='missileHeavy'?long:rocket.store==='rocketPod'?pod:standard;
-      let entry=flights.get(rocket);
+      // A fresh replay pose still belongs to the same airborne missile.
+      const key=inbound?rocket.serial:rocket;
+      let entry=flights.get(key);
       if(entry&&entry.pool!==pool){recycle(entry);entry=null}
-      if(!entry)entry=launch(rocket,pool);
+      if(!entry)entry=launch(key,pool);
       entry.active=true;
       const {model,wake,exhaust}=entry;
       const d=cam.position.distanceTo(rocket.pos);
-      const close=d<Math.max(13,cam.near+5);
+      const close=d<Math.max(13,cam.near*(inbound?1.6:1)+5);
       const layer=close?nearby:flare,scene=close?planeScene:landscape;
+      if(inbound)model.layers.enable(inboundLayer);
+      else model.layers.disable(inboundLayer);
       if(model.parent!==scene)scene.add(model);
       const s=1+1.143*fade(46,722,d);
       model.scale.setScalar(s);model.position.copy(rocket.pos);model.quaternion.copy(rocket.rot);model.visible=true;
-      trim(model,rocket,d);
+      if(!inbound)trim(model,rocket,d);
       wake.place(model,time);
       const t=rocket.age||0,pulse=.892+.079*Math.sin(t*118)+.029*Math.cos(t*67);
       const flame=(1-.27*fade(.134,1.71,t))*pulse;
@@ -861,6 +989,18 @@ export function pursuit(landscape,planeScene){
       if(t<.295){
         aim.lerpVectors(p,tail,.314);
         layer.add(aim,3.685*motor,1.29*(1-fade(.019,.295,t)),1,.434,.153);
+      }
+      // A brief ignition flash and expanding exhaust stay on the launch
+      // point as the enemy banks away. The motor and ribbon follow the round.
+      if(inbound&&rocket.start&&t<.75){
+        const start=rocket.start,release=1-fade(.04,.75,t);
+        flare.add(start,7+cam.position.distanceTo(start)*.005,
+          1.83*(1-fade(.018,.16,t)),1,.61,.27);
+        for(let i=0;i<5;i++){
+          const a=i*2.4;
+          p.set(Math.sin(a)*(1+7*t),t*(i-1),Math.cos(a)*(1+7*t)).add(start);
+          plume.add(p,1.8+8*t,release*.62,t,0,a,3);
+        }
       }
     }
     for(const [rocket,entry] of flights){
@@ -893,7 +1033,7 @@ export function pursuit(landscape,planeScene){
     updateRockets(m,time,cam);
     // A self-destruct has a single brief flash, no aircraft debris.
     const age=time-m.burstTime;
-    if(!m.bombMiss&&!m.burstGround&&m.burst&&age>=0&&age<1.3){
+    if(!m.burstWater&&!m.bombMiss&&!m.burstGround&&m.burst&&age>=0&&age<1.3){
       const flash=Math.exp(-age*13);
       flare.add(m.burst,18+59*age,1.55*flash,1,.8,.42);
       flare.add(m.burst,79+94*age,.64*flash,1,.57,.2,3);
@@ -904,7 +1044,8 @@ export function pursuit(landscape,planeScene){
         plume.add(p,6+9*age,.54*(1-fade(.1,1.3,age)),age*.84,flash,angle,3);
       }
     }
-    explosion.draw(m,time,cam,f.ground);
+    explosion.draw(m,time,cam,f.ground,w);
     for(const layer of batches)layer.end();
+    return nearPuff.visible||!!(m.incoming?.hostile&&nearby.visible);
   };
 }

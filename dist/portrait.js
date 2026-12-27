@@ -1,5 +1,5 @@
 import {Flight,position,clamp,damp} from './flight.js';
-import {weather} from './atmosphere.js';
+import {weather,blendWeather,fronts} from './atmosphere.js';
 import {Quaternion} from './three.module.js';
 import {ground} from './terrain.js';
 import {sortie} from './missions.js';
@@ -35,10 +35,32 @@ export function portrait(angle=0,location=[-5400,3540,18800],dip=.028,turn=.225,
 
 // The loading art export and the running menu enter the exact same
 // scene with the same view flags, time, equipment fit and environment.
-export function drawTitleFrame(graphics,scene,plan,dt=0,dispatch=false,orbit={}){
+export function drawTitleFrame(graphics,scene,plan,dt=0,dispatch=false,orbit={},preset=0){
   const mission=previewMission(scene,plan);
   const input=scene.sample(dt,graphics.camera.aspect,dispatch,orbit);
-  graphics.draw(scene.f,mission,input,dt,3,scene.w,0);
+  const id=fronts[preset]?Number(preset):0;
+  const changed=scene.preset!==id;
+  if(changed){
+    scene.preset=id;
+    scene.w=id?weather(id):scene.fair;
+    scene.w.startTime=scene.fair.startTime;
+    // The Fair camera sits inside the core of a thunderhead. Preview
+    // the storm below its base over the same open stretch of lake.
+    scene.f.pos.y=id===2?scene.w.base-140:scene.altitude;
+    scene.f.sync();
+  }
+  const {w,f}=scene;
+  mission.weather=id;
+  // Keep the original Fair composition exact. Sample all other presets
+  // at the same point in the moving weather field as the renderer.
+  if(id){
+    const clock=f.time+w.startTime;
+    scene.observer.time=clock;
+    blendWeather(w,id,changed?15:dt,scene.observer,graphics.noise);
+    const phase=clock%9;
+    scene.flash=orbit.reduced||w.storm<.55?0:Math.exp(-phase*6);
+  }
+  graphics.draw(f,mission,input,dt,3,w,id?scene.flash:0);
 }
 
 // Track from a second aircraft. Keep the Falcon's center pinned in the
@@ -55,7 +77,7 @@ export function titleShot(){
   const shot={angle:0,transform,menu:true};
   let yaw=0,tilt=0,wide=0,seconds=0,dispatchBlend=0,linger=0;
   return {
-    f,w,
+    f,w,fair:w,altitude:f.pos.y,observer:{pos:f.pos,time:0},
     sample(dt,aspect,dispatch,orbit){
       const calm=orbit?.reduced;
       seconds+=calm?0:dt;

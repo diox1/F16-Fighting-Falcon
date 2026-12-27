@@ -34,6 +34,14 @@ export function presetName(kit){
   return Object.keys(presets).find(name=>Object.keys(rails).every(key=>kit[key]===presets[name][key]))||'Custom';
 }
 export const coreFuel=3200;
+export const lowFuel=900,criticalFuel=400;
+// Kilograms per simulation second for Free Flight, multiplayer and AI.
+// A clean jet gets 100 seconds in reheat or about 9:23 at 60%.
+// Only powered turns add to the flow, so unloading and coasting pay off.
+export function fuelFlow(throttle,burner,g=1,engine=1){
+  const turn=.4*Math.min(7,Math.max(0,Math.abs(g)-2));
+  return engine*(1+(13+turn)*throttle*throttle+18*burner);
+}
 const missiles={
   missile:{boost:585,life:18,turn:1,spread:0,guidedLife:7},
   missileLite:{boost:630,life:14,turn:1.25,spread:0,guidedLife:5.5},
@@ -114,6 +122,16 @@ export function manifest(kit){
 export function capacity(kit,losses=0){
   return coreFuel+kit.extra*remaining(kit,'inner',losses)*.5;
 }
+// Feed the core and both tanks in proportion to their usable capacities.
+// The final reserve stays in the fuselage. This makes the split recoverable
+// from a replay's total fuel and fitted stores, even at partial fill.
+function tankContents(fuel,limit){
+  if(limit<=coreFuel||fuel<=criticalFuel)return 0;
+  return (limit-coreFuel)*Math.min(1,(fuel-criticalFuel)/(limit-criticalFuel));
+}
+export function externalFuel(f){
+  return f.loadout?tankContents(f.fuel,capacity(f.loadout,f.losses)):0;
+}
 function carried(kit,losses,key){
   const outer=catalog[kit.outer],n=remaining(kit,'outer');
   // Both empty launchers remain on the aircraft after firing.
@@ -122,7 +140,7 @@ function carried(kit,losses,key){
     remaining(kit,'inner',losses)*catalog[kit.inner][key];
 }
 export function weight(kit,fuel,losses=0){
-  return Math.round(carried(kit,losses,'mass')+Math.max(0,fuel-coreFuel));
+  return Math.round(carried(kit,losses,'mass')+tankContents(fuel,capacity(kit,losses)));
 }
 // Reference trim 1,412 kg. Response begins to drop appreciably above
 // 1.9 t, with the slowest handling curve from about 3 t onward.
@@ -136,19 +154,34 @@ export function survey(f){
 }
 export function attach(f,m,plan){
   f.loadout=m.loadout=configure(plan,m.id);
-  f.fuel=capacity(m.loadout);
+  f.missionFuel=!!m.id&&!m.online;
+  refuel(f);
+}
+export function refuel(f){
+  f.fuel=f.fuelCapacity=capacity(f.loadout,f.losses);
+  f.dry=false;
 }
 export function jettison(f){
   const kit=f.loadout;
   if(!kit||!kit.extra||kit.droppedAt>=0||f.grounded||f.crashed||f.losses>=2)return false;
   kit.dropPose={pos:f.pos.clone(),rot:f.rot.clone(),speed:f.speed,aoa:f.aoa,yaw:f.yaw,losses:f.losses};
-  kit.droppedAt=f.time;f.fuel=Math.min(coreFuel,f.fuel);
+  kit.droppedAt=f.time;
+  consume(f,0);
   return true;
 }
 export function consume(f,dt){
-  const kit=f.loadout;
-  const burn=f.engine*(.32+1.78*f.throttle*f.throttle+6.5*f.burner);
-  f.fuel=Math.max(0,Math.min(capacity(kit,f.losses),f.fuel)-dt*burn);
+  const kit=f.loadout,previous=f.fuel,limit=capacity(kit,f.losses);
+  // A lost tank takes its own share immediately, even after the total
+  // drops below internal capacity. Never charge for the same tank twice.
+  if(limit<f.fuelCapacity){
+    const removed=(f.fuelCapacity-limit)/(f.fuelCapacity-coreFuel);
+    f.fuel-=removed*tankContents(previous,f.fuelCapacity);
+  }
+  f.fuelCapacity=limit;
+  // Keep the scripted missions on their original endurance budget.
+  const burn=f.missionFuel?f.engine*(.32+1.78*f.throttle*f.throttle+6.5*f.burner):
+    fuelFlow(f.throttle,f.burner,f.g,f.engine);
+  f.fuel=Math.max(0,Math.min(limit,f.fuel)-dt*burn);
   if(!f.fuel&&!f.dry){f.dry=true;f.queue.push('Out of fuel  ·  Glide to a landing')}
   const mass=weight(kit,f.fuel,f.losses);
   // The reference trim carries standard tanks and two wingtip rounds.

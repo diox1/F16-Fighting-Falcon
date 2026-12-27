@@ -1,5 +1,5 @@
 import {serviceAt} from './airfields.js';
-import {capacity} from './payload.js';
+import {capacity,refuel} from './payload.js';
 import {reloadWeapons} from './reload.js';
 
 const duration=5,silent=()=>{};
@@ -33,7 +33,7 @@ export function serviceFreeFlight(f,m,dt,play,toast){
   }
   // Reuse the manual reload's station and wing damage checks.
   reloadWeapons(f,m,silent,silent);
-  f.fuel=capacity(kit,f.losses);f.dry=false;
+  refuel(f);
   play('select');
   toast(kit.missiles||kit.bombs?'Refueled and rearmed':'Refueled',3);
 }

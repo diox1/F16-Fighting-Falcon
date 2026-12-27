@@ -3,11 +3,12 @@
 // the projector, input buttons, scope and debrief.
 import {contact,droneImpact} from './contact.js';
 import {damageReporter} from './ga-damage.js';
-import {pilotSkill} from './difficulty.js';
+import {difficultyTier,pilotSkill} from './difficulty.js';
 import {survey,weaponRail,missileSpec,spreadRocket} from './payload.js';
 import {spendWeapon} from './reload.js';
 import {weaponReleased,weaponResolved} from './ga-combat.js';
 import {releaseCue,separate,flyBomb,sail} from './drops.js';
+import {splash,waterContact} from './impact-surface.js';
 import {along,direction,length,navigate,bendAhead,nearest} from './pass.js';
 import * as T from './three.module.js';
 import {clamp,position,FT,NM,RAD} from './flight.js';
@@ -88,6 +89,14 @@ export function aimAt(f,m,dt,ok,duration,play){
   m.ready=ok&&m.aim>=1;
   if(before<1&&m.ready)play('locked');
 }
+// A tracked Free Flight launch starts with a short steering assist.
+// Ease it out so a well-timed break can still defeat a long shot.
+const launchAssist=[
+  {response:.10,turn:158,boost:.45},
+  {response:.15,turn:132,boost:.30},
+  {response:.19,turn:128,boost:.20},
+  {response:.23,turn:117,boost:.10}
+].map(Object.freeze);
 // Both free flight and campaign release the right store first in each pair.
 export function launch(f,m,air,play){
   const key=air?'missiles':'bombs',left=m.loadout?.[key]??((m.id===5?4:2)-m.shots);
@@ -105,6 +114,8 @@ export function launch(f,m,air,play){
     shot.launchSpeed=f.speed;
     shot.previous=m.target.clone();
     shot.motion=position();
+    if(m.id===0&&!m.online&&m.ready&&store!=='rocketPod'&&m.target===m.foe?.pos)
+      shot.assist=launchAssist[difficultyTier(m.difficulty)];
     shot.arc=0;
     m.rockets.push(spreadRocket(shot));
   }else{
@@ -121,7 +132,8 @@ const drift=position(),goal=position(),sweep=position(),steer=position();
 export function flyMissile(f,m,dt,ground){
   const shot=m.rockets[0];
   if(shot.result||dt<=0)return shot.result;
-  const {pos,previous,dir}=shot;
+  const {pos,previous,dir,assist}=shot;
+  const first=shot.age===0;
   shot.age+=dt;
   const spec=missileSpec(shot.store);
   const speed=shot.launchSpeed+spec.boost*clamp(shot.age*1.61);
@@ -134,14 +146,19 @@ export function flyMissile(f,m,dt,ground){
   // The launch freezes the current quality so holding fire to build a
   // track matters. Even the first round can hit with a clean lead.
   const learned=shot.trace;
-  const response=learned!=null ? .33-.27*learned : m.id===5 ? .10 : .23;
-  shot.motion.lerp(steer.copy(drift).multiplyScalar(1/dt),1-Math.exp(-dt/response));
+  const response=assist?.response??(learned!=null ? .33-.27*learned : m.id===5 ? .10 : .23);
+  // A locked shot already knows the jet is moving. Start with the first
+  // measured displacement and shorten the lead for a closing pass.
+  const follow=assist&&first?1:1-Math.exp(-dt/response);
+  shot.motion.lerp(steer.copy(drift).multiplyScalar(1/dt),follow);
   goal.subVectors(m.target,pos);
-  const ahead=clamp(goal.length()/(speed+20),0,1.2);
-  const lead=learned!=null ? .64+.22*learned : .83;
+  const closing=assist?-shot.motion.dot(dir):0;
+  const ahead=clamp(goal.length()/(speed+20+max(-speed*.35,closing)),0,1.2);
+  const lead=learned!=null ? .64+.22*learned : assist ? .98 : .83;
   goal.addScaledVector(shot.motion,lead*ahead).normalize();
   steer.crossVectors(dir,goal);
-  const correction=learned!=null ? 29+98*learned*learned : m.id===5 ? 92 : 120;
+  const correction=assist ? (assist.turn+.18*max(0,closing))*(1+assist.boost*clamp(1-shot.age*.8)) :
+    learned!=null ? 29+98*learned*learned : m.id===5 ? 92 : 120;
   const turn=min(Math.atan2(steer.length(),dir.dot(goal)),dt*min(.79,correction/speed)*spec.turn);
   if(steer.lengthSq()>1e-12){
     dir.applyAxisAngle(steer.normalize(),turn).normalize();
@@ -159,11 +176,15 @@ export function flyMissile(f,m,dt,ground){
   else if(pos.y<=surface||shot.age>spec.guidedLife||shot.arc>1.48||goal.subVectors(m.target,pos).dot(dir)<=0||
           (shot.age>.48&&goal.dot(sweep)>=0)){
     if(pos.y<=surface){pos.y=surface;shot.groundHit=true}
-    m.burst=pos.clone();m.burst.y=max(m.burst.y,surface+1);
+    m.burst=pos.clone();
+    m.burstWater=!!shot.groundHit&&waterContact(pos,ground);
+    // Free flight also resolves scenery damage through registerImpact.
+    if(!m.burstWater)m.burst.y=max(m.burst.y,surface+1);
+    else if(!m.sandbox)splash(m,m.burst,f.time,shot.store??'missile',shot.serial);
     m.burstTime=f.time;m.burstGround=!!shot.groundHit;m.bombMiss=false;shot.result='miss';
   }
   if(shot.result)weaponResolved(m,shot,shot.result==='hit',
-    shot.result==='hit'?(m.id===5?'drone':'aircraft'):shot.groundHit?(surface?'terrain':'water'):'none');
+    shot.result==='hit'?(m.id===5?'drone':'aircraft'):shot.groundHit?(m.burstWater?'water':'terrain'):'none');
   return shot.result;
 }
 export {flyBomb};
@@ -379,7 +400,8 @@ function chase(f,m,dt,play,toast,ground){
       m.target=m.lead=null;m.rockets.length=0;play('splashDrone');m.code='HIT';
       transmit(m,f,'Contact down. We have the location of the listening post.');
     }else if(result==='miss'){
-      m.rockets.length=0;m.aim=0;play('airBurst');
+      m.rockets.length=0;m.aim=0;
+      if(!m.burstWater)play('airBurst');
       if(m.shots===1&&m.fatigue<.45)transmit(m,f,'It broke away. Save a missile for the last straight.');
       toast('Missile lost  ·  Reacquire');
       if(!m.loadout&&m.shots>=4)f.failure='Out of missiles. Take the shot on a straight section of the canyon.';

@@ -1,12 +1,16 @@
 import {clamp,FT} from './flight.js';
+import {seatStages} from './impact-audio.js';
+import {seatSeconds} from './rescue-limits.js';
 const $=id=>document.getElementById(id);
 const stamp=t=>Math.floor(t/60)+':'+(Math.floor(t)%60).toString().padStart(2,'0')+'.'+Math.floor(t*10)%10;
-const events={'Mach 1':'boom',Miss:'airBurst',Hit:'splashDrone',Launch:'missile',Release:'storeRelease',Impact:'impact',Flameout:'flameout',Relight:'relight',Canopy:'canopyOpen'};
+const events={'Mach 1':'boom',Miss:'airBurst',Hit:'splashDrone',Launch:'missile',Release:'storeRelease',Impact:'impact',Flameout:'flameout',Relight:'relight',Canopy:'canopyOpen','Manual ejection':'seatRelease','Canopy cut':'canopyCut','Recovery skipped':'canopyCut','Missile hit':'break'};
 const cameras=[4,0,1,2],labels=['Orbit','Chase','Cockpit','Wide'];
 function recoveryReadout(r){
   if(r.status==='safe')return 'Safe landing   ·   Beacon transmitting';
   if(r.status==='lost')return 'Pilot lost   ·   '+r.reason;
-  const stage=r.deploy===1?'Gliding':r.deploy?'Deploying':'Ejecting';
+  if(r.status==='cut')return r.deploy<1?'Recovery skipped':'Canopy released';
+  const stage=r.cutProgress>0?(r.freefall?'Skip ':'Cut ')+Math.round(100*r.cutProgress)+'%':r.freefall?(r.dive>.4?'Diving':'Freefall'):
+    r.brake>.15?'Braking':r.deploy===1?'Gliding':r.deploy?'Deploying':'Ejecting';
   return stage+'   ·   '+Math.round(r.agl*FT).toLocaleString('en-US')+' FT AGL';
 }
 export function flightReview(tape,graphics,sound){
@@ -36,7 +40,10 @@ export function flightReview(tape,graphics,sound){
       // Cues follow the recorded clock. A paused seek, still export or
       // jump to a bookmark must never retrigger the ejection sequence.
       const pulse=(t,delay,period)=>t>=delay&&(t-delay)%period<dt;
-      if(pilot.status==='descending'&&pulse(pilot.time,.24,.48))sound.play('canopyAir',pilot.deploy,pilot.bank);
+      if(pilot.status==='descending'){
+        seatStages(pilot.time-dt,pilot.time,sound.play);
+        if(pulse(pilot.time,seatSeconds,.48))sound.play('canopyAir',pilot.deploy,pilot.bank,pilot.sink);
+      }
       if(pilot.status==='safe'&&pulse(pilot.elapsed,.3,1.2))sound.play('rescueBeacon');
     }
     playhead.value=now-tape.start;
@@ -124,7 +131,7 @@ export function flightReview(tape,graphics,sound){
     if(angle===1||angle===3)setView(0);
     const dx=e.clientX-prev.clientX,dy=e.clientY-prev.clientY;
     if(angle===2){
-      input.orbitX=clamp(input.orbitX+dx*.0037,-1,1);
+      input.orbitX+=dx*.0027;
       input.orbitY=clamp(input.orbitY-dy*.005,-1,1);
     }else{
       input.orbitX-=dx*.008;
@@ -162,7 +169,7 @@ export function flightReview(tape,graphics,sound){
       b.onclick=()=>seek(event.t-.38);marks.appendChild(b);
     }
     marks.scrollLeft=marks.scrollWidth;
-    const ejection=bookmarks.find(e=>e.name==='Ejection');
+    const ejection=bookmarks.find(e=>e.name==='Ejection'||e.name==='Manual ejection');
     const start=ejection?ejection.t-1.5:tape.sample(tape.start)?.op.rescue?tape.start:tape.end-8;
     stop();now=Math.max(tape.start,start);setView(0);
     play.focus({preventScroll:true});

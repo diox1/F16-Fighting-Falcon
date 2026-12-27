@@ -19,20 +19,21 @@ import {createWeaponCamera} from './weapon-camera.js';
 import {weaponAssist} from './weapon-assist.js';
 import {reloadWeapons,showReload} from './reload.js';
 import {attach,jettison,weaponCode,presets} from './payload.js';
+import {toggleFuelRoute,sampleFuel} from './fuel-guide.js';
 import {mobileQuality} from './mobile-quality.js';
 import {startupProfile} from './profile.js';
 import {flightAnalytics} from './flight-analytics.js';
 import {createImpactAudio} from './impact-audio.js';
 import {updateBattleHud} from './battle-hud.js';
 import {coastalContact} from './vessels.js';
-import {beginRescue,stepRescue} from './rescue.js';
+import {beginRescue,stepRescue,holdEject,resetEject} from './rescue.js';
 import {drawRescueHud} from './rescue-hud.js';
 import {sampleSortie} from './commendations.js';
 import {strikeControls,toggleStrikeView} from './strike-optics.js';
 import {beginCombat,combat,finishCombat} from './ga-combat.js';
 
 const $=id=>document.getElementById(id);
-export async function createGame({settings,sound,pause:pauseMenu,result,showMap}){
+export async function createGame({settings,sound,pause:pauseMenu,result,showMap,requireNewBuild}){
   // makeGraphics creates the WebGL context synchronously, then yields
   // before choosing the compact aircraft and cockpit texture sizes.
   const canvas=$('world'),loading=makeGraphics(canvas,settings);
@@ -51,6 +52,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
   const cadence=frameCadence(),watch=createWeaponCamera(ground,settings);
   const impactAudio=createImpactAudio(watch,sound.play);
   let net=null,formation=null;
+  let menuOpen=false;
   let f,m,w,view=0,last=0,notification=0,run=false,staged=false,hide=false,raf=0,paused=true;
   let flash=0,thunderAt=0,nextFlash=10;
   const flights=flightAnalytics();
@@ -80,14 +82,24 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
     if(f.grounded||f.settling)return toast('Weight on wheels');
     f.toggleGear();flights.gear(f.gearTarget);toast(f.gearTarget?'Gear down':'Gear up',1.5)
   }
-  const input=controls({cycle,gear,toast,
+  const fuelButton=$('fuelReadout');
+  function navigate(){
+    if(run&&!paused&&!watch.active)toggleFuelRoute(f,m,toast);
+  }
+  fuelButton.onclick=navigate;
+  const input=controls({cycle,gear,toast,navigate,
     drop(){
       if(!run||f.crashed||m.strike?.optics)return;
-      if(jettison(f)){flights.jettison();toast('Tanks away  ·  Internal fuel only');play('gear')}
+      const before=f.fuel;
+      if(jettison(f)){
+        flights.jettison();play('gear');
+        toast('Tanks away  ·  '+Math.round(before-f.fuel)+' kg dropped  ·  '+Math.ceil(f.fuel)+' kg left',3);
+      }
       else toast(f.grounded?'Drop tanks once airborne':'No external tanks');
     },
     reload(){if(run&&!watch.active&&reloadWeapons(f,m,play,toast))flights.resupply('manual')},
     switchTarget(){if(run&&!watch.active&&m.sandbox)m.switchTarget=true},
+    sensor(){if(run&&!f.crashed&&!watch.active)toggleStrikeView(m)},
     weapon(){
       if(!run||f.crashed||m.online&&!m.battle||watch.active)return;
       if(toggleStrikeView(m))return;
@@ -157,7 +169,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
     $('coach').textContent='';
     if(!hide&&settings.hints&&!touch){
       const help=m.id===1||!m.id&&locations[settings.location]?.start.grounded?[['Shift','Afterburner'],[settings.invert?'↓':'↑','Climb'],['G','Gear'],['Ctrl','Level']]:
-        m.id===4?[['↑ ↓','Pitch'],['Q E','Yaw'],['W S','Throttle'],['B','Brakes']]:
+        m.id===4?[['↑ ↓','Pitch'],['A D','Rudder'],['W S','Throttle'],['B','Brakes']]:
         [['↑ ↓','Pitch'],['← →','Bank'],['W S','Throttle'],['Shift','Afterburner'],['C','View']];
       $('coach').innerHTML=help.map(([key,desc])=>'<span><kbd>'+key+'</kbd>'+desc+'</span>').join('');
     }
@@ -165,15 +177,42 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
   const tape=recorder(),reel=highlights(tape);
   const review=flightReview(tape,graphics,sound);
   const silent=()=>sound.update(.02,{paused:true});
+  function disarmSeat(){
+    resetEject(m);
+    $('ejectHold').hidden=true;
+  }
+  window.addEventListener('blur',disarmSeat);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)disarmSeat()});
   function pause(){
+    disarmSeat();
     if(run&&!net)tape.record(f,m,w,flash,true);
     watch.reset();impactAudio.reset();
     staged=false;run=false;paused=true;cancelAnimationFrame(raf);input.set(false);
     silent();play('silence');
   }
   function resume(){
-    if(run)return;staged=false;paused=false;last=performance.now();run=true;input.set(true);
+    if(run||net?.room?.paused)return;
+    staged=false;paused=false;last=performance.now();run=true;input.set(!menuOpen);
     cadence.reset();ui();raf=requestAnimationFrame(frame);
+  }
+  // A personal multiplayer menu blocks controls only. The simulation must
+  // keep sending poses, handling damage and counting down team respawns.
+  function matchOverlay(open){
+    if(!net||net.room?.phase!=='playing')return;
+    if(open!==menuOpen){
+      menuOpen=open;
+      if(open){
+        disarmSeat();
+        m.action=m.switchTarget=m.chooseWeapon=false;
+        watch.reset();
+      }
+      input.set(!open&&run);
+    }
+    if(net.room.paused){
+      m.action=m.switchTarget=m.chooseWeapon=false;
+      if(run)pause();
+    }
+    else if(!run)resume();
   }
   function render(dt,u){
     u.weaponCamera=watch.active?watch:null;
@@ -184,6 +223,9 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
     $('flight').classList.toggle('imaging',!!m.strike?.optics&&!m.rescue);
     $('flight').classList.toggle('following',watch.active);
     updateBattleHud($('flight'),m,touch);
+    const arming=$('ejectHold');
+    arming.hidden=!m.ejectProgress||f.crashed;
+    if(!arming.hidden)arming.lastElementChild.value=m.ejectProgress;
     const guide=!hide&&!f.crashed&&!watch.active&&(f.tow||f.canTow);
     if(deckGuide.hidden!==!guide)deckGuide.hidden=!guide;
     if(guide){
@@ -214,11 +256,27 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
     const kit=f.loadout;
     $('flightKit').hidden=hide||!kit||view===1&&!touch&&!optics&&!m.battle;
     if(kit){
-      const label='FUEL  '+Math.ceil(f.fuel)+' KG';
-      if($('fuelReadout').textContent!==label)$('fuelReadout').textContent=label;
-      $('fuelReadout').classList.toggle('low',f.fuel<400);
-      $('dropTanks').hidden=!kit.extra||kit.droppedAt>=0||f.losses>=2||f.grounded;
+      const drop=$('dropTanks'),fuel=sampleFuel(f,m,touch,toast);
+      drop.hidden=!kit.extra||kit.droppedAt>=0||f.losses>=2||f.grounded;
+      if(fuel){
+        fuelButton.disabled=!!m.id;
+        fuelButton.firstElementChild.textContent=fuel.label;
+        fuelButton.title=fuel.note;
+        fuelButton.setAttribute('aria-pressed',String(!!fuel.mark));
+        fuelButton.classList.toggle('low',!!fuel.level);
+        fuelButton.classList.toggle('critical',fuel.level===2);
+        const hint=fuelButton.lastElementChild;
+        hint.hidden=!fuel.level&&!fuel.mark;
+        if(!hint.hidden)hint.textContent=(touch?'':'N  ·  ')+fuel.hint;
+        if(!drop.hidden){
+          const label='Drop tanks'+(touch?'':'  −'+fuel.tanks+' kg');
+          if(drop.lastElementChild.textContent!==label)drop.lastElementChild.textContent=label;
+          drop.title='Drop '+fuel.tanks+' kg of external fuel';
+        }
+      }
       $('weapon').hidden=!optics&&!m.battle&&(m.online||m.id!==0||!(kit.missiles||kit.bombs||m.freeAim));
+      const shortcut=optics?'X':'Q';
+      if($('weapon').firstElementChild.textContent!==shortcut)$('weapon').firstElementChild.textContent=shortcut;
       const selected=m.battle?({air:'Dogfight',bomb:'Base · Bomb',missile:'Base · MSL'}[m.baseMode]||'Dogfight'):optics?(m.strike.pilotView?'Sensor':'Pilot view'):m.freeAim?weaponCode(kit,m.air):'Weapon';
       const labelNode=$('weapon').lastElementChild;
       if(labelNode.textContent!==selected)labelNode.textContent=selected;
@@ -246,6 +304,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
     $('coach').hidden=optics||f.time>11||hide||view===1||u.gamepad||!orders.hidden||!!m.button;
   }
   function start(id,session=null,respawn=false){
+    if(!respawn)menuOpen=false;
     if(respawn)finishCombat(m,'respawn');
     else endFlight('restart');
     pause();resetTerrain();resetScenery();resetWorld();
@@ -263,7 +322,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
     notification=0;
     if(!id&&f.grounded)toast(touch?'Hold A/B and pull up at 145 kt':'Hold Shift to accelerate · '+(settings.invert?'↓':'↑')+' to climb at 145 kt',8);
     if(net&&respawn&&f.grounded)toast((f.surface==='carrier'?'Carrier deck':'Runway 36')+'  ·  Afterburner to launch, then raise gear',7);
-    if(net&&!respawn&&net.room?.mode==='teams')toast(touch?'Weapon cycles dogfight, bombs and base missiles':'X selects air or base weapons  ·  Y changes air target',6);
+    if(net&&!respawn&&net.room?.mode==='teams')toast(touch?'Weapon cycles dogfight, bombs and base missiles':'Q selects air or base weapons  ·  Y changes air target',6);
     else if(net&&!respawn)toast(touch?'4 missiles  ·  Land and stop for 5 s to rearm':'4 missiles  ·  T to chat  ·  Y to switch  ·  Space to fire',5);
     if(!net&&!id&&settings.location===9)toast('Hold afterburner to launch  ·  Pull up off the bow',7);
     if(!net&&!id&&settings.location===10)toast('Aim for the wires  ·  Idle throttle on touchdown',7);
@@ -287,10 +346,12 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
   function frame(now){
     if(!run)return;
     if(!cadence.due(now,flightRates[settings.flightLimit])){raf=requestAnimationFrame(frame);return}
-    const u=input.poll();if(!run)return;
     const raw=(now-last)*.001,dt=clamp(raw,.0001,.075);last=now;
+    const controls=menuOpen?null:input.poll(m.rescue,dt);if(!run)return;
+    const u=menuOpen?{pitch:0,roll:0,yaw:0,throttle:0,orbitX:0,orbitY:0}:controls;
     if(f.time>.3)frameCost(raw);
-    blendWeather(w,net?0:settings.weather,dt,f,graphics.noise);
+    const observer=m.rescue?{pos:m.rescue.pos,time:f.time+f.crashTime}:f;
+    blendWeather(w,net?0:settings.weather,dt,observer,graphics.noise);
     const autopilot=!f.crashed&&m.strike?.optics?strikeControls(f,m,u,dt,settings.assist):null;
     if(!autopilot&&!f.crashed)watch.before(f,m,u,dt);
     const steps=Math.ceil(dt*120);
@@ -301,15 +362,16 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
       if(f.queue.length){toast(f.queue.shift(),2.5);if(f.losses>=4&&view===1)view=2}
       if(f.failure)break;
     }
-    if(w.storm>.51&&f.time>=nextFlash && f.alt<3900){
-      flash=1;nextFlash=f.time+6+Math.random()*9;thunderAt=f.time+.8+Math.random()*1.95;
+    if(w.storm>.51&&(w.variable<.5||w.rain>.18||w.mist>.4)&&observer.time>=nextFlash&&observer.pos.y<3900){
+      flash=1;nextFlash=observer.time+6+Math.random()*9;thunderAt=observer.time+.8+Math.random()*1.95;
     }
-    if(thunderAt&&f.time>thunderAt){thunderAt=0;play('thunder')}
+    if(thunderAt&&observer.time>thunderAt){thunderAt=0;play('thunder')}
     flash*=Math.exp(-dt*7);
     if(m.done&&watch.active&&m.blast)m.blastAge+=dt;
     tick(f,m,dt,play,toast,ground);
     if(m.id&&!m.rescue)sampleSortie(f,m,dt);
     if(!m.done&&!m.rescue&&f.losses>=5)beginRescue(f,m,ground);
+    if(!m.rescue)holdEject(f,m,u,dt,ground);
     const respawn=formation?.update(f,m,dt,play,toast);
     flights.sample();
     if(respawn)return start(0,net,true);
@@ -323,7 +385,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
         input.disableTilt();watch.reset();hide=false;
         $('flight').querySelector('.flightbar').style.opacity=1;
       }
-      stepRescue(f,m,u,dt,ground);
+      stepRescue(f,m,u,dt,ground,w);
     }else if(!autopilot)watch.after(f,m,dt);
     impactAudio.update(f,m);
     if(f.crashed){
@@ -340,6 +402,16 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
       if(m.id)reel.collect(f,m);
     }
     render(dt,u);
+    // A deliberate cut skips the recovery report. The multiplayer server
+    // owns its own countdown and team spawn, and never takes this branch.
+    if(!net&&m.rescue?.status==='cut'&&m.rescue.elapsed>=.9){
+      const id=m.id;
+      if(requireNewBuild?.()){pause();endFlight('crash');return}
+      if(id)endFlight('crash');
+      start(id,null,!id);
+      if(id)flyMission();
+      return;
+    }
     const finished=m.rescue?m.rescue.status!=='descending'&&m.rescue.elapsed>=3.2:
       (f.failure&&(!f.crashed||f.crashTime>3.6))||m.done;
     if(!net&&!watch.active&&finished){
@@ -365,10 +437,10 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
       if(run)return;
       if(!cover)cover=titleShot();
       if(dt>0)frameCost(dt);
-      drawTitleFrame(graphics,cover,settings.loadout,dt,dispatch,orbit);
+      drawTitleFrame(graphics,cover,settings.loadout,dt,dispatch,orbit,settings.weather);
       c.clearRect(0,0,innerWidth,innerHeight);
     },
-    start,flyMission,endFlight,pause,resume,toast,touchControls,resize,cycle,view:change,disableTilt:input.disableTilt,
+    start,flyMission,endFlight,pause,resume,matchOverlay,toast,touchControls,resize,cycle,view:change,disableTilt:input.disableTilt,
     review(close){
       c.clearRect(0,0,innerWidth,innerHeight);
       $('flight').hidden=true;
@@ -388,7 +460,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap}
       c.clearRect(0,0,innerWidth,innerHeight);
     },map:canvas=>drawMap(canvas,f,m,!net&&settings.weather===3?w.condition||'Variable':''),
     continueFlight(){
-      m=sortie(0,settings);m.loadout=f.loadout;m.heard=true;m.weather=settings.weather;
+      m=sortie(0,settings);f.missionFuel=false;m.loadout=f.loadout;m.heard=true;m.weather=settings.weather;
       beginCombat(f,m);flights.start(f,m,view);
       play('silence');resume();
     }

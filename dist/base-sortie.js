@@ -1,5 +1,6 @@
 import {Vector3,Quaternion} from './three.module.js';
 import {baseFor,baseCue,otherTeam,baseRange} from './base-profile.js';
+import {splash,waterContact} from './impact-surface.js';
 
 const modes=['air','bomb','missile'];
 const objective=team=>team==='red'?'Carrier':'Airfield';
@@ -57,11 +58,12 @@ export function baseEvent(m,f,e,now,age,play,toast){
   }
   if(e.type!=='baseHit'&&e.type!=='baseMiss')return;
   const hit=e.type==='baseHit',pos=new Vector3().fromArray(e.pos);
-  const sea=hit?e.to==='red':pos.y<.5;
+  const sea=hit?e.to==='red':waterContact(pos,f.ground);
   const air=!hit&&!sea&&pos.y>(f.ground?.(pos.x,pos.z)??0)+85;
   // Feed the same world-space explosion and delayed pressure front as
   // solo weapons. Base health and its persistent damage come from the room.
-  (m.impacts??=[]).push({pos,time:now-age,kind:air?'air':sea?'ship':'terrain',sea,
+  if(sea&&!hit)splash(m,pos,now-age,e.kind,e.roundId,bomb?1.15:.67);
+  else (m.impacts??=[]).push({pos,time:now-age,kind:air?'air':sea?'ship':'terrain',sea,
     scale:(bomb?1.15:.67)*(hit?1:.7),serial:e.roundId});
   if(age>2||m.battle.winner||f.crashed)return;
   if(own){

@@ -94,6 +94,45 @@ test('Replay can scrub backwards through guided flight, impact and a change of t
   assert.equal(tape.sample(0).op.bomb,null);
 });
 
+test('incoming free-flight missiles keep their launch frame and interpolate without sharing live poses',()=>{
+  const {tape,f,m,w}=setup();
+  const start=f.pos.clone().addScaledVector(f.forward,-1300);
+  const shot=m.incoming={hostile:true,serial:-4,time:.01,duration:2.5,age:0,
+    pos:start.clone(),rot:f.rot.clone(),start:start.clone(),origin:f.pos.clone(),
+    course:f.forward.clone(),velocity:f.forward.clone().multiplyScalar(600)};
+  f.time=.01;tape.record(f,m,w,0);
+  shot.age=.01;f.time=.02;tape.record(f,m,w,0);
+  assert.equal(tape.end,.01,'cloning a shot must not force a sample on every tick');
+  shot.age=.05;shot.pos.x+=30;shot.rot.setFromAxisAngle(f.up,Math.PI/2);
+  shot.velocity.x+=4;f.time=.06;tape.record(f,m,w,0);
+  const halfway=f.rot.clone().slerp(shot.rot,.5);
+  const end=shot.pos.clone();
+  for(const k of ['start','pos','origin','course','velocity'])shot[k].setScalar(99);
+  shot.rot.identity();
+  m.incoming=null;m.dodges=1;f.time=.07;
+  m.impacts=[{pos:end.clone().addScaledVector(f.up,6),time:f.time,hostile:true,serial:-4},
+    {pos:start,time:f.time,hostile:true,serial:-5}];
+  tape.record(f,m,w,0);
+  assert.deepEqual(tape.events(),[{name:'Incoming',t:.01},{name:'Dodge',t:.07}]);
+  assert.ok(!tape.sample(.009).op.incoming);
+  assert.equal(tape.sample(.07).op.incoming,null);
+  const terminal=tape.sample(.065).op.incoming;
+  assert.ok(Math.abs(terminal.pos.y-end.y-3)<1e-8);
+  assert.ok(Math.abs(terminal.age-.055)<1e-8);
+  const sample=tape.sample(.035).op.incoming;
+  assert.ok(sample.hostile&&sample.serial===-4&&sample.time===.01&&sample.duration===2.5);
+  assert.ok(Math.abs(sample.age-.025)<1e-8);
+  assert.ok(Math.abs(sample.velocity.x-2)<1e-8);
+  assert.ok(sample.pos.distanceTo(start.clone().lerp(end,.5))<1e-8);
+  assert.ok(sample.rot.angleTo(halfway)<1e-6);
+  assert.ok(sample.start.equals(start)&&sample.origin.equals(f.pos)&&sample.course.equals(f.forward));
+  sample.pos.setScalar(0);sample.start.setScalar(0);
+  const launch=tape.sample(.01).op.incoming;
+  assert.ok(launch.pos.equals(start)&&launch.start.equals(start));
+  assert.equal(shot.pos.x,99);
+  assert.ok(tape.excerpt(.01,.06).sample(.06).op.incoming.pos.equals(end));
+});
+
 test('the pilot and moving risers interpolate independently from a stationary wreck',()=>{
   const {tape,f,m,w}=setup();
   f.time=1;f.losses=6;
@@ -129,7 +168,7 @@ test('the pilot and moving risers interpolate independently from a stationary wr
 test('a replay opens before ejection and follows the actual pilot through landing and beacon',t=>{
   const {tape,f,m,w}=setup();
   const floor=()=>123;
-  f.time=2;tape.record(f,m,w,0);
+  f.pos.y=255;f.sync();f.time=2;tape.record(f,m,w,0);
   f.time=3;f.losses=6;
   const r=beginRescue(f,m,floor);
   for(let i=0;i<40*120&&r.elapsed<3.2;i++){
@@ -163,15 +202,49 @@ test('a replay opens before ejection and follows the actual pilot through landin
   assert.equal(drawn[0],undefined);
   let frame=performance.now();
   for(let i=0;i<600&&callback;i++)callback(frame+=100);
-  assert.ok(drawn.some(y=>y>800)&&drawn.some(y=>y<500));
+  assert.ok(drawn.some(y=>y>250)&&drawn.some(y=>y<150));
   assert.equal(drawn.at(-1),123);
   assert.equal(elements.angleName.textContent,'Recovery');
   assert.match(elements.readout.textContent,/Beacon/);
-  for(const cue of ['seatRelease','canopyOpen','pilotLanding'])assert.equal(sounds.filter(e=>e===cue).length,1);
+  for(const cue of ['seatRelease','seatIgnite','seatDetach','canopyOpen','pilotLanding'])assert.equal(sounds.filter(e=>e===cue).length,1);
   assert.ok(sounds.includes('rescueBeacon'));
   elements.playhead.value=1;elements.playhead.oninput();
   assert.equal(elements.angleName.textContent,'Orbit');
   assert.equal(drawn.at(-1),undefined);
   assert.equal(elements.tapeCamera.disabled,false);
   elements.closeTape.onclick();
+});
+
+test('a held cutaway records the braking pilot, release progress and cut without a landing',()=>{
+  const {tape,f,m,w}=setup(),floor=()=>0;
+  f.pos.y=150;f.sync();f.time=1;f.losses=6;
+  const r=beginRescue(f,m,floor);
+  for(let i=0;i<5*60;i++){
+    stepRescue(f,m,{chuteBrake:true,cutChute:r.time>=3},1/60,floor,w);
+    f.crashTime+=1/60;
+    tape.record(f,m,w,0);
+  }
+  assert.deepEqual(tape.events().map(e=>e.name),['Ejection','Canopy','Canopy cut']);
+  const opening=tape.sample(4.6).op.rescue;
+  assert.ok(opening.brake>.9&&opening.cutProgress>.4&&opening.cutProgress<.6);
+  assert.equal(opening.status,'descending');
+  assert.equal(tape.sample(tape.end).op.rescue.status,'cut');
+  assert.equal(tape.sample(tape.end).op.rescue.beacon,false);
+});
+
+test('a high exit can rewind from a deployed canopy to controllable freefall',()=>{
+  const {tape,f,m,w}=setup(),floor=()=>0;
+  f.time=1;
+  const r=beginRescue(f,m,floor,true);
+  for(let i=0;i<1000&&r.deploy<1;i++){
+    stepRescue(f,m,{slewY:-1},1/60,floor,w);
+    f.crashTime+=1/60;
+    tape.record(f,m,w,0);
+  }
+  assert.ok(r.openAt>3&&r.deploy===1);
+  assert.equal(tape.sample(tape.end).op.rescue.openAt,r.openAt);
+  const free=tape.sample(4).op.rescue;
+  assert.ok(free.freefall&&free.dive>.95);
+  assert.equal(free.openAt,null);
+  assert.equal(free.deploy,0);
 });

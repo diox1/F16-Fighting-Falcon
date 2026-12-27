@@ -55,13 +55,13 @@ export function inviteUrl(url,code,pin){
   u.hash=new URLSearchParams(pin?{join:code,pin}:{join:code});
   return u.href;
 }
-export function createLobby({updates,modal,hide,launch,returnToMenu,notify=()=>{},activity=()=>{}}){
+export function createLobby({updates,modal,hide,launch,returnToMenu,matchState=()=>{},notify=()=>{},activity=()=>{}}){
   let flying=null;
   function population(count){
     flying=count;
     if($('mpActivity')&&count!=null)$('mpActivity').textContent=count+' in multiplayer';
   }
-  let name='',page='',playing=false,busy=null,serial=0,selected=null,invite=null,refresh=null;
+  let name='',page='',playing=false,playingMatch,busy=null,serial=0,selected=null,invite=null,refresh=null;
   let listing=null,nextManual=0,refreshLabel=null,rendered='';
   let draft={},countdown=null,checking=null,reservedUntil=0,lastUpdate=0,notified=false;
   try{name=localStorage.getItem(pilotKey)||''}catch{}
@@ -148,7 +148,7 @@ export function createLobby({updates,modal,hide,launch,returnToMenu,notify=()=>{
     return '<button class="mpList" data-room="'+escapeHtml(r.code)+'" '+(live||full?'disabled':'')+'>'+
       '<span><strong>'+escapeHtml(r.title)+'</strong><small>'+(r.private?'Private · PIN required':'Public')+'</small></span>'+
       '<span>'+modeLabel(r)+'<small>'+scenarios[r.scenario]+' · '+r.separation/1000+' km</small></span>'+
-      '<span>'+r.count+' / 10</span><b>'+(live?'In flight':full?'Full':vacant(r)?'Take over':'Join →')+'</b></button>';
+      '<span>'+r.count+' / 10</span><b>'+(live?(r.paused?'Paused':'In flight'):full?'Full':vacant(r)?'Take over':'Join →')+'</b></button>';
   }
   let rooms=[];
   function refreshState(){
@@ -337,11 +337,13 @@ export function createLobby({updates,modal,hide,launch,returnToMenu,notify=()=>{
     draft={};
     clearTimer();
     if(room.phase==='playing'){
-      if(!playing){
-        outcome=null;playing=true;page='flight';serial++;
+      if(!playing||playingMatch!==room.match){
+        outcome=null;playing=true;playingMatch=room.match;page='flight';serial++;
         chat?.mount($('flight'),true);
         launch(net);
       }else chat?.update();
+      // Pause, resume and admin handoff are updates to the current match.
+      matchState(room);
       return;
     }
     if(playing){playing=false;returnToMenu();updates?.check()}

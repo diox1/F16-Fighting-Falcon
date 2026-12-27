@@ -58,7 +58,7 @@ test('private room discovery, admission, permissions and oldest-present successi
   const pin=a.pin;
   assert.match(pin,/^\d{4}$/);
   const [listed]=await b.list();
-  assert.deepEqual(listed,{code:room.code,title:'North Shore',private:true,phase:'lobby',count:1,
+  assert.deepEqual(listed,{code:room.code,title:'North Shore',private:true,phase:'lobby',paused:false,count:1,
     mode:'teams',scenario:'low',separation:8000});
   await assert.rejects(b.join('Bee',room.code),status(403));
   await assert.rejects(b.join('Bee',room.code,'invalid'),status(403));
@@ -131,7 +131,7 @@ test('ten concurrent seats replicate all moving actors and share the same NPC fo
   assert.equal(joins.filter(x=>x.status==='fulfilled').length,9);
   assert.equal(joins.find(x=>x.status==='rejected').reason.status,409);
   const active=pilots.filter(p=>p.room);
-  assert.deepEqual(await a.list(),[{code:a.room.code,title:'Formation',private:false,phase:'lobby',
+  assert.deepEqual(await a.list(),[{code:a.room.code,title:'Formation',private:false,phase:'lobby',paused:false,
     count:10,mode:'coop',scenario:'high',separation:8000,difficulty:1}]);
   await a.start();
   await eventually(()=>active.every(p=>p.frame?.actors.length===20),'ten pilots and ten NPCs');

@@ -1,6 +1,6 @@
 # F-16 Fighting Falcon
 
-[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.1](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
+[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.3](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
 
 F-16 Fighting Falcon is a browser-based 3D flight game built with Three.js and WebGL 2. Chase drones through glacier canyons, fly low over the sea on strike missions, or dogfight with up to 10 players. Dynamic weather, customizable loadouts, and a detailed cockpit bring the jet to life on desktop and mobile.
 
@@ -13,9 +13,21 @@ F-16 Fighting Falcon is a browser-based 3D flight game built with Three.js and W
 - **Multiplayer** supports cooperative flights against AI and red-versus-blue matches. Host a public room or invite friends to a private one.
 - **Loadout** lets you trade agility for fuel and firepower. Choose a preset or fit individual stations with missiles, bombs, and external tanks.
 
-Choose **Easy**, **Medium**, **Hard** or **Certain Death** in **Settings → Flight**, Free Flight, or the Visual Contact and Glacier Pursuit briefings. The choice carries over to your next solo flight. Co-op hosts set their own difficulty before launch. Medium is the default. Higher levels make opposing pilots react, turn, aim and evade more quickly while your controls and weapon physics stay the same.
+Choose **Easy**, **Medium**, **Hard** or **Certain Death** in **Settings → Flight**, Free Flight, or the Visual Contact and Glacier Pursuit briefings. The choice carries over to your next solo flight. Co-op hosts set their own difficulty before launch. Medium is the default. In Free Flight and co-op, Easy gives you a wider lock window and slower enemy reactions. Higher levels give you less time to line up a shot or dodge a launch. PvP uses the same rules for both teams.
+
+### Fuel and return flights
+
+The fuel readout estimates remaining time at your current power. A clean jet has about 9 minutes 23 seconds at 60% throttle or 1 minute 40 seconds in continuous afterburner. Hard turns burn more. Press **J** to shed external tanks and the fuel still in them. **R** reloads weapons in Free Flight without refilling the tanks.
+
+Press **N** or tap the fuel readout to mark a refueling stop. Follow the waypoint and stop on pavement or the carrier landing strip with gear down for five seconds. In team matches Blue uses the airport and Red uses the carrier. A diversion preserves your previous map waypoint. Enemy pilots also have to return for fuel and weapons, and can be intercepted on the way back.
 
 Fly with a keyboard, mouse, gamepad, or touch controls. On supported phones, switch from the virtual stick to tilt steering.
+
+Use the arrow keys for pitch and bank, **A/D** for rudder and **Q** to select a weapon. Hold **L** and move to either edge of the screen to look all the way around. Each visit starts in Fair weather. Pick a different forecast on the homepage to preview it before flying.
+
+Hold **E** for 1.25 seconds in flight to eject. At altitude, steer in freefall with **←** and **→**, dive with **↑** and slow down with **↓** or **Shift**. The parachute opens automatically near the ground. Steer and brake for landing, or hold **X** for 1.25 seconds to skip recovery. In multiplayer, a safe landing gets you back in the air fastest.
+
+**Escape** pauses a solo flight. In multiplayer it opens your menu while your aircraft keeps flying. Only the current server owner can pause or resume everyone. **Reconfigure match** returns everyone to the lobby after confirmation and resets the scores.
 
 ## Run locally
 

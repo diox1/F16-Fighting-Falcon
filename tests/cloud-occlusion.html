@@ -52,6 +52,36 @@ try{
       check(hidden<.01,label+' foreground geometry did not block fire');
     }
   }
+  // A wall at 4 km, well below the cloud floor. The pilot looks at
+  // the horizon through a growing shower in front of the wall. The
+  // adaptive path must retain rain above and below the centre line.
+  const rainy=new T.Scene();
+  rainy.add(wall);
+  wall.rotation.x=0;wall.scale.setScalar(10);
+  cam.position.set(-7500,700,28000);cam.up.set(0,1,0);cam.lookAt(-7500,700,24000);
+  const pilot={ground:()=>0,boomAge:10,burner:0,impact:0};
+  sky.resize(size,size,0);
+  function measure(variable,distance,adaptive){
+    wall.position.copy(cam.position);wall.position.z-=distance;
+    const state={...w,variable};
+    const frame=t=>sky.render(rainy,cam,t,state,0,pilot,false,false,null,1,adaptive);
+    if(adaptive)frame(18-1/60);
+    frame(18);
+    const pixels=new Uint8Array(128*16*4);
+    gl.readPixels(64,120,128,16,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    check(gl.getError()===gl.NO_ERROR,'Rain GL error');
+    return pixels;
+  }
+  const dry=measure(0,4000,false);
+  for(const adaptive of [false,true]){
+    const wet=measure(1,4000,adaptive);
+    const shift=(a,b,start,end)=>a.subarray(start,end).reduce((s,v,i)=>s+Math.abs(v-b[start+i]),0)/(end-start);
+    const lower=shift(wet,dry,0,4096),upper=shift(wet,dry,4096,8192);
+    const occluded=shift(measure(1,40,adaptive),measure(0,40,adaptive),0,8192);
+    stats.push(['rain '+adaptive,lower,upper,occluded]);
+    check(Math.min(upper,lower)>3&&Math.abs(upper-lower)<3,'Shower cut off along horizon');
+    check(occluded<.01,'Shower leaked through nearby wall');
+  }
   output.textContent=(errors.length?'FAIL '+errors.join(' '):'PASS')+' '+JSON.stringify(stats);
 }catch(error){output.textContent='FAIL '+error.stack}
 </script>

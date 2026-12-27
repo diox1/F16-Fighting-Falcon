@@ -7,9 +7,9 @@ import {strikeWorld} from './worldDamage.js';
 import {damageScale} from './payload.js';
 import {damageReporter,flushDamage} from './ga-damage.js';
 const delta=position();
-export function blastSite(p,base,time,store,m){
+export function blastSite(p,base,time,store,m,water=false){
   const radius=base*damageScale(store);
-  damageTerrain(p,radius,time,store);
+  if(!water)damageTerrain(p,radius,time,store);
   const report=damageReporter(m);
   const count=damageScenery(p,radius,time,report)+strikeWorld(p,radius,time,store,report);
   if(report)flushDamage(m);
@@ -28,8 +28,9 @@ export function pressure(f,m,play){
   if(m.bombMiss&&m.burst&&m.sourceMiss!==m.burst){
     m.sourceMiss=m.burst;
     const store=m.loadout?.outer;
-    launch(m.burst,m.burstTime,.46*damageScale(store));
-    if(!m.id||m.id===7)blastSite(m.burst,35,f.time,store,m);
+    // A splash carries its own pressure front in the impact list.
+    if(!m.burstWater)launch(m.burst,m.burstTime,.46*damageScale(store));
+    if(!m.id||m.id===7)blastSite(m.burst,35,f.time,store,m,m.burstWater);
   }
   if(m.impacts?.length)for(const hit of m.impacts){
     if(hit.sent)continue;

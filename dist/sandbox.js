@@ -1,24 +1,26 @@
-// Optional, independent free-flight practice contacts. A tag is a point
-// for the other jet, never aircraft damage or a mission-ending condition.
-import {contact} from './contact.js';
+// Free Flight contacts are optional. Once enabled, their weapons are live.
+import {contact,strikeAirframe} from './contact.js';
 import {practiceBase,disableBase} from './practice-bases.js';
 import {carrier} from './airfields.js';
 import {windSites} from './vessels.js';
 import {riverWater} from './terrain.js';
 import {survey} from './payload.js';
-import {Euler} from './three.module.js';
+import {Euler,Quaternion} from './three.module.js';
+import {waterContact} from './impact-surface.js';
 import {clamp,damp,position,NM} from './flight.js';
 import {aimAt,flyMissile,launch,visible} from './operations.js';
 import {releaseCue,flyBomb,sail} from './drops.js';
 import {registerImpact} from './practice.js';
 import {damageReporter} from './ga-damage.js';
-import {difficultyTier,pilotSkill} from './difficulty.js';
+import {difficultyTier,duelSkill,hostileTrack} from './difficulty.js';
+import {stepNpcService} from './npc-service.js';
 
 const {abs,sin,cos,atan2,hypot,min,max}=Math;
 const delta=position(),probe=position(),pose=new Euler(0,0,0,'YXZ');
 const horizontal=(a,b)=>hypot(a.x-b.x,a.z-b.z);
 const angle=a=>atan2(sin(a),cos(a));
 const ammo=(m,air)=>m.loadout?.[air?'missiles':'bombs']||0;
+const serviceLabels={return:'Returning to base',approach:'Landing',refuel:'Resupplying',launch:'Taking off',rejoin:'Rejoining'};
 function select(m,air){
   m.air=air;m.observing=false;m.target=m.sensor=m.lead=m.drop=null;
   m.aim=m.ratio=0;m.ready=m.action=false;m.button=m.code=m.text='';
@@ -51,7 +53,8 @@ export function configureSandbox(m,settings={}){
 function spawnJet(f,m,ground){
   const side=(m.passes||0)%2?-1:1;
   m.passes=(m.passes||0)+1;
-  const flank=m.passes===1?.067:.39+.1*cos(m.passes*2.7);
+  const easy=m.difficulty===0;
+  const flank=m.passes===1?(easy?.031:.067):(easy?.16:.39)+.1*cos(m.passes*2.7);
   const range=3280+504*sin(m.passes*2.1);
   let score=Infinity,hdg=0;
   const pos=position();
@@ -72,12 +75,22 @@ function spawnJet(f,m,ground){
   // Enter on a closing course. Give the pilot time to look around
   // before the jet can build a lock of its own.
   hdg+=Math.PI+(m.passes===1?0:side*.19);
-  m.foe={pos,hdg,side,age:0,turn:0,pitch:0,speed:clamp(f.speed-19,152,595),scan:0,floor:0,cool:10,evasion:0,breakAge:10,breakSide:side};
+  // Reposition a distant contact without granting a free refuel or rearm.
+  m.foe={pos,hdg,side,age:0,turn:0,pitch:0,speed:clamp(f.speed-19,152,595),scan:0,floor:0,cool:10,evasion:0,breakAge:10,breakSide:side,
+    fuel:m.foe?.fuel,ammo:m.foe?.ammo??4};
   m.threat=0;
+  if(m.air){m.aim=0;m.ready=false}
 }
 function flyJet(f,m,dt,play,toast,ground){
-  const j=m.foe,p=j.pos,skill=pilotSkill(m.difficulty);
+  const j=m.foe,p=j.pos,skill=duelSkill(m.difficulty);
   j.age+=dt;
+  if(stepNpcService(j,dt,ground,f.pos)){
+    m.threat=j.evasion=j.commit=0;j.cool=5;j.warning=j.confirmed=false;
+    j.breakAge=10;j.scan=0;
+    m.rotation.setFromEuler(pose.set(j.pitch,-j.hdg,-Math.atan(j.turn*j.speed/9.81)));
+    if(j.servicePhase==='lost'){m.foe=null;m.nextJet=f.time+5}
+    return;
+  }
   const d=horizontal(f.pos,p),bearing=atan2(f.pos.x-p.x,p.z-f.pos.z);
   const error=angle(bearing-j.hdg);
   // Stay fast in a tail chase. When the pilot falls off the tail, roll
@@ -88,15 +101,17 @@ function flyJet(f,m,dt,play,toast,ground){
   // A negative age is the pilot's delay after hearing a warning.
   j.breakAge+=dt;
   const evading=j.breakAge>=0&&j.breakAge<2.8;
-  const evade=evading?j.breakSide*min(.6,83*skill.evade/j.speed)*(j.breakAge<1.84?1:-.82):0;
-  const turnLimit=min(.39,101/j.speed);
-  const rate=evading?evade:chase?clamp(error*1.43*skill.turn,-turnLimit,turnLimit):.124*j.side*sin(j.age*1.15+.3);
+  // Even an expert is limited by the airframe in a sustained break.
+  const effort=min(1.05,skill.evade);
+  const evade=evading?j.breakSide*min(.6,83*effort/j.speed)*(j.breakAge<1.84?1:-.82):0;
+  const turnLimit=min(.39,101/j.speed)*skill.turn;
+  const rate=evading?evade:chase?clamp(error*1.43*skill.turn,-turnLimit,turnLimit):.124*j.side*sin(j.age*1.15+.3)*min(1,skill.evade);
   j.turn=damp(j.turn,rate,(evading?7.2:2.7)/skill.reaction,dt);
   j.hdg+=j.turn*dt;
   // Approach at a small speed difference, then defend the gap when a
   // faster pursuer closes. A hard reversal trades speed for turn radius.
   const pressure=clamp((1150-d+3*max(0,f.speed-j.speed))/700);
-  const pace=evading?f.speed+48:chase?f.speed*(1.14-.27*clamp((abs(error)-.65)/2)):
+  const pace=evading?f.speed+48*skill.evade:chase?f.speed*(1.14-.27*clamp((abs(error)-.65)/2)):
     f.speed-19+pressure*58;
   const speed=damp(j.speed,clamp(pace,152,625),evading||pressure>.15?1.36:.96,dt);
   j.speed+=clamp(speed-j.speed,-42*dt,34*dt);
@@ -110,26 +125,35 @@ function flyJet(f,m,dt,play,toast,ground){
     }
   }
   const climb=atan2(max(155,f.alt+80*sin(.5*j.age))-p.y,max(540,d));
-  j.pitch=damp(j.pitch,clamp(max(j.floor,evading?(j.breakAge<1.64?.22:-.13):climb),-.47,.78),2.95,dt);
+  j.pitch=damp(j.pitch,clamp(max(j.floor,evading?(j.breakAge<1.64?.22:-.13)*effort:climb),-.47,.78),2.95,dt);
   const step=j.speed*dt;
   p.x+=x*step*cos(j.pitch);p.z+=z*step*cos(j.pitch);
   p.y=max(p.y+step*sin(j.pitch),ground(p.x,p.z)+72,95);
   m.rotation.setFromEuler(pose.set(j.pitch,-j.hdg,-Math.atan(j.turn*j.speed/9.81)));
   j.cool-=dt;
-  if(f.grounded||m.incoming)return;
-  // The wings have to turn the flight path. Rolling in place alone
-  // does not break a track.
-  const breaking=abs(f.g*sin(f.bank))>1.5||f.g>4.5||f.g<-1.25;
-  j.evasion=j.warning&&breaking?j.evasion+dt:0;
-  if(j.evasion>.42)j.cool=1.4;
-  const tracking=!evading&&chase&&j.cool<=0&&abs(error)<.31&&d<2450&&abs(p.y-f.alt)<.34*d&&visible(p,f.pos,ground);
-  const prior=m.threat;
-  m.threat=clamp(prior+dt*(tracking?.29*skill.aim:-.92));
+  if(f.grounded||m.incoming||j.ammo===0)return;
+  // The final half second is a committed launch. Do not let an ordinary
+  // bank or the opponent's own jink cancel a confirmed warning. A ridge
+  // or a genuine departure from the seeker envelope still defeats it.
+  const committed=j.confirmed===true;
+  const bearingError=abs(angle(atan2(f.pos.x-p.x,p.z-f.pos.z)-j.hdg));
+  const range=horizontal(p,f.pos);
+  const inView=range>(committed?100:370)&&range<(committed?2800:2450)&&
+    bearingError<(committed?.62:.31)&&abs(p.y-f.alt)<(committed?.56:.34)*range;
+  const seen=j.cool<=0&&inView&&visible(p,f.pos,ground,Math.ceil(range/36));
+  const load=max(abs(f.g*sin(f.bank)),abs(f.g-1));
+  j.evasion=!committed&&j.warning&&load>4.6*skill.turn?j.evasion+dt:0;
+  const tracking=committed?seen:seen&&!evading&&chase;
+  const lockRate=.29*skill.aim,penalty=committed?1:1-.35*clamp((load-1.1)/3.5);
+  if(committed&&!seen||j.evasion>.42)j.commit=0;
+  else j.commit=clamp((j.commit||0)+dt*(tracking?lockRate*penalty:-.92));
+  m.threat=hostileTrack(j.commit,1/lockRate);
+  j.confirmed=m.threat===1;
   if(!j.warning&&m.threat>=.32){j.warning=true;play('alert')}
-  if(m.threat===1){
-    j.cool=6*skill.fireDelay;j.warning=false;m.threat=0;
-    m.incoming={time:f.time,duration:clamp(p.distanceTo(f.pos)/680,2.25,3.5),
-      pos:p.clone(),origin:f.pos.clone(),course:f.forward.clone()};
+  if(j.commit===1){
+    j.cool=6*skill.fireDelay;j.warning=j.confirmed=false;m.threat=j.commit=0;
+    j.ammo--;
+    m.incoming=enemyRound(f,m,j);
     play('alert');
   }else if(j.warning&&m.threat===0){
     j.cool=3*skill.fireDelay;j.warning=false;m.dodges++;play('gate');
@@ -137,10 +161,80 @@ function flyJet(f,m,dt,play,toast,ground){
   }
 }
 
+// Incoming rounds use their own serial space so a hit never
+// resolves a player weapon or redirects the hold-to-follow camera.
+const nose=position(0,0,-1),steer=position(),previous=position(),relative=position(),step=position();
+function enemyRound(f,m,j){
+  const serial=m.hostileSerial=(m.hostileSerial||0)-1;
+  const start=position(serial%2?3.15:-3.15,-.58,.4).applyQuaternion(m.rotation).add(j.pos);
+  const velocity=f.pos.clone().sub(start),distance=velocity.length();
+  const closing=max(0,-velocity.dot(f.forward)*f.speed/distance);
+  const duration=min(clamp(distance/680,2.25,3.5),distance/(420+closing));
+  velocity.divideScalar(duration).addScaledVector(f.forward,f.speed);
+  const skill=duelSkill(m.difficulty);
+  // A trainee's first pass is a little off centre. Holding a straight
+  // line still costs airframe damage, and allows a corrected follow-up.
+  const bias=m.difficulty===0&&j.ammo===3?f.right.clone().multiplyScalar(j.side*5.5):null;
+  const rot=new Quaternion().setFromUnitVectors(nose,steer.copy(velocity).normalize());
+  return {hostile:true,serial,time:f.time,age:0,duration,start,pos:start.clone(),rot,velocity,bias,skill,
+    origin:f.pos.clone(),course:f.forward.clone(),last:f.pos.clone()};
+}
+
+// Integrate one pass against the moving jet. The bounded course correction
+// can follow a cruise turn but can't snap around after a hard reversal.
+function advanceEnemy(f,shot,ground,decoy){
+  const elapsed=f.time-shot.time;
+  const age=elapsed>=shot.duration-1e-8?shot.duration:max(0,elapsed),dt=age-shot.age;
+  if(dt<=0)return '';
+  const remaining=shot.duration-shot.age,frame=elapsed-shot.age;
+  previous.copy(shot.pos);
+  steer.subVectors(shot.last,previous);
+  if(shot.bias)steer.add(shot.bias);
+  steer.multiplyScalar(1/max(.001,remaining))
+    .addScaledVector(f.forward,f.speed).sub(shot.velocity);
+  // A sharp turn forces the seeker to coast. Flares keep it coasting
+  // after roll-out. A last-second roll without displacement is too late.
+  const load=max(abs(f.g*sin(f.bank)),abs(f.g-1));
+  const authority=decoy?0:1-clamp((load/shot.skill.aim-1.05)/.8);
+  steer.clampLength(0,dt*shot.skill.missileTurn*authority);
+  shot.velocity.add(steer);
+  shot.rot.setFromUnitVectors(nose,delta.copy(shot.velocity).normalize());
+  shot.age=age;
+  // Sweep both paths over the same time interval, including slow frames.
+  step.copy(shot.velocity).multiplyScalar(dt);
+  relative.subVectors(previous,shot.last);
+  delta.subVectors(shot.last,f.pos).multiplyScalar(dt/max(dt,frame)).add(step);
+  const closest=-relative.dot(delta)/max(1e-9,delta.lengthSq());
+  const t=clamp(closest);
+  const near=relative.addScaledVector(delta,t).lengthSq()<=8*8;
+  const end=near?t:1;
+  const samples=max(1,Math.ceil(step.length()*end/10));
+  for(let i=1;i<=samples;i++){
+    shot.pos.copy(previous).addScaledVector(step,end*i/samples);
+    const h=max(0,ground(shot.pos.x,shot.pos.z));
+    if(shot.pos.y<=h){
+      shot.pos.y=h;
+      return waterContact(shot.pos,ground)?'water':'ground';
+    }
+  }
+  shot.last.copy(f.pos);
+  if(near){
+    // The proximity fuse can trip one frame before the closest approach.
+    // Rate severity by the crossing offset, not the distance at frame end.
+    relative.addScaledVector(delta,max(0,closest-t));
+    shot.offset=relative.length();
+    shot.side=Math.sign(relative.dot(f.right))||1;
+    return 'hit';
+  }
+  if(age>=shot.duration||delta.dot(relative)>0&&t===0)return 'miss';
+  return '';
+}
+
 function defend(f,m,play,toast,ground){
   const shot=m.incoming;
   if(!shot||f.time<shot.time)return;
-  if(f.time<shot.time+shot.duration){
+  const result=advanceEnemy(f,shot,ground,m.flares.at(-1)?.time>=shot.time);
+  if(!result){
     // Require an active high-G break for every pair during a confirmed
     // lock. Keep release poses and the array immutable for replay.
     const hard=f.g>=6||f.g<=-2.6;
@@ -151,20 +245,26 @@ function defend(f,m,play,toast,ground){
     }
     return;
   }
-  // A training shot follows the course at launch. A loaded turn leaves
-  // less room for a final correction, but the jet still has to move
-  // clear of that course. A last-instant roll is too late.
-  const offset=delta.subVectors(f.pos,shot.origin);
-  const miss=offset.addScaledVector(shot.course,-offset.dot(shot.course)).length();
-  const pairs=m.flares.filter(pair=>pair.time>=shot.time).length;
-  const load=max(abs(f.g*sin(f.bank))-1.1,abs(f.g)-1.8);
-  const radius=shot.duration*(17-14.5*clamp(load/1.25))*(pairs>1?.5:pairs?.7:1);
+  const kind=result==='water'||result==='ground'?result:'air';
+  (m.impacts??=[]).push({kind,hostile:true,serial:shot.serial,time:f.time,pos:shot.pos.clone(),
+    sea:kind==='water',store:'missile',scale:kind!=='air'?.49:result==='hit'?.72:.26});
   m.incoming=null;
-  if(miss>=radius||!visible(shot.pos,f.pos,ground)){
+  if(result!=='hit'){
     m.dodges++;play('gate');
     toast('Shot evaded  ·  '+m.dodges+' dodged');
   }else{
-    m.tags++;toast('Tagged by jet  ·  '+m.tags);
+    m.tags++;
+    const direct=shot.offset<=3.25;
+    strikeAirframe(f,shot.side,direct?1:.4+.32*clamp((8-shot.offset)/4.75),direct);
+    if(f.damage>=1){
+      f.failure='Shot down by an enemy missile.';
+      f.surface='air';f.crashed=true;
+      m.threat=m.aim=0;m.ready=m.action=false;m.button='';
+      play('impact');
+    }else{
+      play('break');
+      toast('Missile hit  ·  Airframe '+Math.round(100*(1-f.damage))+'%',3);
+    }
   }
 }
 
@@ -308,26 +408,29 @@ function engage(f,m,dt,play,toast,ground){
     }
     return;
   }
-  const aligned=facing>(acquired?.989:.9945);
-  const close=d<225,far=d>1.17*NM;
+  const skill=duelSkill(m.difficulty);
+  const aligned=facing>cos((acquired?skill.playerHold:skill.playerCone)*Math.PI/180);
+  const close=d<225,far=d>skill.playerRange;
   const seen=aligned&&!far&&(framed?!!m.sensor:visible(f.pos,p,ground,32));
   if(seen&&!empty)m.sensor=p;
   const cue=empty?'No missiles':far?'Close in':close?'Circle back':
     !aligned?'Turn toward jet':!seen?'Terrain masking target':'';
   if(!empty)m.button='Fire';
-  const {reaction}=pilotSkill(m.difficulty),before=m.aim;
-  aimAt(f,m,dt,!cue,1.82,play);
+  const {reaction}=skill,before=m.aim;
+  aimAt(f,m,dt,!cue,skill.playerLock,play);
   // Skilled pilots react to a partial track. A novice hesitates even
-  // after a lock. Neither changes the player's lock or missile physics.
-  const warned=reaction<1?before<reaction&&m.aim>=reaction:m.ready&&!acquired;
-  if(warned&&m.foe.breakAge>=3.65){
+  // after a lock, giving a new player a chance to fire.
+  const threshold=.5+.5*reaction;
+  const warned=reaction<1?before<threshold&&m.aim>=threshold:m.ready&&!acquired;
+  if(warned&&!m.foe.servicePhase&&m.foe.breakAge>=3.65){
     const j=m.foe;
     j.breakAge=min(0,1-reaction);
     j.breakSide=abs(j.turn)>.23?-Math.sign(j.turn):sin(j.hdg-f.heading)>=0?1:-1;
     j.scan=0;
   }
   m.ratio=m.aim;m.code=empty?'OUT':m.ready?'LOCK':'SEEK';
-  m.text='Jet  ·  '+(cue||(m.ready?'Locked  ·  Fire':'Hold for lock'));
+  const status=serviceLabels[m.foe.servicePhase];
+  m.text=(status||'Jet')+'  ·  '+(cue||(m.ready?'Locked  ·  Fire':'Hold for lock'));
   if(m.action){
     if(m.ready)launch(f,m,air,play);
     else toast(cue||'Hold for lock');
@@ -346,17 +449,20 @@ export function sandbox(f,m,dt,play,toast,ground){
   if(m.flares.length&&f.time-m.flares[0].time>5)m.flares=m.flares.filter(pair=>f.time-pair.time<=5);
   if(f.grounded){
     m.incoming=null;m.threat=0;
-    if(m.foe){m.foe.warning=false;m.foe.evasion=0}
+    if(m.foe){m.foe.warning=m.foe.confirmed=false;m.foe.evasion=m.foe.commit=0}
   }
   if(f.grounded&&!flying){
+    if(m.foe?.servicePhase||m.foe?.ammo===0)flyJet(f,m,dt,play,toast,ground);
     m.button='';m.text='Take off to begin';m.ready=false;m.aim=m.ratio=m.threat=0;
     m.sensor=m.drop=null;m.action=m.switchTarget=false;return;
   }
   if(m.enemies){
-    if(!m.rockets.length&&m.foe&&m.foe.pos.distanceTo(f.pos)>6900){m.foe=null;m.threat=0}
-    if(!m.foe&&f.time>=(m.nextJet||0))spawnJet(f,m,ground);
+    const jet=m.foe;
+    const distant=jet&&!m.rockets.length&&!jet.servicePhase&&jet.ammo>0&&jet.pos.distanceTo(f.pos)>6900;
+    if(distant||!jet&&f.time>=(m.nextJet||0))spawnJet(f,m,ground);
     if(m.foe)flyJet(f,m,dt,play,toast,ground);
     if(!f.grounded)defend(f,m,play,toast,ground);
+    if(f.crashed)return;
     if(m.foe&&contact(f,m,m.foe,dt,play,toast)){
       m.foe=null;m.nextJet=f.time+5;m.threat=0;
       if(m.air){m.target=null;m.sensor=m.blast}else m.lead=null;
@@ -389,7 +495,7 @@ export function sandbox(f,m,dt,play,toast,ground){
         // Bomb hits and misses already go through pressure(). A guided
         // missile striking the terrain needs the same site as a manual one.
         if(shot.groundHit)registerImpact(f,m,shot,ground,toast);
-        play('airBurst');
+        if(!m.burstWater)play('airBurst');
       }
       if(result)impact(f,m,result==='hit',play,toast);
     }

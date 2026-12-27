@@ -126,6 +126,44 @@ test('right drag and L separate looking from steering, stale mouse gestures neve
   point('down');point('move',91,81);window.dispatchEvent(new Event('blur'));
   neutral(input.poll());
 });
+test('held free look can orbit repeatedly with L, right drag, touch or a controller',t=>{
+  const pad=standardPad(t);
+  for(const hz of [30,60,240])for(const side of [-1,1])for(const mode of ['L','mouse','eye','controller']){
+    const {point,input,press}=pointer();
+    const eye=element('look'),id=7,far=side>0?1440:0;
+    if(mode==='mouse'){
+      point('down',0,0,2);
+      assert.ok(-side*point('move',side*580,0,2).orbitX>1,'drag past the rear bearing');
+      point('move',side*720,0,2);
+    }else if(mode==='L'){
+      press('KeyL');point('move',side*720);
+    }else if(mode==='eye'){
+      eye.onpointerdown({pointerId:id,clientX:1380,clientY:150,preventDefault(){}});
+      eye.onpointermove({pointerId:id,clientX:far,clientY:150});
+    }else pad.axes[2]=side;
+    const at=input.poll().orbitX;
+    for(let i=0;i<6*hz;i++){
+      const u=input.poll(null,1/hz);
+      assert.ok(u.looking&&!u.pitch&&!u.roll&&!u.yaw);
+      assert.ok(Math.abs(u.orbitX-at+side*.82*(i+1)/hz)<1e-9,mode);
+    }
+    if(mode==='mouse')point('up');
+    else if(mode==='L')press();
+    else if(mode==='eye')eye.onpointercancel();
+    else pad.axes[2]=0;
+    assert.equal(input.poll(null,1/hz).orbitX,0);
+    assert.equal(input.poll().looking,false);
+  }
+});
+test('looking away from the edge holds a steady heading until release or loss of focus',()=>{
+  const {point,input}=pointer();
+  point('down',0,0,2);point('move',720,0,2);
+  for(let i=0;i<300;i++)input.poll(null,1/60);
+  const heading=point('move',540,0,2).orbitX;
+  for(let i=0;i<300;i++)assert.equal(input.poll(null,1/60).orbitX,heading);
+  window.dispatchEvent(new Event('blur'));
+  assert.equal(input.poll().orbitX,0);
+});
 test('cockpit and outside views mark identical mouse limits only during a drag',()=>{
   const {point}=pointer();
   const camera=new PerspectiveCamera(60,1.6,1,70000);
@@ -152,7 +190,7 @@ test('keyboard and touch pull back to climb, release returns the stick to neutra
   press('ArrowDown','ArrowRight','KeyW');
   const held=input.poll();
   assert.equal(held.pitch,1);assert.equal(held.roll,1);assert.equal(held.throttle,1);
-  press('ArrowUp','KeyA','KeyS');
+  press('ArrowUp','ArrowLeft','KeyS');
   const reverse=input.poll();
   assert.equal(reverse.pitch,-1);assert.equal(reverse.roll,-1);assert.equal(reverse.throttle,-1);
   input.set(false);input.set(true);
@@ -163,13 +201,39 @@ test('keyboard and touch pull back to climb, release returns the stick to neutra
   pad.onpointercancel({pointerId:7});
   assert.equal(input.poll().pitch,0);assert.equal(input.poll().roll,0);
 });
-test('holding G or X triggers only gear or weapon selection once, never a release',()=>{
-  let gear=0,action=0;
-  const {input,press,event}=keyboard({gear:()=>gear++,weapon:()=>action++,action:()=>assert.fail('X fired a weapon')});
-  press('KeyG','KeyX');
-  for(const code of ['KeyG','KeyX'])event('keydown',code,true);
-  input.set(false);press();press('KeyG','KeyX');
-  assert.deepEqual([gear,action],[1,1]);
+test('G, Q and X separately request gear, weapon selection and sensor view once per press',()=>{
+  const calls=[];
+  const {input,press,event}=keyboard({gear:()=>calls.push('gear'),weapon:()=>calls.push('weapon'),
+    sensor:()=>calls.push('sensor'),action:()=>assert.fail('A selector fired a weapon')});
+  for(const code of ['KeyG','KeyQ','KeyX']){
+    press(code);event('keydown',code,true);
+    assert.equal(input.poll().yaw,0);
+  }
+  input.set(false);press();press('KeyG','KeyQ','KeyX');
+  assert.deepEqual(calls,['gear','weapon','sensor']);
+});
+test('A and D command rudder independently of the bank keys',()=>{
+  const {input,press}=keyboard();
+  for(const [code,arrow,sign] of [['KeyA','ArrowRight',-1],['KeyD','ArrowLeft',1]]){
+    press(code);
+    assert.equal(input.poll().roll,0);assert.equal(input.poll().yaw,sign);
+    press(code,arrow);
+    assert.equal(input.poll().roll,-sign);assert.equal(input.poll().yaw,sign);
+  }
+  press('KeyA','KeyD');assert.equal(input.poll().yaw,0);
+});
+test('E is a continuous ejection request which clears on release, blur or pause',()=>{
+  const {input,press,event}=keyboard();
+  press('KeyE');event('keydown','KeyE',true);
+  assert.ok(input.poll().ejectHeld&&input.poll().ejectHeld);
+  assert.equal(input.poll().yaw,0);
+  press();assert.equal(input.poll().ejectHeld,false);
+  press('KeyE');event('blur');event('keydown','KeyE',true);
+  assert.equal(input.poll().ejectHeld,false);
+  press();press('KeyE');input.set(false);input.set(true);
+  assert.equal(input.poll().ejectHeld,false);
+  window.dispatchEvent(Object.assign(new Event('keydown'),{code:'KeyE',ctrlKey:true}));
+  assert.equal(input.poll().ejectHeld,false);
 });
 test('Space fires once per press, either Ctrl levels and modified shortcuts do not fire',()=>{
   let shots=0;
@@ -414,7 +478,7 @@ function guide(f,m,act){
   if(m.id===4){
     if(f.grounded)return ['KeyB'];
     const error=clamp((m.target.x-f.pos.x)*.001,-.15,.15)-f.heading-.02*f.yaw;
-    return [Math.abs(error)>.014&&(error>0?'KeyE':'KeyQ'),
+    return [Math.abs(error)>.014&&(error>0?'KeyD':'KeyA'),
       f.agl<7&&f.climb< -3.65&&f.pitch<.1&&'ArrowDown'];
   }
   // Turn toward the current marker using bank alone. Allow for stick lag

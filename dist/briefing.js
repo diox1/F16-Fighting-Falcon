@@ -47,7 +47,7 @@ export function firstMove(id,spec,mode,settings){
     ['','Hold A/B  ·  Stick '+(settings.invert?'down':'up')+' at 145 kt','Stick to steer  ·  Level to recover','A/B to close  ·  Brake to slow',
       'Steer right  ·  Brake on the ground','Bank left  ·  Fire on lock','Level for a steady shot  ·  Tap Record','Tap Arm  ·  Release on green','Bank left  ·  Brake for bends']:
     ['','Shift for afterburner  ·  '+climb+' to climb  ·  G for gear','← → bank  ·  ↑ ↓ pitch  ·  M for map','Shift to close  ·  B to slow',
-      'Q / E align  ·  W / S throttle  ·  B to brake','← bank left  ·  B brake  ·  Space fire','Ctrl to level  ·  Space to record','Space to arm  ·  Space to release','← bank left  ·  B to brake'];
+      'A / D align  ·  W / S throttle  ·  B to brake','← bank left  ·  B brake  ·  Space fire','Ctrl to level  ·  Space to record','Space to arm  ·  Space to release','← bank left  ·  B to brake'];
   const lead=controls[id]||(settings.touch?'Fly the markers  ·  Stick to aim on autopilot':'Fly the markers  ·  Arrows to aim on autopilot');
   return '<section id="readyFlight"><div class="eyebrow">'+mode+' &nbsp; / &nbsp; '+spec.duration+'</div>'+
     '<h3>'+spec.name+'</h3><p>'+plans[id][0][1]+'</p><div class="entryControls">'+lead+'</div>'+

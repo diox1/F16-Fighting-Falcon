@@ -5,6 +5,7 @@ import {closeSync,existsSync,mkdirSync,openSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isIP} from 'node:net';
+import {compileWordFilter} from './word-filter.mjs';
 
 const limits={word:80,user:128,ip:45,region:64,server:32};
 const clean=(s,n)=>typeof s==='string'?s.replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,n):'';
@@ -65,6 +66,9 @@ const schema=`
     normalized TEXT NOT NULL, reason TEXT NOT NULL, at INTEGER NOT NULL,
     UNIQUE(type,normalized)
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS word_imports (
+    normalized TEXT PRIMARY KEY, rule INTEGER UNIQUE REFERENCES rules(id) ON DELETE SET NULL
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS settings (
     id INTEGER PRIMARY KEY CHECK(id=1),roomLimit INTEGER NOT NULL CHECK(roomLimit BETWEEN 0 AND 128)
   ) STRICT;
@@ -83,7 +87,7 @@ const schema=`
   CREATE INDEX IF NOT EXISTS feedback_status ON feedback(status,id);
 `;
 
-export function createRegistry(path=':memory:'){
+export function createRegistry(path=':memory:',defaults=[]){
   if(path instanceof URL)path=fileURLToPath(path);
   if(path!==':memory:'){
     mkdirSync(dirname(path),{recursive:true,mode:0o700});
@@ -100,6 +104,19 @@ export function createRegistry(path=':memory:'){
     // No live room or socket can survive the owner process restarting.
     transaction(()=>{
       const at=Date.now();
+      // One import per spelling. Deleting a rule leaves a null reference
+      // so that a moderator's decision survives restarts and upgrades.
+      if(defaults.length){
+        const known=db.prepare('SELECT 1 FROM word_imports WHERE normalized=?');
+        const insert=db.prepare(`INSERT INTO rules(type,value,normalized,reason,at)
+          VALUES('word',?,?,'Game defaults',?) ON CONFLICT(type,normalized) DO NOTHING RETURNING id`);
+        const remember=db.prepare('INSERT INTO word_imports(normalized,rule) VALUES(?,?)');
+        for(const word of defaults){
+          const key=fold(word);
+          if(!key||word.length>limits.word)invalid('Invalid default word rule');
+          if(!known.get(key))remember.run(key,insert.get(word,key,at)?.id??null);
+        }
+      }
       db.prepare("UPDATE visits SET leftAt=?,reason='restart' WHERE leftAt IS NULL").run(at);
       db.prepare("UPDATE rooms SET closedAt=?,reason='restart' WHERE closedAt IS NULL").run(at);
     });
@@ -183,9 +200,16 @@ export function createRegistry(path=':memory:'){
     RETURNING id,type,value,reason,at`);
   const remove=db.prepare('DELETE FROM rules WHERE id=?');
   const lookup=new Map(Object.keys(limits).map(type=>[type,new Map()]));
+  const imported=db.prepare('SELECT rule FROM word_imports WHERE rule IS NOT NULL');
+  let restricted;
   function refresh(){
     for(const map of lookup.values())map.clear();
-    for(const row of allRules.all())lookup.get(row.type).set(row.normalized,row.reason||'Access restricted');
+    const ids=new Set(imported.all().map(row=>row.rule)),words=[];
+    for(const row of allRules.all()){
+      if(row.type==='word'&&ids.has(row.id))words.push(row.value);
+      else lookup.get(row.type).set(row.normalized,row.reason||'Access restricted');
+    }
+    restricted=compileWordFilter(words);
   }
   refresh();
   function addRule(type,value,reason=''){
@@ -214,7 +238,7 @@ export function createRegistry(path=':memory:'){
   function blocked(text){
     const s=fold(text);
     for(const word of lookup.get('word').keys())if(s.includes(word))return true;
-    return false;
+    return restricted(s);
   }
 
   const readTags=db.prepare('SELECT measurementId,header,footer FROM site_tags WHERE id=1');

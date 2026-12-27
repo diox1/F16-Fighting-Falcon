@@ -9,7 +9,12 @@ export function packFrame({match,time,scores,actors,shots,events,won,battle}){
     actors.map(a=>[a.id,a.name,(a.team==='red'?1:0)|(a.npc?2:0)|(a.alive?4:0)|(a.relaunch?8:0),
       a.pos,a.rot,a.speed,a.burner,a.gear,a.life,a.respawn,ref(a.target),a.lock,a.cooldown,a.kills,a.deaths,
       ...(a.ammo==null?[]:[a.ammo,a.service,a.refills]),
-      ...(a.rescue?[[a.rescue.status,a.rescue.pos,a.rescue.heading,a.rescue.bank,a.rescue.deploy]]:[])]),
+      ...(a.rescue?[[a.rescue.status,a.rescue.pos,a.rescue.heading,a.rescue.bank,a.rescue.deploy,
+        ...(a.rescue.brake==null?[]:[a.rescue.brake,a.rescue.flare]),
+        ...(a.rescue.time==null?[]:[a.rescue.time,a.rescue.openAt,a.rescue.freefall,a.rescue.dive])]]:[]),
+      // NPCs have no player inventory fields or rescue. Extend only
+      // servicing aircraft, leaving existing field positions intact.
+      ...(a.servicePhase?[null,null,null,null,a.servicePhase]:[])]),
     shots.map(s=>[s.id,ref(s.from),ref(s.to),s.pos,s.rot]),
     events.map(e=>[e.id,e.time,e.type,ref(e.from),ref(e.to),e.pos,...(e.roundId?[e.kind,e.roundId]:[])])];
   if(battle)frame.push(!!won,battle);

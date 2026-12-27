@@ -51,8 +51,8 @@ export function damageModel(scene,jet){
     for(const d of debris)scene.remove(d.obj);
     debris.length=0;particles.forEach(p=>p.age=3);sparks.visible=false;
   }
-  return (f,dt,snap=false)=>{
-    const lost=f.crashed&&f.surface!=='water'&&(f.speed>=145||Math.abs(f.climb)>23)?7:f.losses;
+  return (f,dt,snap=false,abandoned=false)=>{
+    const lost=!abandoned&&f.crashed&&f.surface!=='water'&&(f.speed>=145||Math.abs(f.climb)>23)?7:f.losses;
     const restore=snap||prev>f.time||lost<count||prev<0;
     if(restore)reset();
     panels(f,dt,restore);

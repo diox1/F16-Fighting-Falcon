@@ -3,6 +3,7 @@ import {patchNotice} from './patch-client.js';
 import {playerBuild} from './multiplayer-client.js';
 import {track} from './analytics.js';
 import {createLobby} from './lobby.js';
+import {matchOptions,canManage} from './match-menu.js';
 import {installEscape} from './escape.js';
 import {fullscreenControl} from './fullscreen.js';
 import {configure,presets,presetName,capacity,loadBand} from './payload.js';
@@ -30,7 +31,9 @@ try{
   const saved=localStorage.getItem(storage);
   const previous=JSON.parse(saved??localStorage.getItem('viper-v1')??'{}');
   if(!saved&&previous.volume===.74)delete previous.volume;
-  Object.assign(settings,previous,motionBlurPreference(previous,motion.matches));
+  // Weather is a choice for this session. Always join the Fair loading
+  // frame on a fresh visit, including upgrades from a saved storm.
+  Object.assign(settings,previous,motionBlurPreference(previous,motion.matches),{weather:0});
   settings.loadout=configure(settings.loadout);
   if(!saved){localStorage.setItem(storage,JSON.stringify(settings));localStorage.removeItem('viper-v1')}
 }catch{}
@@ -45,7 +48,7 @@ function applyLook(){
   document.documentElement.dataset.theme=(looks[settings.theme]||looks[0]).toLowerCase();
 }
 applyLook();
-function save(){try{localStorage.setItem(storage,JSON.stringify(settings))}catch{}}
+function save(){try{localStorage.setItem(storage,JSON.stringify({...settings,weather:0}))}catch{}}
 let engine=null,active=false,dialog='',gamePromise=null,currentId=0,loading=false,generation=0,finished=false,exitDialog=null;
 let lastFocus=null;
 function score(){
@@ -136,7 +139,7 @@ document.addEventListener('click',e=>{
 const fullscreen=fullscreenControl($('expand'),sheet=>{
   if(dialog)return;
   if(sheet){
-    if(active)engine.pause();
+    if(active&&!inMatch())engine.pause();
     menuOpen('install');
     modal('Play full screen',sheet,active?resume:null);
     $('shade').className='installMode';
@@ -167,6 +170,7 @@ function modal(title,html,back=null){
   $('panelHeading').textContent=dialog=title;$('content').innerHTML=html;$('shade').hidden=false;
   $('panel').scrollTop=0;
   $('menu').inert=$('flight').inert=true;
+  if(inMatch())engine.matchOverlay(true);
   exitDialog=back;
   $('close').focus({preventScroll:true});activity();
 }
@@ -175,6 +179,7 @@ function hide(){
   closeChart?.();closeChart=null;
   $('shade').hidden=true;dialog='';exitDialog=null;activity();
   $('menu').inert=$('flight').inert=false;
+  if(inMatch())engine.matchOverlay(false);
   if(lastFocus && lastFocus.offsetParent)lastFocus.focus({preventScroll:true});
 }
 function back(){
@@ -201,7 +206,7 @@ const desc={
   adaptiveScenery:'Reduce scenery resolution in complex scenes to protect frame rate. The aircraft and instruments stay sharp.',
   adaptiveClouds:'Reconstruct clouds over successive frames and ease the workload during slow frames.',
   stats:'See frame rate, resolution, draw calls and GPU time when available. Press ~ to toggle the overlay.',
-  difficulty:'Changes how quickly opposing pilots react, aim and evade in your next solo flight. Multiplayer uses the host’s selection.',
+  difficulty:'Easy gives you a wider lock and more time to evade in Free Flight. Harder pilots react sooner and turn faster. The host chooses co-op difficulty.',
   weather:'Choose sunlight, a thunderstorm or moving weather fronts. Changes also apply when you resume a flight.',
   view:'Chase follows slightly to the side. Cycle cameras in flight with C.',
   assist:'Limit bank angle and roll the wings level when you release the controls.',
@@ -321,16 +326,16 @@ $('content').addEventListener('change',e=>{
   settingChanged(key);
 });
 const controls={
-  Keyboard:[['Pitch up / down','↑','↓'],['Bank left / right','←','→'],['Throttle up / down','W','S'],['Yaw left / right','Q','E'],['Afterburner','Hold Shift'],['Airbrake / wheel brakes','Hold B'],['Line up when stopped on carrier','Hold B · 1.5 s'],['Level and recover','Hold Ctrl'],['Landing gear','G'],['Change view','C'],['Free look','Hold L + mouse'],['Fire or record · Hold to follow a weapon','Space'],['Cycle weapon in Free Flight','X'],['Map / HUD','M','H'],['Track or switch targets offline','T'],['Multiplayer chat','T'],['Switch multiplayer target','Y'],['Reload 5 s after firing','R'],['Drop fuel tanks','J'],['Stats for nerds','~'],['Pause / full screen','Esc','F']],
-  'Mouse & touch':[['Pitch and bank','Hold left + drag'],['Free look','Hold right + drag'],['Mission action','Arm / Fire / Record'],['Reload 5 s after firing','Reload'],['Phone motion control','Phone tilt'],['Recalibrate','Center'],['Adjust throttle','Scroll'],['Touch steering','Joystick'],['Touch throttle','+','−'],['Touch afterburner','A/B'],['Touch brakes','BRAKE'],['Line up when stopped on carrier','Hold BRAKE · 1.5 s'],['Touch recovery','LEVEL']],
-  Gamepad:[['Pitch and bank','Left stick'],['Look around','Right stick'],['Throttle up / down','D-pad ↑','D-pad ↓'],['Rudder','LB','RB'],['Afterburner','RT'],['Brakes','LT'],['Line up when stopped on carrier','Hold LT · 1.5 s'],['Landing gear','B'],['Level and recover','Hold A'],['Change view','Y'],['Map','X'],['Switch target','R3'],['Reload weapons','D-pad →'],['Drop tanks','L3'],['Mission action','View'],['Pause','Start']]
+  Keyboard:[['Pitch up / down','↑','↓'],['Bank left / right','←','→'],['Throttle up / down','W','S'],['Rudder left / right','A','D'],['Eject while airborne','Hold E · 1.25 s'],['Afterburner','Hold Shift'],['Airbrake / wheel brakes','Hold B'],['Line up when stopped on carrier','Hold B · 1.5 s'],['Level and recover','Hold Ctrl'],['Freefall · Dive / slow','↑','↓'],['Spread out / chute brake','Hold Shift'],['Skip recovery','Hold X · 1.25 s'],['Landing gear','G'],['Change view','C'],['Free look','Hold L + mouse'],['Fire or record · Hold to follow a weapon','Space'],['Select weapon','Q'],['Toggle strike camera','X'],['Map / HUD','M','H'],['Track or switch targets offline','T'],['Multiplayer chat','T'],['Switch multiplayer target','Y'],['Reload 5 s after firing','R'],['Drop fuel tanks','J'],['Toggle refueling route','N'],['Stats for nerds','~'],['Flight menu / full screen','Esc','F']],
+  'Mouse & touch':[['Pitch and bank','Hold left + drag'],['Free look','Hold right + drag'],['Mission action','Arm / Fire / Record'],['Reload 5 s after firing','Reload'],['Phone motion control','Phone tilt'],['Recalibrate','Center'],['Toggle refueling route','Tap fuel'],['Adjust throttle','Scroll'],['Touch steering','Joystick'],['Touch throttle','+','−'],['Touch afterburner','A/B'],['Touch brakes','BRAKE'],['Line up when stopped on carrier','Hold BRAKE · 1.5 s'],['Touch recovery','LEVEL'],['Parachute airbrake','Hold Airbrake'],['Skip recovery','Hold Cut chute · 1.25 s']],
+  Gamepad:[['Pitch and bank','Left stick'],['Look around','Right stick'],['Throttle up / down','D-pad ↑','D-pad ↓'],['Rudder','LB','RB'],['Afterburner','RT'],['Brakes','LT'],['Line up when stopped on carrier','Hold LT · 1.5 s'],['Parachute airbrake','Hold LT'],['Skip recovery','Hold B · 1.25 s'],['Landing gear','B'],['Level and recover','Hold A'],['Change view','Y'],['Map','X'],['Switch target','R3'],['Reload weapons','D-pad →'],['Drop tanks','L3'],['Mission action','View'],['Flight menu','Start']]
 };
 function controlPanel(tab){preferences('Controls',tab)}
 function controlGuide(tab){
   const keys=controls[tab].map(pair=>pair[0]==='Pitch up / down'&&settings.invert?[pair[0],'↓','↑']:pair);
   return '<section id="guide"><div class="tabs">'+Object.keys(controls).map(t=>'<button data-tab="'+t+'" aria-pressed="'+(t===tab)+'">'+t+'</button>').join('')+'</div>'+
     keys.map(([name,...keys])=>'<div class="row"><span>'+name+'</span><div class="keys">'+keys.map(k=>'<kbd>'+k+'</kbd>').join('')+'</div></div>').join('')+
-    '<p>'+(tab==='Gamepad'?'Use a standard gamepad. Pull back to climb.':tab==='Mouse & touch'?('Hold the left button. Drag '+(settings.invert?'down':'up')+' to climb or sideways to bank. Return to the starting point or release to center the stick. Hold Ctrl to level. Hold the right button and drag to look around. Turn your phone sideways and tap Phone tilt while holding it comfortably. Tap Center to recalibrate or Joystick to switch back. Lower an edge to bank or tip the top toward you to climb. Hold the eye button and drag to look around.'):('In supported fullscreen browsers tap Esc to go back or hold it to exit. You can also bank with A and D. '+(settings.invert?'Press ↓ to climb.':'Press ↑ to climb.')))+' Bank to turn. Add a little pitch up to tighten the turn.</p></section>';
+    '<p>'+(tab==='Gamepad'?'Use a standard gamepad. Pull back to climb.':tab==='Mouse & touch'?('Hold the left button. Drag '+(settings.invert?'down':'up')+' to climb or sideways to bank. Return to the starting point or release to center the stick. Hold Ctrl to level. Hold L or the right mouse button and drag to look around. Keep the pointer at either side to turn continuously. Release to recenter. Turn your phone sideways and tap Phone tilt while holding it comfortably. Tap Center to recalibrate or Joystick to switch back. Lower an edge to bank or tip the top toward you to climb. Hold the eye button and drag to look around.'):('In supported fullscreen browsers tap Esc to go back or hold it to exit. Use A and D for rudder. Hold L and drag to either edge to keep looking around. Release to recenter. '+(settings.invert?'Press ↓ to climb.':'Press ↑ to climb.')))+' Bank to turn. Add a little pitch up to tighten the turn.</p></section>';
 }
 function freeSummary(){
   for(const key of ['enemies','targets']){
@@ -568,7 +573,7 @@ function briefing(id){
     coarse?('Hold A/B to accelerate. Move the left stick '+(settings.invert?'down':'up')+' to climb. Tap GEAR to retract the wheels.'):'Hold Shift to accelerate. Press '+(settings.invert?'↓':'↑')+' to climb, then G to raise the gear. Hold Ctrl to level out.',
     coarse?'Steer with the left stick and hold LEVEL to recover.':'Use the arrow keys to steer. Hold Ctrl to recover. M opens the route map.',
     coarse?'Hold A/B to close the gap. Use BRAKE to slow down.':'Hold Shift to close the gap. Use B to slow down.',
-    coarse?'Tap the stick gently for small corrections. Hold BRAKE on the runway.':'Use Q / E to align. When prompted, briefly tap '+(settings.invert?'↓':'↑')+' to flare, then release. Hold B on the runway.',
+    coarse?'Tap the stick gently for small corrections. Hold BRAKE on the runway.':'Use A / D to align. When prompted, briefly tap '+(settings.invert?'↓':'↑')+' to flare, then release. Hold B on the runway.',
     coarse?'A/B on straights, BRAKE before bends. Tap Fire on lock. Wait 4 s between shots or 5 s to tap Reload.':'Hold Shift on straights and B before bends. Press Space on lock. Wait 4 s between shots or 5 s to reload with R.',
     coarse?'Tap Record to start the camera. Use LEVEL for a steady shot.':'Press Space to start the camera. Hold Ctrl for a steady shot.',
     coarse?'Tap Arm, then tap Release when the drop cue turns green.':'Press Space to arm. Press it again when the drop cue turns green.',
@@ -629,7 +634,7 @@ function activity(){
   updates.show({online,flight:!patchScreen&&(online||loading||active&&!finished),result:patchScreen||finished});
   presence.setMode(lobby.net.room?'multi':active&&!finished?'single':'menu',active&&!finished&&!dialog&&!loading);
 }
-const lobby=createLobby({updates,modal,hide,activity,notify:()=>sound.play('roomReady'),launch:net=>launch(0,net),returnToMenu:()=>menu(true)});
+const lobby=createLobby({updates,modal,hide,activity,matchState,notify:()=>sound.play('roomReady'),launch:net=>launch(0,net),returnToMenu:()=>menu(true)});
 // Keep the draft in memory across Back and network failures. These unnamed
 // fields have no form action or submit event for automatic form tracking.
 const draft={title:'',description:'',pending:false,error:'',sent:false};
@@ -742,12 +747,53 @@ async function sendFeedback(){
 }
 $('feedback').onclick=()=>{select();feedback()};
 $('github').onclick=()=>track('github_open');
+function inMatch(){
+  return active&&!loading&&lobby.net.room?.phase==='playing';
+}
+let pendingMatchAction;
+function matchState(room){
+  if(!inMatch())return;
+  engine.matchOverlay(!!dialog);
+  const notice=$('matchPaused');
+  notice.hidden=!room.paused;
+  notice.lastElementChild.textContent=room.admin===lobby.net.id?'Open menu to resume':'Waiting for server owner';
+  if(dialog==='Multiplayer'||dialog==='Reconfigure match'&&room.admin!==lobby.net.id)pauseMenu();
+}
+function reconfigure(){
+  const net=lobby.net;
+  if(!canManage(net.room,net.id,'lobby'))return;
+  modal('Reconfigure match','<p id="matchNotice" role="status">End this match and return everyone to the lobby? Scores will reset. Pilots stay connected while you change the teams and settings.</p>'+
+    '<div class="stack">'+button('back','Cancel','back',true)+button('lobby','Return everyone to lobby','pilots')+'</div>',pauseMenu);
+}
+async function manageMatch(action){
+  const net=lobby.net,room=net.room;
+  if(pendingMatchAction||!inMatch()||!canManage(room,net.id,action))return;
+  const token=pendingMatchAction={};
+  const current=()=>pendingMatchAction===token&&inMatch()&&room.code===net.room.code&&room.match===net.room.match;
+  const control=$('content').querySelector('[data-go="'+({pause:'pauseMatch',resume:'resumeMatch',lobby:'lobby'})[action]+'"]');
+  if(control)control.disabled=true;
+  try{
+    await net[action]();
+    if(current()&&action==='resume'&&!net.room.paused&&dialog==='Multiplayer')resume();
+  }catch{
+    if(current()&&$('matchNotice')){
+      $('matchNotice').textContent='The change could not be confirmed. Check the match status and try again.';
+      $('matchNotice').classList.add('error');
+    }
+  }finally{
+    if(pendingMatchAction===token)pendingMatchAction=null;
+    if(control)control.disabled=false;
+  }
+}
 function pauseMenu(){
-  if(lobby.net.room?.phase==='playing'){
-    const admin=lobby.net.id===lobby.net.room.admin;
-    modal('Multiplayer','<p>The match continues while you’re away.</p><div class="stack">'+button('resume','Resume flight','play',true)+
+  if(inMatch()){
+    const {paused,actions,notice}=matchOptions(lobby.net.room,lobby.net.id);
+    const owner=actions.length?'<div class="ownerActions"><small>Server owner</small>'+
+      actions.map(parts=>button(...parts)).join('')+'</div>':'';
+    modal('Multiplayer','<p id="matchNotice" role="status">'+notice+'</p><div id="matchMenu" class="stack">'+
+      button('resume',paused?'View aircraft':'Back to flight','play',!paused)+owner+
       button('map','Navigation map','map')+button('settings','Settings','cog')+button('feedback','Feedback','feedback')+
-      (admin?button('lobby','Return everyone to lobby','pilots'):'')+button('menu','Leave server','home')+'</div>',resume);
+      button('menu','Leave server','home')+'</div>',resume);
     return;
   }
   modal('Flight paused','<div class="stack">'+button('resume','Resume flight','play',true)+button('review','Flight recorder','film')+
@@ -759,16 +805,17 @@ function pause(manual=true){
   if($('missionSkip'))return $('missionSkip').click();
   if(!active||finished||loading||dialog)return;
   if(manual)menuOpen('pause');
-  engine.pause();pauseMenu();
+  if(!inMatch())engine.pause();
+  pauseMenu();
 }
 function resume(){
   if(!active||finished)return;
-  hide();sound.start();engine.resume();
+  hide();sound.start();if(!inMatch())engine.resume();
 }
 function showMap(){
   if(!active||finished)return;
   if(dialog==='Navigation map'){back();return}
-  engine.pause();
+  if(!inMatch())engine.pause();
   const tool=(name,title,body)=>'<button data-chart="'+name+'" title="'+title+'" aria-label="'+title+'">'+body+'</button>';
   modal('Navigation map',
     '<div id="chartInfo"><span></span><strong></strong><span></span></div>'+
@@ -821,6 +868,8 @@ function result(f,m){
     button('restart',won?'Fly again':'Try again','restart',!won)+(currentId?button('rebrief','Review briefing','map'):'')+button('review','Flight recorder','film')+button('menu','Main menu','home'),menu);
 }
 function menu(stay=false){
+  pendingMatchAction=null;
+  $('matchPaused').hidden=true;
   if(active&&!finished)engine.endFlight(stay===true?(lobby.net.room?'lobby':'disconnect'):'quit');
   if(stay!==true&&lobby.net.room)lobby.leave();
   generation++;loading=false;active=false;finished=false;score();
@@ -838,7 +887,7 @@ watchDownloads((loaded,total)=>{
 });
 function getGame(){
   report();
-  if(!gamePromise)gamePromise=import('./game.js').then(({createGame})=>createGame({settings,sound,pause,result,showMap})).then(e=>engine=e);
+  if(!gamePromise)gamePromise=import('./game.js').then(({createGame})=>createGame({settings,sound,pause,result,showMap,requireNewBuild})).then(e=>engine=e);
   return gamePromise;
 }
 function requireNewBuild(){
@@ -861,6 +910,10 @@ async function launch(id,net=null){
     game.start(id,net);
     active=true;loading=false;score();activity();
     $('menu').hidden=true;$('flight').hidden=false;$('loading').hidden=true;
+    $('pause').title=net?'Match menu (Esc)':'Pause (Esc)';
+    $('pause').innerHTML=icon(net?'matchMenu':'pause');
+    $('pause').setAttribute('aria-label',net?'Match menu':'Pause');
+    if(net)matchState(net.room);
     if(id&&!net){
       // A staged flight renders its actual starting pose with no timer,
       // input or analytics running until the pilot accepts control.
@@ -909,7 +962,8 @@ window.addEventListener('focus',portalAccess);
 document.addEventListener('visibilitychange',portalAccess);
 setInterval(portalAccess,30000);
 $('pause').onclick=pause;$('inMap').onclick=showMap;$('view').onclick=()=>engine.cycle();
-$('info').onclick=()=>{engine.pause();controlPanel()};
+$('matchPaused').onclick=pause;
+$('info').onclick=()=>{if(!inMatch())engine.pause();controlPanel()};
 // Read button state before the input handler applies a change. A tilt request
 // is a user choice, regardless of the browser's permission decision.
 $('touch').addEventListener('click',e=>{
@@ -960,7 +1014,8 @@ $('content').addEventListener('click',e=>{
     track('replay_open',{mission_id:currentId,from_result:Number(finished)});
   };
   const actions={
-    feedback,sendFeedback,review,lobby:()=>lobby.net.lobby().catch(()=>{if(lobby.net.room)pauseMenu()}),
+    feedback,sendFeedback,review,reconfigure,lobby:()=>manageMatch('lobby'),
+    pauseMatch:()=>manageMatch('pause'),resumeMatch:()=>manageMatch('resume'),
     rebrief:()=>{menu();briefing(currentId)},launch:()=>launch(+b.dataset.launch),resume,map:showMap,settings:preferences,controls:()=>controlPanel(),menu,
     restart:()=>{
       track('flight_restart',{mission_id:currentId,from_result:Number(finished)});
@@ -1001,7 +1056,7 @@ window.addEventListener('keydown',e=>{
   if(e.code==='Escape'){
     if(!e.defaultPrevented&&!(CSS.supports('selector(select:open)')&&e.target.matches?.('select:open')))goBack();
   }else if(e.code==='KeyF'&&!dialog&&!e.ctrlKey&&!e.metaKey)fullscreen();
-  else if(e.code==='KeyP'&&active){if(dialog==='Flight paused')resume();else pause()}
+  else if(e.code==='KeyP'&&active){if(dialog==='Flight paused'||dialog==='Multiplayer'&&inMatch())resume();else pause()}
   else if(e.code==='KeyM'&&active&&(!dialog||dialog==='Navigation map'))showMap();
   else if(e.code==='Enter'&&$('menu').classList.contains('live')&&!active&&!viewer&&!dialog&&!loading&&document.activeElement===document.body)freeFlight();
 });

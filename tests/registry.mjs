@@ -4,6 +4,7 @@ import {mkdtempSync,readdirSync,readFileSync,rmSync,statSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createRegistry} from '../server/registry.mjs';
+import {restrictedWords} from '../server/restricted-words.mjs';
 
 const room=()=>({code:'JET123',title:'North Coast',mode:'teams'});
 const pilot={name:'Raven',id:'p1'},other={name:'Kite',id:'p2'};
@@ -20,6 +21,31 @@ function registry(t,onDisk=false){
   });
   return {path,db:current,reopen(){current.close();current=createRegistry(path);return current}};
 }
+
+test('the game list imports once, keeps custom rules and honors removals after a restart',t=>{
+  const {db,path}=registry(t,true);
+  const existing=db.addRule('word','Free Nitro','Owner rule');
+  db.addRule('word','FOG.BOUND');
+  db.close();
+  const first=createRegistry(path,restrictedWords);
+  const rules=first.dashboard().rules;
+  assert.equal(rules.length,restrictedWords.length+1);
+  assert.deepEqual(rules.find(r=>r.id===existing.id),existing);
+  assert.ok(first.blocked('low fog.bound ahead'));
+  assert.ok(!first.blocked('low fogXbound ahead'));
+  assert.ok(first.blocked('D1sc0rd.gg/test'));
+  const invite=rules.find(r=>r.value==='discord.gg');
+  assert.ok(first.removeRule(invite.id));
+  assert.ok(!first.blocked('discord.gg/test'));
+  first.close();
+  const second=createRegistry(path,restrictedWords);
+  t.after(()=>second.close());
+  assert.equal(second.dashboard().rules.length,rules.length-1);
+  assert.equal(second.blocked('discord.gg/test'),false);
+  assert.ok(second.blocked('Free Nitro'));
+  assert.ok(second.blocked('Claim your prize'));
+  assert.ok(!second.blocked('Cockpit glass clear. Glacier Pass at 500 knots.'));
+});
 
 test('a restart closes orphaned rooms and seats, preserving historical records without bearer data',t=>{
   const {db,reopen,path}=registry(t,true);

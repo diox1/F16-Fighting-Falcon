@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {PerspectiveCamera,Vector3} from '../dist/three.module.js';
 import {createImpactAudio} from '../dist/impact-audio.js';
+import {deploySeconds,ignitionSeconds,seatSeconds} from '../dist/rescue-limits.js';
 import {pressure} from '../dist/pressure.js';
 import {createWeaponCamera} from '../dist/weapon-camera.js';
 import {Flight} from '../dist/flight.js';
@@ -91,12 +92,39 @@ test('outpacing the pressure front or starting another flight discards the old a
   }
 });
 
+test('seat ignition, separation and canopy follow the pilot clock across pause and frame stalls',()=>{
+  const {frame,m,calls,audio}=follow();
+  const r=m.rescue={status:'descending',time:0,deploy:0};
+  const step=(time,deploy=0)=>{r.time=time;r.deploy=deploy;frame(time,'idle')};
+  const names=()=>calls.map(([name])=>name).filter(name=>name!=='canopyAir');
+  step(0);step(ignitionSeconds-.001);
+  assert.deepEqual(names(),['seatRelease']);
+  step(ignitionSeconds+.023);audio.reset();step(ignitionSeconds+.023);step(seatSeconds-.001);
+  assert.deepEqual(names(),['seatRelease','seatIgnite']);
+  step(seatSeconds);step(seatSeconds+.04,.01);step(deploySeconds,1);
+  assert.deepEqual(names(),['seatRelease','seatIgnite','seatDetach','canopyOpen']);
+});
+
+test('a delayed chute uses physical dive speed and holds fabric sounds until inflation',()=>{
+  const {frame,m,calls}=follow();
+  const r=m.rescue={status:'descending',time:0,deploy:0,bank:0,brake:1,vel:{y:-325}};
+  for(const sink of [38,55,85]){
+    r.sink=sink;
+    r.time+=3;frame(r.time,'idle');
+    assert.deepEqual(calls.at(-1),['canopyAir',0,0,sink]);
+  }
+  assert.ok(!calls.some(([name])=>name==='canopyOpen'||name==='canopyBrake'));
+  r.deploy=.54;r.time+=.75;frame(r.time,'idle');
+  assert.equal(calls.filter(([name])=>name==='canopyOpen').length,1);
+  assert.equal(calls.filter(([name])=>name==='canopyBrake').length,1);
+});
+
 test('seat and canopy fire once each, and only a safe landing starts the beacon',()=>{
-  for(const result of ['lost','safe']){
+  for(const result of ['lost','safe','cut']){
     const {frame,m,calls,audio}=follow();
     const r=m.rescue={status:'descending',time:0,elapsed:0,deploy:0,bank:0};
     for(let i=0;i<240;i++){
-      r.time=i/60;r.deploy=Math.min(1,r.time*.52);r.bank=.7;
+      r.time=i/60;r.deploy=Math.min(1,r.time*.52);r.bank=.7;r.brake=i>=140?1:0;
       frame(r.time,'idle');
       if(i===160)audio.reset();
     }
@@ -106,7 +134,9 @@ test('seat and canopy fire once each, and only a safe landing starts the beacon'
     r.status=result;
     for(let i=0;i<180;i++){r.elapsed=i/60;frame(4+r.elapsed,'idle')}
     assert.equal(count('canopyAir'),air);
-    assert.equal(count('pilotLanding'),1);
+    assert.equal(count('pilotLanding'),result==='cut'?0:1);
+    assert.equal(count('canopyCut'),Number(result==='cut'));
+    assert.equal(count('canopyBrake'),1);
     assert.equal(count('rescueBeacon'),result==='safe'?3:0);
   }
 });

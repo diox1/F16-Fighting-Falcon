@@ -122,16 +122,21 @@ test('a missile uses the enemy runway, requires retracted gear and shares air am
 });
 
 test('an off-target bomb can miss, then empty racks route home across the bay',()=>{
-  const {m,f,me,draw,launches,messages}=sortieAt();
+  const {m,f,me,draw,launches,messages,camera}=sortieAt();
   me.ammo=0;me.bombs=1;
   draw();assert.match(m.text,/Switch to bombs/);
   f.pos.x+=95;
   m.chooseWeapon=true;draw();
   assert.equal(m.ready,false);
   assert.match(m.text,/Align left/);
-  m.action=true;draw();
+  m.action=true;draw(true);
   assert.deepEqual(launches,['base:bomb']);
-  for(let i=0;i<100;i++)draw();
+  for(let i=0;i<100;i++)draw(true);
+  assert.equal(m.impacts.length,1);
+  assert.equal(m.impacts[0].kind,'water');
+  assert.equal(m.impacts[0].pos.y,0);
+  assert.equal(camera.phase,'impact');
+  assert.equal(camera.impactScale,m.impacts[0].scale);
   assert.equal(m.code,'RTB');
   assert.equal(m.battle.hp.red,60);
   assert.deepEqual(waypoint(f).toArray(),[airport.x,airport.y,airport.z]);

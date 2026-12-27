@@ -108,6 +108,31 @@ test('moving or pausing pose updates breaks the five-second service interval',()
 });
 
 for(const [name,base] of Object.entries({airport,carrier})){
+  test(name+' honors fuel-only stops even while showing the respawn launch cue',()=>{
+    const {game,pilot,send,hold}=setup(base);
+    game.step(8);
+    pilot.life=2;
+    const pose=stopped(base);
+    send(pilot,pose);
+    const net={id:pilot.id,frame:snapshot(game),sample:()=>net.frame,send(){}};
+    const formation=createFormation(net);
+    const f=new Flight({...pose,throttle:0,grounded:true},ground,()=>{});
+    const m=Object.assign(sortie(0,{}),{online:true,sandbox:true,playerId:pilot.id});
+    attach(f,m,presets.Dogfight);
+    f.fuel=700;
+    function draw(){
+      net.frame=snapshot(game);
+      formation.update(f,m,dt,()=>{},()=>{});
+    }
+    hold(39);draw();
+    assert.equal(m.code,'LAUNCH');assert.equal(f.fuel,700);
+    hold(1);draw();
+    assert.equal(pilot.ammo,4);assert.equal(pilot.refills,1);
+    assert.equal(f.fuel,capacity(m.loadout));
+    f.fuel-=20;f.time=9;draw();
+    assert.equal(f.fuel,capacity(m.loadout)-20);
+  });
+
   test(name+' compact snapshots rearm and refuel the client exactly once per stop',()=>{
     const {game,pilot,send,hold}=setup(base);
     game.step(8);pilot.ammo=pilot.bombs=0;

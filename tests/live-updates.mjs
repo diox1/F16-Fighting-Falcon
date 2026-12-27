@@ -106,6 +106,20 @@ test('a queued patch drains every match without closing flight, chat, or room st
   await reader.cancel();
 });
 
+test('a paused match stays in the patch drain until it ends and can resume during the drain',async t=>{
+  const {post,status,queue}=await setup(t);
+  const {token}=await post('create',draft),match={match:1};
+  await post('start',{match:0},token);
+  assert.equal((await post('pause',match,token)).room.paused,true);
+  queue();
+  assert.deepEqual(await status(),expected('draining',1,1));
+  assert.equal((await post('resume',match,token,null)).room.paused,false);
+  assert.equal((await post('pause',match,token,null)).room.paused,true);
+  assert.equal((await post('lobby',match,token,null)).room.paused,false);
+  assert.deepEqual(await status(),expected('applying'));
+  assert.equal((await post('start',match,token)).status,503);
+});
+
 test('a reserved queue ticket cannot bypass a patch and resumes after cancellation',async t=>{
   const {post,pressure,queue,cancel}=await setup(t);
   pressure(true);

@@ -131,6 +131,7 @@ export function passHazard(f,ground){
 }
 export function tick(f,m,dt,play,toast,ground){
   const id=m.id,t=f.time;
+  if(id&&m.impacts)while(m.impacts.length&&t-m.impacts[0].time>6.25)m.impacts.shift();
   if(!m.heard&&t>1){
     const {call,order}=missions[id];
     if(!id&&m.sandbox){
@@ -250,7 +251,7 @@ export function tick(f,m,dt,play,toast,ground){
       }
     }
   }
-  if(!id||id===7||m.strike)pressure(f,m,play);
+  if(!id||id===7||m.strike||m.impacts?.length||m.fronts?.length)pressure(f,m,play);
   if(m.done||f.failure)return;
   // Leave terrain alerts enabled beyond the uphill end of the clearway.
   const station=alongCrosswind(f.pos.x,f.pos.z);

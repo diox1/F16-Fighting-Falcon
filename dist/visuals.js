@@ -2,7 +2,7 @@ import {performanceMeter,cloudBudget,sceneryBudget,outputSize} from './instrumen
 import * as T from './three.module.js';
 import {createTerrain,ground} from './terrain.js';
 import {sampleCloud,createAtmosphere,environment,fronts,observerWeather} from './atmosphere.js';
-import {cameraMotion,createChase,speedRush,clearDeck} from './chase.js';
+import {cameraMotion,createChase,followYaw,speedRush,clearDeck} from './chase.js';
 import {cascades,waterfallSpray} from './cascades.js';
 import {sprayFilm} from './windscreen.js';
 import {buildCrossings} from './crossings.js';
@@ -20,10 +20,11 @@ import {fleet} from './fleet.js';
 import {makeCarrier} from './carrier.js';
 import {carrier} from './airfields.js';
 import {outpost} from './outpost.js';
-import {pursuit} from './pursuit.js';
+import {pursuit,inboundLayer} from './pursuit.js';
 import {defensiveFlares} from './flares.js';
 import {stores} from './stores.js';
 import {createBaseDamage} from './base-damage.js';
+import {createSeatRelease} from './seat-release.js';
 import {createRescueRig} from './rescue-rig.js';
 import {createStrikeSite} from './strike-campaign.js';
 import {targetingCamera} from './sensor.js';
@@ -165,6 +166,7 @@ export async function makeGraphics(canvas,settings){
     return direct;
   }
   const chase=position(),cross=position();
+  const release=createSeatRelease(planeScene,jet);
   function crashCamera(f,dt){
     const t=f.crashTime,air=f.surface==='air',water=f.surface==='water';
     const major=air||f.speed>=145||abs(f.climb)>23;
@@ -192,7 +194,7 @@ export async function makeGraphics(canvas,settings){
   planeScene.environment=maps[0];planeScene.environmentIntensity=.46;
   landscape.fog=new T.FogExp2(0xc6dded,.000048);
   const baseDamage=createBaseDamage(landscape,atmosphere.noiseTex);
-  const rescueRig=createRescueRig(landscape),strikeSite=createStrikeSite(landscape);
+  const rescueRig=createRescueRig(landscape,planeScene),strikeSite=createStrikeSite(landscape);
   const ships=fleet(landscape),station=outpost(landscape),drone=pursuit(landscape,planeScene);
   const deckShip=makeCarrier();
   deckShip.position.set(carrier.x,carrier.y,carrier.z);
@@ -261,7 +263,7 @@ export async function makeGraphics(canvas,settings){
     camera.userData.shudder=bump*6.1;
     let orbit;
     if(cockpit){
-      orbitX=input.replay?input.orbitX*2.29:damp(orbitX,input.orbitX*2.29,11,dt);
+      orbitX=followYaw(orbitX,input,dt,cut||input.seek,0,11);
       orbitY=input.replay?input.orbitY*1.19:damp(orbitY,input.orbitY*1.19,11,dt);
       camera.quaternion.copy(f.rot).multiply(q.setFromAxisAngle(X,f.aoa))
         .multiply(q.setFromAxisAngle(Y,orbitX))
@@ -270,7 +272,7 @@ export async function makeGraphics(canvas,settings){
       camera.userData.panY=orbitY;
       camera.position.copy(f.pos).addScaledVector(f.forward,4.1).addScaledVector(f.up,.88);
       camera.fov=(input.replay?clamp(input.range*60,32,90):60)+shockPulse*2.64;
-      orbit=clamp(abs(orbitX)*2.8+abs(orbitY)*2.5);
+      orbit=clamp(abs(Math.atan2(Math.sin(orbitX),Math.cos(orbitX)))*2.8+abs(orbitY)*2.5);
       // Keep the combiner's calibrated field of view. Only the scenery
       // outside the canopy receives the peripheral motion cue.
       const target=.82*(1-orbit)*speedRush(f,camera.userData.motionBlur);
@@ -304,45 +306,56 @@ export async function makeGraphics(canvas,settings){
     jet.group.position.copy(f.pos);
     jet.group.quaternion.copy(f.rot).multiply(q.setFromAxisAngle(X,f.aoa)).multiply(q.setFromAxisAngle(Y,f.grounded?0:-.03*f.yaw));
     jet.update(dt,f);
-    damage(f,dt,!!input.seek);
-    if(f.crashed)crashCamera(f,dt);
-    rescueRig(m.rescue,camera,dt,m.networkFrame,m.playerId);
+    const wreckTime=release(f,m.rescue);
+    damage(f,dt,!!input.seek,wreckTime<0);
+    if(m.rescue){
+      if(wreckTime>=0){
+        if(wreck!==f){
+          wreck=f;
+          crash.begin({...f,pos:jet.group.position.clone(),rot:jet.group.quaternion.clone()},jet);
+        }
+        crash.update(wreckTime,dt,f,jet);
+      }
+    }else if(f.crashed)crashCamera(f,dt);
+    rescueRig(m.rescue,camera,dt,m.networkFrame,m.playerId,w,f);
     shock(jet.group,f,w,camera);
     vapor(jet.group,f,w);
     wake(f,dt,w,canvas.height,!cockpit);
-    rain(f,w,canvas.width,canvas.height,!cockpit);
+    rain(f,w,canvas.width,canvas.height,!cockpit,m.rescue);
     mounts(f,m,dt,camera,w);
     ships(f,m,dt,camera,groundWeather);
     strikeSite(m);
     deckShip.visible=camera.position.distanceToSquared(deckShip.position)<(m.battle||settings.quality?42000:25000)**2;
     baseDamage(m,f,camera);
-    station(f.time,camera,groundWeather);
-    drone(f,m,dt,camera,w);
+    // Water, weather and ground traffic keep moving after the jet is lost.
+    const sceneTime=f.time+(m.rescue?f.crashTime:0);
+    station(sceneTime,camera,groundWeather);
+    if(!m.rescue)camera.near=follow?.55:Math.max(1.2,Math.min(m.online?4:75,f.agl*.054));
+    const closeThreat=drone(f,m,dt,camera,w);
     traffic(f,input.menu?null:m,dt,camera);
     landscape.fog.color.copy(groundWeather.haze);landscape.fog.density=groundWeather.fog*1.05;
     const inspection=view===3&&!input.menu;
-    const profile=m.online||input.menu?0:settings.weather;
+    const profile=m.online?0:input.menu?m.weather:settings.weather;
     sunlight(groundWeather,flash,f);key(w,flash,f,inspection?1:lightAtJet(f,w,dt));
     if(inspection&&!coverLight)coverLight=environment(w);
     planeScene.environment=inspection?coverLight:maps[w.deckStorm&&w.storm<.32?0:profile];
     planeScene.environmentIntensity=inspection?.68:.54+.31*(1-direct);
     landscape.environment=maps[inspection?1:profile];landscape.environmentIntensity=.34;
-    ramp(camera,settings.quality,f.time,groundWeather);
-    if(!m.rescue)camera.near=follow?.55:Math.max(1.2,Math.min(m.online?4:75,f.agl*.054));
+    ramp(camera,settings.quality,sceneTime,groundWeather);
     camera.updateProjectionMatrix();
     flares(f,m,camera,w,cockpit);
     // Pick an instant in the same moving weather field for the opening
     // formation. Keep the water, cloud volume and ground shadows in sync.
-    const worldTime=f.time+(groundWeather.startTime||0);
+    const worldTime=sceneTime+(groundWeather.startTime||0);
     terrain.update(camera,worldTime,groundWeather,settings.quality);
-    waterfalls(f.time,groundWeather);
-    crossings(camera,f.time);
+    waterfalls(sceneTime,groundWeather);
+    crossings(camera,sceneTime);
     const plume=view!==3&&!f.crashed?waterfallSpray(camera.position):0;
     camera.userData.spray=spray(f,view,plume,input.seek||!!f.crashed);
     strike(f,w,flash,settings.quality);
     ice(f,w,camera,input);
     wash(f,groundWeather,input);
-    shade(f,groundWeather);airport.update(camera,f.time,groundWeather,f);
+    shade(f,groundWeather);airport.update(camera,sceneTime,groundWeather,f);
     if(cockpit)deck.moveEye(dt,f,camera,camera.userData.shudder||0);
     // Avoid a second terrain render for an invisible targeting display.
     const pod=!!m.strike?.optics&&!m.strike.pilotView&&!follow&&!input.replay&&!f.crashed;
@@ -353,8 +366,9 @@ export async function makeGraphics(canvas,settings){
     const still=view===3&&(!input.menu||dt===0)||input.replay;
     const sceneScale=still||!settings.adaptiveScenery?1:scenery.scale;
     const cloudWidth=atmosphere.render(landscape,camera,worldTime,w,flash,f,cockpit,inspection||still&&dt===0,follow||m.rescue?null:jet.group,still?1:budget.scale,settings.adaptiveClouds!==false,sceneScale);
-    if(!cockpit || orbit>.2){
+    if(!cockpit||orbit>.2||closeThreat){
       closeCam.copy(camera);closeCam.near=cockpit?2.41:.095;closeCam.far=600;closeCam.updateProjectionMatrix();
+      if(cockpit&&orbit<=.2)closeCam.layers.set(inboundLayer);
       renderer.clearDepth();
       if(!cockpit)vortex(jet.group,closeCam,f);
       // The released store can share the near pass with its launch

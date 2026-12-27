@@ -131,6 +131,12 @@ export function createWeaponCamera(ground,settings={}){
     planArc();
     if(phase==='flight'){phase='impact';age=0}
   }
+  function followSplash(m,id){
+    const hit=id!=null&&m.impacts?.findLast(h=>h.serial===id&&h.kind==='water');
+    if(!hit)return false;
+    detonate(hit.pos,hit.scale);
+    return true;
+  }
   function local(m){
     if(!shot){
       // A refused lock, arming press or observation button never starts
@@ -141,6 +147,7 @@ export function createWeaponCamera(ground,settings={}){
       shot=free||m.bomb||m.rockets?.find(b=>b.serial===m.shots);
       if(!shot){
         // A point-blank guided hit can resolve on the launch tick.
+        if(followSplash(m,m.shots))return;
         if(m.blast&&m.blast!==oldBlast)detonate(m.blast,1);
         else clear();
         return;
@@ -153,12 +160,13 @@ export function createWeaponCamera(ground,settings={}){
       if(m.manualShots?.includes(shot))return;
       // A free round's final, swept contact position is copied into the
       // matching impact record. Other rounds may land in the same frame.
-      const hit=m.impacts?.findLast(h=>h.pos.equals(point));
+      const hit=m.impacts?.findLast(h=>h.serial!=null?h.serial===shot.serial:h.pos.equals(point));
       if(hit)detonate(hit.pos,hit.scale??(bomb?1:.5));
       else cancel(); // motor timeout in open air
     }else if(shot.result==='hit'&&m.blast&&m.blast!==oldBlast){
       detonate(m.blast,bomb?damageScale(shot.store):1);
     }else if(shot.result==='miss'&&m.burst&&m.burst!==oldBurst){
+      if(followSplash(m,shot.serial))return;
       const surface=bomb||shot.groundHit;
       detonate(m.burst,bomb?.49*damageScale(shot.store):surface?.46:.29,surface?3:1.15);
     }else if(m.bomb!==shot&&!m.rockets?.includes(shot))cancel();
@@ -187,6 +195,7 @@ export function createWeaponCamera(ground,settings={}){
       // attacking the same base. Follow the exact server round ID.
       const event=frame?.events?.find(e=>e.from===shot.from&&e.roundId===shot.id&&
         (e.type==='baseHit'||e.type==='baseMiss'));
+      if(event&&followSplash(m,event.roundId))return;
       if(event)detonate(event.pos,bomb?1:.5,event.type==='baseHit'?5:3);
       else if((gap+=dt)>.36)cancel();
       return;
@@ -194,6 +203,7 @@ export function createWeaponCamera(ground,settings={}){
     // Events and projectiles use a shared, increasing server sequence.
     const event=frame?.events?.find(e=>e.id>shot.id&&e.time>=started&&
       e.from===shot.from&&e.to===shot.to&&(e.type==='kill'||e.type==='miss'));
+    if(event&&followSplash(m,event.id))return;
     if(event)detonate(event.pos,event.type==='kill'?1:.32,event.type==='kill'?5:1.15);
     else if((gap+=dt)>.36)cancel();
   }

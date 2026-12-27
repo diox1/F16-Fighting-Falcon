@@ -7,6 +7,7 @@ import {gradeRoads} from './roads.js';
 import {crosswind,crosswindEdge} from './field.js';
 import {craterShader,craterUniforms,stampCrater,craterOffset,seekCraters} from './craters.js';
 import {spanShadow} from './span-damage.js';
+import {weatherFieldGLSL} from './weather-field.js';
 export {resetTerrain} from './craters.js';
 
 const N=4096, STEP=25, X0=1608, Z0=2448;
@@ -422,7 +423,11 @@ vec3 cloudParcel(vec3 uv){
   return uv;
 }
 uniform vec3 sun,haze,ambient,sunlight,zenith;
-uniform float fog,storm,clock,base,cloud,gold,quality;
+uniform float fog,storm,clock,base,cloud,gold,quality,variable;
+${weatherFieldGLSL}
+float columnCover(vec2 uv){
+  return cloudFront(cloudMap,uv,clock,variable,vec2(cloud,storm)).x;
+}
 vec2 atlas(vec2 xz){return xz/102400.+vec2(1608.5,2448.5)/4096.;}
 float heightOf(vec2 rg){return dot(rg,vec2(4080.,15.9375))-224.;}
 // No filtered texel, including the highest mip, exceeds 3871.9375 m.
@@ -500,7 +505,7 @@ float cloudShadow(vec3 p){
   vec3 uv=(fieldPos+vec3(clock*14.,0.,clock*4.))*vec3(.000063,.000066,.000063);
   vec4 n=textureLod(cloudMap,cloudParcel(uv),0.);
   float cover=textureLod(cloudMap,uv*vec3(.36,.12,.36)-.32,0.).g;
-  float density=n.r*.71+n.g*.29+cover*.32-.968+.49*cloud+.16*(n.b-.51);
+  float density=n.r*.71+n.g*.29+cover*.32-.968+.49*columnCover(uv.xz)+.16*(n.b-.51);
   return 1.-.79*smoothstep(-.05,.13,density)*(1.-smoothstep(base+550.,base+1900.,p.y));
 }
 `;
@@ -739,7 +744,7 @@ vec4 glacialWater(vec3 p,vec3 view,vec3 mid,vec3 exposure,float range,vec4 river
       vec3 uv=(center+vec3(clock*14.,0.,clock*4.))*vec3(.000063,.000066,.000063);
       vec4 shape=textureLod(cloudMap,cloudParcel(uv),0.);
       float broad=textureLod(cloudMap,uv*vec3(.36,.12,.36)-.32,0.).g;
-      float density=dot(shape.rgb,vec3(.71,.29,.16))+.32*broad+.49*cloud-1.05;
+      float density=dot(shape.rgb,vec3(.71,.29,.16))+.32*broad+.49*columnCover(uv.xz)-1.05;
       float over=smoothstep(-.022,.139,density)*smoothstep(.023,.219,reflected.y);
       vec3 veil=ambient*.49+sunlight*(.32+.25*sunGlow);
       sky=mix(sky,veil,over*(.56+.13*sunGlow));
@@ -1361,7 +1366,7 @@ void main(){
     vec3 skyPos=p+ray*(base+435.)/max(.125,rayY);
     vec3 coords=(skyPos+vec3(clock*14.,0.,clock*4.))*vec3(.000063,.000066,.000063);
     vec4 sky=textureLod(cloudMap,cloudParcel(coords),0.);
-    float over=smoothstep(.306,.67,dot(sky.rgb,vec3(.64,.27,.09))+.45*(cloud-.49));
+    float over=smoothstep(.306,.67,dot(sky.rgb,vec3(.64,.27,.09))+.45*(columnCover(coords.xz)-.49));
     vec3 veil=ambient*.47+sunlight*(.37+.15*sunCloud);
     float reflected=over*(.28+.24*sunCloud)*smoothstep(.015,.22,rayY);
     reflection=mix(reflection,veil,reflected*(1.-smoothstep(.56,.75,mu)));
@@ -1690,7 +1695,7 @@ export function createTerrain(scene,noiseTex){
   for(const [name,value] of Object.entries({
     sun:new T.Vector3(-.83,.52,-.4).normalize(),haze:new T.Color(0xc6dded),
     sunlight:new T.Color(1.14,1.03,.9),ambient:new T.Color(.38,.47,.59),
-    zenith:new T.Color(0x174378),fog:.00004,base:1950,storm:0,cloud:.48,
+    zenith:new T.Color(0x174378),fog:.00004,base:1950,storm:0,cloud:.48,variable:0,
     gold:0,clock:0,quality:1,halfSize:64,relief:null,runoff:null,breakers:null,cloudMap:noiseTex,
     ferries:[new T.Vector4(),new T.Vector4(),new T.Vector4()],curve:new T.Vector3(),
     ferryPower:new T.Vector3(),mooredShadow:new T.Vector3(),
@@ -1738,6 +1743,7 @@ export function createTerrain(scene,noiseTex){
     ready,elevation:uniforms.relief,
     update(camera,time,weather,quality=1){
       seekCraters(time-(weather.startTime||0));
+      uniforms.variable.value=weather.variable||0;
       for(const k of ['sun','haze','sunlight','ambient','zenith','fog','base','cloud','storm','gold']){
         if(weather[k]!=null)uniforms[k].value=weather[k];
       }

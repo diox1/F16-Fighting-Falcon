@@ -68,3 +68,30 @@ test('cover and live menu use the same zero-time shot and refit the selected sto
   assert.ok(frames[2].time>0);
   assert.deepEqual(frames[0].pos,frames[2].pos);
 });
+
+test('the menu previews local weather over the lake and restores its Fair loading pose',async()=>{
+  const {volume,fronts}=await import('../dist/atmosphere.js');
+  const graphics={camera:{aspect:16/9},noise:volume(),draw(f,m,input,dt,view,w,flash){
+    assert.equal(m.weather,scene.preset);
+    assert.equal(f.time,0);
+    assert.equal(view,3);
+    assert.equal(w.startTime,650);
+    assert.equal(flash,0);
+    assert.equal(f.pos.x,start.x);assert.equal(f.pos.z,start.z);
+    if(m.weather===2)assert.ok(f.pos.y<w.base&&w.rain>.3);
+    else assert.equal(f.pos.y,start.y);
+    assert.ok(Number.isFinite(w.base)&&Number.isFinite(w.cloud));
+  }};
+  const scene=titleShot(),start=scene.f.pos.clone(),fair=scene.w,plan=configure();
+  const preview=id=>drawTitleFrame(graphics,scene,plan,1/60,false,{reduced:true},id);
+  for(const id of [0,1,2,3,4,0]){
+    preview(id);
+    assert.equal(scene.w.name,fronts[id].name);
+    assert.equal(scene.w.variable,id===3?1:0);
+    assert.equal(scene.w.gold,fronts[id].gold);
+    if(id===2)assert.equal(scene.w.storm,1);
+    if(!id)assert.equal(scene.w,fair);
+  }
+  assert.equal(fair.cloud,.176);
+  assert.ok(fair.sun.y>.8&&!fair.rain&&!fair.storm);
+});

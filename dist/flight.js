@@ -175,6 +175,7 @@ export class Flight{
       if(this.damage>=breaks[this.losses]){
         const site=this.losses++;
         const empty=this.loadout&&(!this.loadout.extra||this.loadout.droppedAt>=0);
+        if(site<2&&this.loadout&&!empty)consume(this,0);
         if(site<2&&this.loadout?.inner==='recon')this.queue.push(site?'Right survey pod lost':'Left survey pod lost');
         else this.queue.push(site<2&&empty?(site?'Right rack damaged':'Left rack damaged'):lossNames[site]);
         this.play('break');
