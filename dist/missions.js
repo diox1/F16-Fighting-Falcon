@@ -107,6 +107,13 @@ export function contactPath(t,difficulty,out,rotation){
   if(rotation)rotation.setFromEuler(contactRotation.set(Math.atan2(10.8*skill*Math.cos(climb),Math.hypot(speed,vz)),Math.atan2(speed,vz),.76*skill*Math.sin(turn)));
   return out;
 }
+// How far the course swings once the current marker is behind you, left below zero.
+export function bendAfter(pos,m){
+  const here=m.target,next=m.path[m.index+1];
+  if(!here||!next)return 0;
+  const turn=Math.atan2(next.x-here.x,here.z-next.z)-Math.atan2(here.x-pos.x,pos.z-here.z);
+  return Math.atan2(Math.sin(turn),Math.cos(turn));
+}
 export function sortie(id,settings){
   const path=fjordRun(id)||id===8?(id===8?canyon:route).map(p=>position(...p)):id===4?[position(2000,37,1320)]:[];
   const target=id===3?position(-18600,1620,-10500):path[0]||null;
@@ -206,6 +213,8 @@ export function tick(f,m,dt,play,toast,ground){
     const height=Math.round(m.target.y*FT/100)*100;
     const cue=Math.abs(f.alt-m.target.y)*FT>400?(f.alt<m.target.y?'Climb to ':'Descend to '):'';
     m.text=f.alt*FT>3600?'Descend below 3,600 ft':word+(m.index+1)+'/6  ·  '+cue+height+' ft  ·  '+(dist/NM).toFixed(1)+' NM';
+    const bend=id===12?bendAfter(f.pos,m):0;
+    if(Math.abs(bend)>.55&&dist<3400&&f.speed>195&&m.exposure<.3)m.text=(Math.abs(bend)>.8?'Sharp ':'Next turn ')+(bend<0?'left':'right')+' after this harbour  ·  Slow down';
     m.ratio=m.index/m.path.length;
   }else if(id===3){
     if(m.blast){

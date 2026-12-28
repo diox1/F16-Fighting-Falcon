@@ -38,23 +38,25 @@ try{
   await p.wait("document.querySelector('#readyFlight button')",20000);await press('#readyFlight button');
   await p.wait("window.flightQA&&document.getElementById('shade').hidden",8000);
   if(id===12)console.log('clearance on the straight line to each harbour (m):',await p.eval(`(()=>{const {f,m,ground}=flightQA();let a=f.pos;return m.path.map(b=>{let low=1e9;for(let i=0;i<=100;i++){const t=i/100;low=Math.min(low,a.y+(b.y-a.y)*t-Math.max(0,ground(a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t)))}a=b;return Math.round(low)}).join(', ')})()`));
-  const held=new Set(),codes={ArrowUp:38,ArrowDown:40,ArrowLeft:37,ArrowRight:39,Shift:16};
+  const held=new Set(),codes={ArrowUp:38,ArrowDown:40,ArrowLeft:37,ArrowRight:39,Shift:16,b:66};
   const hold=async(key,on)=>{
     if(on===held.has(key))return;
     on?held.add(key):held.delete(key);
-    await p.send('Input.dispatchKeyEvent',{type:on?'keyDown':'keyUp',key,code:key==='Shift'?'ShiftLeft':key,windowsVirtualKeyCode:codes[key]});
+    await p.send('Input.dispatchKeyEvent',{type:on?'keyDown':'keyUp',key,code:key==='Shift'?'ShiftLeft':key==='b'?'KeyB':key,windowsVirtualKeyCode:codes[key]});
   };
-  let thumb=false,centre,burn;
-  if(phone)[centre,burn]=await p.eval("['stick',null].map(id=>id?document.getElementById(id):document.querySelector('[data-act=burner]')).map(e=>{const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,r.width/2]})");
-  const steer=async(roll,pitch,burner)=>{
+  let thumb=false,centre,burn,stop;
+  if(phone)[centre,burn,stop]=await p.eval("['#stick','[data-act=burner]','[data-act=brake]'].map(q=>document.querySelector(q)).map(e=>{const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,r.width/2]})");
+  const steer=async(roll,pitch,burner,brake)=>{
     if(!phone){
       await hold('ArrowRight',roll>.3);await hold('ArrowLeft',roll< -.3);
-      await hold('ArrowDown',pitch>.25);await hold('ArrowUp',pitch< -.25);await hold('Shift',burner);return;
+      await hold('ArrowDown',pitch>.25);await hold('ArrowUp',pitch< -.25);await hold('Shift',burner);await hold('b',brake);return;
     }
-    const at={x:centre[0]+roll*centre[2]*.8,y:centre[1]+pitch*centre[2]*.8,id:1},points=burner?[at,{x:burn[0],y:burn[1],id:2}]:[at];
+    const at={x:centre[0]+roll*centre[2]*.8,y:centre[1]+pitch*centre[2]*.8,id:1},other=burner?burn:brake?stop:null,points=other?[at,{x:other[0],y:other[1],id:2}]:[at],kind=burner?2:brake?3:1;
+    // Fingers can only leave all together here, so changing a button lifts the thumb for a moment.
+    if(thumb>1&&thumb!==kind){await p.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});thumb=0}
     if(!thumb){await p.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:centre[0],y:centre[1],id:1}]});thumb=1}
-    if(burner&&thumb<2){await p.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points});thumb=2}
-    else await p.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:thumb===2?[at,{x:burn[0],y:burn[1],id:2}]:[at]});
+    if(kind>1&&thumb!==kind){await p.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points});thumb=kind}
+    else await p.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:points});
   };
   const said=[],slow=[];let last='',shots=0,clip=false;
   for(;;){
@@ -72,9 +74,10 @@ try{
       }
       return {bend,pos:v(f.pos),fwd:v(f.forward),up:v(f.up),right:v(f.right),speed:f.speed,t:f.time,target:m.target&&v(m.target),index:m.index,done:m.done,fail:f.failure||f.crashed,text:m.text,worst:m.worst,
       toast:document.getElementById('notice').textContent,over:!document.getElementById('shade').hidden}})()`);
+    if(/Slow/.test(s.text)&&s.text!==slow.at(-1)){slow.push(s.text);said.push(s.t.toFixed(0)+' s: '+s.text)}
     if(s.toast&&s.toast!==last){last=s.toast;said.push(s.t.toFixed(0)+' s: '+last)}
     if(s.done||s.fail||s.over){console.log(s.done?'done':'lost: '+s.fail,'after',s.t.toFixed(1),'s, harbour',s.index);break}
-    if(process.env.CLIP&&!clip&&s.t>3){
+    if(process.env.CLIP&&!clip&&s.t>9){
       clip=true;
       await p.eval(`(()=>{const v=document.getElementById('world').captureStream(30);window.tap?.stream.getAudioTracks().forEach(t=>v.addTrack(t));
         const r=new MediaRecorder(v,{mimeType:'video/webm;codecs=vp9,opus',videoBitsPerSecond:9e6,audioBitsPerSecond:160000}),parts=[];r.ondataavailable=e=>parts.push(e.data);
@@ -86,7 +89,7 @@ try{
     const bank=Math.atan2(-s.right[1],s.up[1]),climb=Math.asin(s.fwd[1]);
     const lean=Math.max(-1.15,Math.min(1.15,turn*2.4)),high=flat>1900?Math.max(s.target[1],960)-s.pos[1]:dy,rise=Math.max(-.26,Math.min(.25,Math.atan2(high,Math.min(flat,1500))));
     const clampOne=v=>Math.max(-1,Math.min(1,v));
-    await steer(clampOne((lean-bank)*1.7),clampOne((rise-climb)*5+(1-Math.cos(bank))*1.5),s.t>5&&s.t<13||Math.abs(turn)<.3&&s.speed<205);
+    await steer(clampOne((lean-bank)*1.7),clampOne((rise-climb)*5+(1-Math.cos(bank))*1.5),s.t>5&&s.t<13||Math.abs(turn)<.3&&s.speed<190&&!/Slow/.test(s.text),/Slow/.test(s.text)||Math.abs(turn)>.55&&s.speed>180);
     if(s.index===3&&flat<4000&&!shots){shots=1;await p.shot(join(out,who+'-lantern.jpg'))}
     await sleep(45);
   }

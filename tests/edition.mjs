@@ -95,3 +95,14 @@ test('each of the six harbours lies under its marker and has a shore with open w
   const shore=shoreNear(x=>-x*.1,[300,0]);
   assert.ok(shore&&shore.x<0&&shore.sx>.9);
 });
+
+test('the night route warns before its sharp bends and only there',async()=>{
+  const {bendAfter,sortie,route}=await import('../dist/missions.js'),m=sortie(12),sharp=[];
+  let from={x:0,z:5900};
+  for(let i=0;i<route.length;i++){
+    m.index=i;m.target=m.path[i];const bend=bendAfter(from,m);
+    if(Math.abs(bend)>.55)sharp.push(i+1+(bend<0?' left':' right'));
+    from=m.target;
+  }
+  assert.deepEqual(sharp,['2 right','4 left','5 left']);
+});
