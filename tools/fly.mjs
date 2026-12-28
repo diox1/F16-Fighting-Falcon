@@ -11,7 +11,7 @@ const {browser,sleep}=await import(pathToFileURL(process.env.QA_PAGE||join(homed
 const [who='desk',out='/tmp']=process.argv.slice(2),phone=who!=='desk';
 const site=fileURLToPath(new URL('../dist-site/',import.meta.url)),base='/games/fjordlight';
 const types={'.js':'text/javascript','.html':'text/html; charset=utf-8','.css':'text/css','.json':'application/json','.svg':'image/svg+xml',
-  '.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2','.bin':'application/octet-stream','.txt':'text/plain'};
+  '.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2','.bin':'application/octet-stream','.txt':'text/plain','.mp3':'audio/mpeg'};
 const asked=new Map();
 const server=createServer((req,res)=>{
   const path=req.url.split('?')[0],name=path===base?'index.html':path.startsWith(base+'/')?path.slice(base.length+1):'';
@@ -42,10 +42,17 @@ try{
   console.log('credits:',await p.eval("document.querySelector('.credits a').textContent"));
   await press('#close');await sleep(300);
   console.log('buttons somebody can reach:',await p.eval("[...document.querySelectorAll('#menu button,#menu a')].filter(e=>e.offsetParent).filter(e=>{const r=e.getBoundingClientRect();return !e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}).map(e=>'COVERED '+(e.id||e.className)).join(', ')||'all'"));
-  const t1=Date.now();await press('#fly');
+  const id=process.env.MISSION;
+  if(id){
+    await press('#missions');await press('.sortie[data-id="'+id+'"]');await sleep(300);
+    if(process.env.STILL)await p.shot(join(out,who+'-missions.jpg'));
+    await press('[data-go="launch"]');
+    await p.wait("document.querySelector('#readyFlight button')",20000);
+  }
+  const t1=Date.now();await press(id?'#readyFlight button':'#fly');
   await p.wait("!document.getElementById('flight').hidden&&document.getElementById('loading').hidden",25000);
   console.log('in the air',((Date.now()-t1)/1000).toFixed(1)+' s after FLY');
-  if(process.env.STILL){await sleep(900);await p.shot(join(out,who+'-start.jpg'))}
+  if(process.env.STILL){await sleep(+process.env.STILL*1000);await p.shot(join(out,who+'-start.jpg'))}
   if(process.env.MENU)process.exit(0);
   // Climb, bank and burn for a while with real input.
   for(let i=0;i<4;i++){
@@ -59,6 +66,14 @@ try{
   const frames=await p.eval("new Promise(r=>{let n=0,t=performance.now();const f=()=>{n++;performance.now()-t<2000?requestAnimationFrame(f):r(n/2)};f()})");
   console.log('frames per second',frames);
   await sleep(4000);
+  if(process.env.PAUSE){
+    await press('#pause');await p.wait("document.querySelector('.ourPause')",5000);await sleep(300);
+    await p.shot(join(out,who+'-pause.jpg'));
+    await press('[data-go="sound"]');await sleep(150);
+    console.log('sound button:',await p.eval("document.querySelector('[data-go=sound]').textContent"));
+    await press('[data-go="resume"]');await sleep(300);
+    console.log('back in flight:',await p.eval("document.getElementById('shade').hidden"));
+  }
   console.log('words on screen:',await p.eval("document.title+' | '+[...document.querySelectorAll('body *')].filter(e=>e.offsetParent&&!e.children.length).map(e=>e.textContent.trim()).filter(Boolean).slice(0,40).join(' · ')"));
   const urls=await p.eval("performance.getEntriesByType('resource').map(e=>e.name)");
   console.log('hosts:',[...new Set(urls.filter(u=>!u.startsWith('blob:')).map(u=>new URL(u).host))].join(', '),'| requests',asked.size,'|',(p.bytes/1e6).toFixed(1)+' MB');

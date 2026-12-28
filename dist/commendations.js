@@ -16,7 +16,8 @@ const awards=[
   ['Ice racer','Clear every gate in 3 min 35 s or less.'],
   ['First pass','Score a direct hit on your first approach.'],
   ['Steady hand','Keep laser guidance for at least 95% of the drop.'],
-  ['Dead center','Film the hatch for 6 s after release and hit with at least 50% precision.']
+  ['Dead center','Film the hatch for 6 s after release and hit with at least 50% precision.'],
+  ['Lamplighter','Wake all six harbours without losing the radio.']
 ];
 const ids=awards.map((_,id)=>id).slice(1);
 const retryTips=[
@@ -31,7 +32,8 @@ const retryTips=[
   'Build speed on the straights and brake early enough to cross each gate near its center.',
   'Center the spinning dish, then wait for the green release cue. The bomb cannot turn.',
   'Move the sight with the ship after release. Keep the bridge under the crosshair.',
-  'Build airspeed before the climb. Once the sensor opens, look for the striped roof hatch.'
+  'Build airspeed before the climb. Once the sensor opens, look for the striped roof hatch.',
+  'Watch the white preview marker and start the turn early. Dive when the radio starts to fade.'
 ];
 const eligible=m=>!m.online&&Number.isInteger(m.id)&&!!awards[m.id];
 const unit=n=>Math.min(1,Math.max(0,n));
@@ -79,7 +81,7 @@ function skill(f,m,s){
       const delay=s.gearTime;
       return [unit(1-(delay-1)/8),s.retracted&&delay<=3+1e-6,'Gear up in '+delay.toFixed(1)+' s'];
     }
-    case 2:return [unit(1-peak),peak===0,'Peak radar '+Math.ceil(peak*100)+'%'];
+    case 2:case 12:return [unit(1-peak),peak===0,'Peak radar '+Math.ceil(peak*100)+'%'];
     case 3:return [1/(1+.45*s.breaks),!s.breaks,'Contact breaks '+s.breaks];
     case 4:{
       const sink=number(f.landRate),speed=number(f.landSpeed)*1.943844;

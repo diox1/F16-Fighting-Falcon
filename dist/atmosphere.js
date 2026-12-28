@@ -12,7 +12,9 @@ export const fronts=[
   {name:'Golden hour',brief:'Low sun and long shadows',icon:'sunset',sun:v(-.39,.135,-.91),sunlight:c(1.86,1.026,.495),ambient:c(.357,.339,.406),haze:c(0xf7d9bc),zenith:c(0x233862),fog:.000033,storm:0,cloud:.495,base:2440,gold:1},
   {name:'Thunderstorm',brief:'Heavy rain, lightning and turbulence',icon:'storm',sun:v(-.6,.32,-.7),sunlight:c(.24,.22,.22),ambient:c(.32,.39,.49),haze:c(0x738596),zenith:c(0x202b3c),fog:.000155,storm:1,cloud:.95,base:990,gold:0},
   {name:'Variable',brief:'Moving fronts, sun breaks and local rain',icon:'variable',sun:v(-.83,.52,-.4),sunlight:c(1.52,1.406,1.265),ambient:c(.427,.471,.539),haze:c(0xc1e2ff),zenith:c(0x002464),fog:.000025,storm:0,cloud:.42,base:2260,gold:0},
-  {name:'Alpenglow',brief:'Peach skies and sunlit peaks',icon:'sunset',sun:v(.71,.345,.604),sunlight:c(2.00,1.33,.718),ambient:c(.427,.441,.52),haze:c(0xcdc1bf),zenith:c(0x244879),fog:.000025,storm:0,cloud:.414,base:2350,gold:.684}
+  {name:'Alpenglow',brief:'Peach skies and sunlit peaks',icon:'sunset',sun:v(.71,.345,.604),sunlight:c(2.00,1.33,.718),ambient:c(.427,.441,.52),haze:c(0xcdc1bf),zenith:c(0x244879),fog:.000025,storm:0,cloud:.414,base:2350,gold:.684},
+  // The moon takes the sun's place. Every shader reads night from the dim light under a golden sky.
+  {name:'Northern lights',brief:'Moon on the water, lights in the villages',icon:'moon',sun:v(-.40,.30,-.866),sunlight:c(.235,.292,.395),ambient:c(.082,.118,.172),haze:c(0x14233a),zenith:c(0x03070f),fog:.000019,storm:0,cloud:.14,base:2500,gold:1}
 ];
 export function weather(id){
   const w={...fronts[id],variable:id===3?1:0};
@@ -735,7 +737,42 @@ uniform float shockAge;
 uniform vec3 compression;
 uniform vec3 noseView;
 uniform vec4 liftVapor;
+// Curtains of light hang between two heights. March up through them along
+// the view ray: thin folded lines below, long soft rays above.
+vec3 aurora(vec3 d){
+  float lift=smoothstep(.0,.09,d.y);
+  if(lift<=0.)return vec3(0.);
+  vec3 light=vec3(0.);
+  float jitter=hash(gl_FragCoord.xy);
+  vec2 slant=d.xz/(d.y+.16);
+  for(int i=0;i<12;i++){
+    float t=(float(i)+jitter)/12.;
+    vec2 q=slant*(.74+.40*t);
+    vec4 drift=textureLod(noiseTex,vec3(q*.031+.07,.21+clock*.0013),1.);
+    // Two long arcs from west to east, swaying and folding over themselves.
+    float sway=2.6*(drift.r-.5)+.34*sin(q.x*1.15+clock*.05)+.13*sin(q.x*3.7-clock*.09+4.*drift.g);
+    float near=q.y+1.45+.20*q.x+sway,far=q.y+3.1-.16*q.x+1.25*sway;
+    float curtain=exp(-26.*near*near)+.62*exp(-9.*far*far);
+    float rays=textureLod(noiseTex,vec3(q.x*.62+.4*sway,.33,clock*.005),0.).b;
+    float fine=textureLod(noiseTex,vec3(q.x*2.3+sway,.71,clock*.012),0.).r;
+    float body=curtain*(.35+1.1*smoothstep(.30,.70,rays)+.5*smoothstep(.35,.7,fine));
+    vec3 tone=mix(vec3(.07,1.,.50),vec3(.50,.22,.95),smoothstep(.22,.9,t));
+    light+=tone*body*exp(-2.1*t)*smoothstep(0.,.10,t);
+  }
+  return light*lift*.17;
+}
+vec3 nightSky(vec3 d){
+  // Stars sit on a fixed grid over the dome, a few bright, most faint.
+  vec3 a=abs(d);
+  vec2 face=a.x>a.y&&a.x>a.z?d.yz/a.x+7.*sign(d.x):a.y>a.z?d.xz/a.y+19.*sign(d.y):d.xy/a.z+31.*sign(d.z);
+  vec2 grid=face*145.,cell=floor(grid);
+  float seed=fract(sin(dot(cell,vec2(127.1,311.7)))*43758.5453);
+  vec2 spot=vec2(fract(seed*91.7),fract(seed*47.3))*.6+.2;
+  float star=step(.972,seed)*exp(-dot(grid-cell-spot,grid-cell-spot)*95.)*(.22+1.1*pow(fract(seed*913.),5.));
+  return vec3(.80,.89,1.)*star*smoothstep(.0,.22,d.y)+aurora(d);
+}
 vec3 clearSky(vec3 d){
+  float night=gold*(1.-smoothstep(.3,.7,sunlight.g));
   float alt=smoothstep(500.,16200.,eye.y);
   // Atmospheric path length shrinks quickly above the tropopause.
   // Blend toward a deep blue zenith and keep the brightest band below it.
@@ -751,14 +788,14 @@ vec3 clearSky(vec3 d){
   vec3 horizon=mix(haze,haze*vec3(.72,.78,.95),gold*(1.-az));
   // Each colour channel falls away at a different rate. A linear mix
   // between a single horizon colour and the zenith produced grey mids.
-  float day=(1.-storm)*(1.-gold*.86);
+  float day=(1.-storm)*(1.-gold*.86)*(1.-night);
   float path=height*(.92+.24*alt+.13*upper);
   vec3 blue=vec3(.001,.016,.088)*(1.-.67*alt)
     +vec3(.665,.828,1.17)*exp(-vec3(15.6,8.08,5.23)*path);
   vec3 col=mix(horizon,zenith*(1.-.68*alt),1.-exp(-height*(6.2+alt*2.9+upper*1.7)));
   col=mix(col,blue,day);
   float groundPath=smoothstep(-.016,.074+.17*dip,-tangent);
-  vec3 distantSea=mix(vec3(.014,.082,.142),vec3(.06,.083,.118),gold);
+  vec3 distantSea=mix(mix(vec3(.014,.082,.142),vec3(.06,.083,.118),gold),horizon,night);
   col=mix(col,mix(distantSea,horizon,.52-.25*upper+.29*storm),groundPath);
   col=mix(col,horizon,.071*gold*smoothstep(.17,.57,height)*(1.-upper));
   // Angular distance from the solar axis, independent of the camera lens.
@@ -775,9 +812,14 @@ vec3 clearSky(vec3 d){
     float axis=1.-smoothstep(.0006,.018,dot(lens,lens)/max(.01,sunClip.z*sunClip.z));
     glare+=axis*(.94/(1.+3600.*r*r)+.16/(1.+290.*r*r));
     vec3 centre=mix(vec3(1.,.995,.969),vec3(1.,.91,.745),gold);
-    col+=(centre*disc*5.4+mix(centre,sunlight,.41)*glare)
+    // The moon is larger, pale and flecked, with only a thin veil around it.
+    float moon=1.-smoothstep(.0185,.0200,r);
+    float maria=smoothstep(.36,.66,textureLod(noiseTex,offset*4.6+.31,0.).r);
+    vec3 pale=vec3(.90,.89,.82)*(.92-.42*maria)*moon+vec3(.30,.38,.52)*(.07/(1.+260.*r*r)+.05/(1.+24.*r));
+    col+=mix((centre*disc*5.4+mix(centre,sunlight,.41)*glare),pale,night)
       *((1.-storm)*(1.-smoothstep(.176,.27,r)));
-  }
+    if(night>0.)col+=nightSky(d)*night*(1.-moon)*smoothstep(.02,.14,r);
+  }else if(night>0.)col+=nightSky(d)*night;
   return col;
 }
 // Integrate local horizon angles in opposing directions in screen space.
@@ -1439,6 +1481,8 @@ export function environment(w){
     const phi=(x/W-.5)*2*Math.PI,theta=(y/H-.5)*Math.PI;
     const dir=v(Math.cos(phi)*Math.cos(theta),Math.sin(theta),Math.sin(phi)*Math.cos(theta));
     const rgb=theta<0?c(.05,.08,.1).lerp(w.haze,.48*Math.exp(theta*8)):w.haze.clone().lerp(w.zenith,1-Math.exp(-theta*3));
+    // By night the canopy and bare metal catch the green overhead.
+    if(w.gold>.5&&w.sunlight.g<.5&&theta>0)rgb.add(c(.03,.26,.15).multiplyScalar(Math.max(0,Math.sin(theta*2))*(.55+.45*Math.sin(phi*3+2*Math.sin(phi*2)))));
     rgb.add(w.sunlight.clone().multiplyScalar(Math.pow(Math.max(0,dir.dot(w.sun)),72)));
     d.set([clamp(rgb.r)*255,clamp(rgb.g)*255,clamp(rgb.b)*255,255],(y*W+x)*4);
   }

@@ -34,7 +34,10 @@ const plans=[
    ['Extract','One spare bomb is fitted. When the jammer goes dark, fly north to the exit at 7,000 ft.']],
   [['Climb','Cross the first ridge at 12,000 ft. Follow the marks up to 28,000 ft using afterburner.'],
    ['Penetrate','Autopilot holds the run. Center the striped roof hatch, release on green and wait for the buried charge.'],
-   ['Confirm','Keep the sight on the hatch to record the blast. Cross the exit ridge at 22,000 ft.']]
+   ['Confirm','Keep the sight on the hatch to record the blast. Cross the exit ridge at 22,000 ft.']],
+  [['Find them','Steer for each amber diamond. The white diamond previews the next bend.'],
+   ['Fly past','Pass within 0.36 NM of each harbour and within 400 ft of the marked altitude.'],
+   ['Stay low','Visit all six in order. Dive below 3,600 ft if the radio meter fills.']]
 ];
 export function missionSteps(id){
   return '<ol class="briefInstructions missionPlan">'+plans[id].map(([title,action])=>
@@ -48,7 +51,7 @@ export function firstMove(id,spec,mode,settings){
       'Steer right  ·  Brake on the ground','Bank left  ·  Fire on lock','Level for a steady shot  ·  Tap Record','Tap Arm  ·  Release on green','Bank left  ·  Brake for bends']:
     ['','Shift for afterburner  ·  '+climb+' to climb  ·  G for gear','← → bank  ·  ↑ ↓ pitch  ·  M for map','Shift to close  ·  B to slow',
       'A / D align  ·  W / S throttle  ·  B to brake','← bank left  ·  B brake  ·  Space fire','Ctrl to level  ·  Space to record','Space to arm  ·  Space to release','← bank left  ·  B to brake'];
-  const lead=controls[id]||(settings.touch?'Fly the markers  ·  Stick to aim on autopilot':'Fly the markers  ·  Arrows to aim on autopilot');
+  const lead=controls[id===12?2:id]||(settings.touch?'Fly the markers  ·  Stick to aim on autopilot':'Fly the markers  ·  Arrows to aim on autopilot');
   return '<section id="readyFlight"><div class="eyebrow">'+mode+' &nbsp; / &nbsp; '+spec.duration+'</div>'+
     '<h3>'+spec.name+'</h3><p>'+plans[id][0][1]+'</p><div class="entryControls">'+lead+'</div>'+
     '<button class="primary bevel" type="button">Take control</button>'+

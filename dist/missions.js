@@ -65,8 +65,15 @@ export const missions=[
     detail:'Clear 16 gates in 3 min 55 s. Stay below 650 ft and between the amber markers. Build to 330 kt on the straights. Follow the brake cues. Duck under the wires and climb over the bridge.',
     outcome:'All sixteen gates clear.',
     start:insert},
-  ...strikeMissions
+  ...strikeMissions,
+  {name:'Lantern Run',call:'',icon:'moon',duration:'2–3 min',weather:5,brief:'Fly up the fjord by night and wake six harbours.',
+    story:'The storm took the power line and the northern lights drown out every radio above the ridges. Six harbours have lit their lamps and are waiting. Fly low past each one so they know the way is open.',
+    order:'Six harbours are waiting. Follow the lights.',
+    detail:'Fly within 0.36 NM of each amber diamond and within 400 ft of its altitude. The white marker previews the next bend. Stay under 3,600 ft or the northern lights cut the radio.',
+    outcome:'All six harbours have answered. The whole fjord is awake.',
+    start:{pos:[0,700,5900],hdg:-5,speed:184,throttle:.52}}
 ];
+export const fjordRun=id=>id===2||id===12;
 function departure(heading){
   const [x,z]=crossPoint(0,(heading===110?-1:1)*(crosswind.half-100));
   return {...missions[1].start,pos:[crosswind.x+x,36.92,z],hdg:heading};
@@ -101,7 +108,7 @@ export function contactPath(t,difficulty,out,rotation){
   return out;
 }
 export function sortie(id,settings){
-  const path=id===2||id===8?(id===8?canyon:route).map(p=>position(...p)):id===4?[position(2000,37,1320)]:[];
+  const path=fjordRun(id)||id===8?(id===8?canyon:route).map(p=>position(...p)):id===4?[position(2000,37,1320)]:[];
   const target=id===3?position(-18600,1620,-10500):path[0]||null;
   const m=prepareOperation({id,difficulty:difficultyTier(settings?.difficulty),path,index:0,target,lock:0,done:false,stage:-1,heard:false,ratio:0,text:'',warning:'',lastAlert:-10,lastGear:-10});
   if(id>=9&&id<=11)prepareStrike(m);
@@ -184,20 +191,21 @@ export function tick(f,m,dt,play,toast,ground){
     if(id===7&&t>=m.deadline&&m.index<2)f.failure='The convoy reached the strait. Follow both altitude cues and release on green.';
   }else if(id===8){
     timedPass(f,m,dt,play,toast);
-  }else if(id===2){
+  }else if(fjordRun(id)){
+    const word=id===12?'Harbour ':'Signal ';
     m.radar=true;
-    m.exposure=clamp(m.exposure+(f.alt*FT>3600?dt/13:-dt*.24));
-    if(m.exposure>=1){f.failure='Radar detected the aircraft. Keep your altitude below 3,600 ft.';return}
+    m.exposure=clamp(m.exposure+(f.alt*FT>3600?dt/13:-dt*.24));m.worst=Math.max(m.worst||0,m.exposure);
+    if(m.exposure>=1){f.failure=id===12?'The northern lights cut the radio. Stay below 3,600 ft.':'Radar detected the aircraft. Keep your altitude below 3,600 ft.';return}
     let dist=f.pos.distanceTo(m.target);
     if(dist<NM*.36&&Math.abs(f.alt-m.target.y)*FT<=400){
       m.index++;
       if(m.index===m.path.length){m.done=true;return}
-      play('gate');toast('Signal '+m.index+' captured');
+      play('gate');toast(word+m.index+(id===12?' answers':' captured'));
       m.target=m.path[m.index];dist=f.pos.distanceTo(m.target);
     }
     const height=Math.round(m.target.y*FT/100)*100;
     const cue=Math.abs(f.alt-m.target.y)*FT>400?(f.alt<m.target.y?'Climb to ':'Descend to '):'';
-    m.text=f.alt*FT>3600?'Descend below 3,600 ft':'Signal '+(m.index+1)+'/6  ·  '+cue+height+' ft  ·  '+(dist/NM).toFixed(1)+' NM';
+    m.text=f.alt*FT>3600?'Descend below 3,600 ft':word+(m.index+1)+'/6  ·  '+cue+height+' ft  ·  '+(dist/NM).toFixed(1)+' NM';
     m.ratio=m.index/m.path.length;
   }else if(id===3){
     if(m.blast){

@@ -14,3 +14,18 @@ html[data-theme] #menu .homeActions #fly:hover{background:linear-gradient(100deg
 .credits a{color:#ffbd78}
 .credits pre{white-space:pre-wrap;font:400 12px/1.5 'IBM Plex Mono',monospace;opacity:.8;max-height:34vh;overflow:auto}
 .credits ul{padding-left:1.1em}
+#menu #games{width:auto;aspect-ratio:auto;background:none;border:0;cursor:pointer;display:grid;place-items:center;min-height:44px;padding:0 1em;color:#fff;font:700 clamp(14px,1.05vw,18px)/1 Barlow,sans-serif;text-decoration:none;text-shadow:0 1px 3px #000a;pointer-events:auto}
+#menu #games:is(:hover,:focus-visible){color:#ffae5e}
+.pauseMode #panel{width:min(520px,calc(100vw - 28px));height:auto;max-height:calc(100dvh - 20px);margin:auto;overflow:auto;border-radius:14px;background:#0b1428e8;border:1px solid #ffffff1f;padding:20px}
+.ourPause{display:grid;gap:10px}
+.ourPause .where{margin:0 0 4px;color:#ffbd78;font:600 16px/1.3 Barlow,sans-serif}
+.ourPause .pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ourPause .action{display:flex;align-items:center;justify-content:flex-start;gap:.7em;width:100%;min-height:48px;margin:0;padding:0 16px;border:0;border-radius:9px;clip-path:none;background:#ffffff14;color:#fff;font:600 17px/1 Barlow,sans-serif;letter-spacing:0;text-transform:none;text-decoration:none;cursor:pointer}
+.ourPause .action:is(:hover,:focus-visible){background:#ffffff29;outline:2px solid #ffae5e;outline-offset:-2px}
+.ourPause .action .icon{width:20px;height:20px;order:0;margin:0}
+#shade .ourPause .primary{min-height:64px;background:#ffae5e;color:#101a2c;font-size:23px;font-weight:700}
+.ourPause .games{background:none;color:#cdd7ea}
+@media (max-height:430px){.pauseMode #panel{width:min(680px,calc(100vw - 28px));padding:10px 14px}.ourPause{gap:6px}.ourPause .pair{grid-template-columns:repeat(3,1fr);gap:6px}.ourPause .action{min-height:44px;font-size:15px;padding:0 12px}#shade .ourPause .primary{min-height:52px}}
+.lantern{display:grid;gap:4px;justify-items:start;padding:14px 16px;border-radius:12px;background:#ffae5e1c}
+.lantern b{font:700 30px/1 Barlow,sans-serif;color:#ffbd78}
+.lantern span{font:500 14px/1.35 Barlow,sans-serif}

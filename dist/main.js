@@ -1,5 +1,6 @@
 import {edition,art} from './edition.js';
 import {creditsHTML} from './credits.js';
+import {beginScore,showScore,leaveScore,lanternPoints} from './scores.js';
 import {createPresence} from './presence.js';
 import {patchNotice} from './patch-client.js';
 import {playerBuild} from './multiplayer-client.js';
@@ -509,7 +510,7 @@ function loadout(backTo=null){
     }catch(error){ready(error)}
   }));
 }
-const modes=['','Scramble','Navigation','Identification','Recovery','Intercept','Reconnaissance','Maritime strike','Time trial','Free-fall strike','Laser designation','Bunker strike'];
+const modes=['','Scramble','Navigation','Identification','Recovery','Intercept','Reconnaissance','Maritime strike','Time trial','Free-fall strike','Laser designation','Bunker strike','Night flight'];
 const facts=[
   [],[['Runway','36'],['Alt floor','10,000 FT'],['Hold','8 SEC']],
   [['Signals','06'],['Ceiling','3,600 FT'],['Range','0.36 NM']],
@@ -521,7 +522,8 @@ const facts=[
   [['Limit','03:55'],['Ceiling','650 FT'],['Distance','19.7 NM']],
   [['Store','B-125'],['Release','4,000 FT'],['Aim','ANTENNA']],
   [['Store','T-47'],['Release','12,000 FT'],['Aim','BRIDGE']],
-  [['Store','B-910'],['Release','28,000 FT'],['Aim','HATCH']]
+  [['Store','B-910'],['Release','28,000 FT'],['Aim','HATCH']],
+  [['Harbours','06'],['Ceiling','3,600 FT'],['Range','0.36 NM']]
 ];
 const wingmark='<div class="badge"><img src="'+art('mark.svg')+'" alt="">'+edition.name+'</div>';
 let selection=0;
@@ -538,8 +540,8 @@ function listMissions(){
   const render=id=>'<button class="sortie" data-id="'+id+'">'+icon(missions[id].icon)+missions[id].name+
     (sortieBadge(id,settings)||(settings.records[id]?'<span class="completed" aria-label="Completed">'+icon('check')+'</span>':''))+'</button>';
   const complete=campaign.filter(i=>settings.records[i]).length;
-  modal('Missions',wingmark+'<div class="operationGrid"><div class="roster"><h3>Operation Northstar</h3><div class="eyebrow">'+complete+' / '+campaign.length+' complete</div>'+
-    careerHeader(settings,campaign)+'<div class="missionScroll">'+campaign.map(render).join('')+'<div class="eyebrow training">Training</div>'+render(8)+'</div></div>'+
+  modal('Missions',wingmark+'<div class="operationGrid"><div class="roster"><h3>Missions</h3><div class="eyebrow">'+complete+' / '+campaign.length+' complete</div>'+
+    careerHeader(settings,campaign)+'<div class="missionScroll">'+render(12)+'<div class="eyebrow training">Operation Northstar</div>'+campaign.map(render).join('')+'<div class="eyebrow training">Training</div>'+render(8)+'</div></div>'+
     '<div class="highlight"><div id="preview"></div><button class="primary bevel" id="openBrief">Briefing</button></div></div>');
   $('shade').className='dispatch';
   const roster=$('content').querySelector('.roster');
@@ -584,11 +586,11 @@ function briefing(id){
   const step=campaign.indexOf(id);
   const summary=facts[id].map(([label,value])=>'<div>'+label+'<strong>'+(label==='Missiles'?'0'+plan.missiles:value)+'</strong></div>').join('');
   modal(m.name,wingmark+
-    '<div class="sortieBrief"><div class="briefCopy"><div class="eyebrow">'+(step<0?'Training':'Northstar')+' &nbsp; / &nbsp; '+modes[id]+'</div>'+
+    '<div class="sortieBrief"><div class="briefCopy"><div class="eyebrow">'+(id===12?'By night':step<0?'Training':'Northstar')+' &nbsp; / &nbsp; '+modes[id]+'</div>'+
     '<h3>'+m.name+'</h3><p class="story">'+m.story+'</p><div class="flightFacts">'+summary+'</div>'+
-    missionSteps(id)+'<p class="flightLesson">'+lessons[id]+'</p>'+briefingReward(id,settings)+
+    missionSteps(id)+'<p class="flightLesson">'+lessons[id===12?2:id]+'</p>'+briefingReward(id,settings)+
     '<p class="best" id="missionBest" hidden></p></div><div class="briefSetup">'+
-    row('weather','Weather',options('weather',fronts.map(w=>w.name)))+
+    (m.weather?'':row('weather','Weather',options('weather',fronts.map(w=>w.name))))+
     (id===3||id===5?difficultyRow():'')+
     '<button class="missionKit" data-go="kit" data-mission="'+id+'">'+icon('loadout')+
       ((plan.tip!==settings.loadout.tip||plan.outer!==settings.loadout.outer||plan.inner!==settings.loadout.inner)?'Loadout · Required stores added':'Loadout')+'</button>'+
@@ -746,6 +748,7 @@ async function sendFeedback(){
   track('feedback_submit',{result:draft.sent?'sent':'failed'});
 }
 $('feedback').onclick=()=>{select();feedback()};
+$('games').onclick=()=>{location.href=edition.games};
 $('creditLine').onclick=()=>{select();modal('Credits',creditsHTML())};
 function inMatch(){
   return active&&!loading&&lobby.net.room?.phase==='playing';
@@ -796,9 +799,16 @@ function pauseMenu(){
       button('menu','Leave server','home')+'</div>',resume);
     return;
   }
-  modal('Flight paused','<div class="stack">'+button('resume','Resume flight','play',true)+button('review','Flight recorder','film')+
-    button('map','Navigation map','map')+button('settings','Settings','cog')+(edition.online?button('feedback','Feedback','feedback'):'')+
-    button('restart','Restart flight','restart')+button('menu','Main menu','home')+'</div>',resume);
+  // Our pause: where you are, one big way back, everything else in one tap.
+  const task=currentId?missions[currentId].name:'Free flight';
+  modal('Flight paused','<div class="ourPause"><p class="where">'+task+(currentId&&engine.progress?.()?' · '+engine.progress():'')+'</p>'+
+    button('resume','Resume','play',true)+
+    '<div class="pair">'+button('restart','Restart','restart')+button('map','Map','map')+
+    button('settings','Settings','cog')+'<button data-go="sound" class="action" aria-pressed="'+!settings.mute+'">'+icon(settings.mute?'mute':'volume')+(settings.mute?'Sound off':'Sound on')+'</button>'+
+    button('review','Replay','film')+button('menu','Main menu','home')+'</div>'+
+    (edition.online?button('feedback','Feedback','feedback'):'')+
+    '<a class="action games" href="'+edition.games+'">'+icon('back')+'All games</a></div>',resume);
+  $('shade').className='pauseMode';
 }
 function pause(manual=true){
   // Fullscreen Escape and a backgrounded tab must settle the victory once.
@@ -860,12 +870,15 @@ function result(f,m){
   const report=m.rescue?m.rescue.status==='safe'?'Rescue beacon received. Your pilot survived, but the aircraft was lost.':
     m.rescue.reason+' Aim for open, level ground and flare just before touchdown.':f.failure;
   if(m.rescue)stats[3]=['Descent',formatTime(m.rescue.time)];
+  const lantern=won&&currentId===12?lanternPoints(f.time,m.worst):0;
   modal(won?'Mission complete':recovery,
-    '<p>'+(won?missions[currentId].outcome+(best?' Personal best.':''):report)+'</p>'+awards+
+    '<p>'+(won?missions[currentId].outcome+(best?' Personal best.':''):report)+'</p>'+
+    (lantern?'<div class="lantern"><b>'+lantern.toLocaleString('en-US')+' points</b><span>One million divided by your seconds'+(m.worst>.004?', less '+Math.round(50*m.worst)+'% for the radio you lost':', and the radio never dropped')+'.</span><div id="scoreHost"></div></div>':'')+awards+
     '<div class="stats">'+stats.map(([n,v])=>'<div>'+n+'<strong>'+v+'</strong></div>').join('')+'</div>'+
     (next?button('next','Next  ·  '+missions[next].name,'target',true):'')+
     (won?button('continue','Continue in free flight','flight',!next):'')+
     button('restart',won?'Fly again':'Try again','restart',!won)+(currentId?button('rebrief','Review briefing','map'):'')+button('review','Flight recorder','film')+button('menu','Main menu','home'),menu);
+  if(lantern)showScore($('scoreHost'),lantern);
 }
 function menu(stay=false){
   pendingMatchAction=null;
@@ -908,6 +921,7 @@ async function launch(id,net=null){
     await preparing('Starting flight systems');
     if(g!==generation||!net&&requireNewBuild())return;
     game.start(id,net);
+    if(id===12)beginScore();else leaveScore();
     active=true;loading=false;score();activity();
     $('menu').hidden=true;$('flight').hidden=false;$('loading').hidden=true;
     $('pause').title=net?'Match menu (Esc)':'Pause (Esc)';
@@ -1028,6 +1042,7 @@ $('content').addEventListener('click',e=>{
     track('replay_open',{mission_id:currentId,from_result:Number(finished)});
   };
   const actions={
+    sound:()=>{settings.mute=!settings.mute;audio();save();pauseMenu();$('content').querySelector('[data-go="sound"]').focus({preventScroll:true})},
     feedback,sendFeedback,review,reconfigure,lobby:()=>manageMatch('lobby'),
     pauseMatch:()=>manageMatch('pause'),resumeMatch:()=>manageMatch('resume'),
     rebrief:()=>{menu();briefing(currentId)},launch:()=>launch(+b.dataset.launch),resume,map:showMap,settings:preferences,controls:()=>controlPanel(),menu,

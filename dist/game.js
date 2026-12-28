@@ -293,7 +293,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
       }
       $('exposure').hidden=!m.radar;
       if(m.radar){
-        const line=m.exposure>.004?'Radar exposure  '+Math.round(m.exposure*100)+'%':'Below radar';
+        const line=m.id===12?(m.exposure>.004?'Radio fading  '+Math.round(m.exposure*100)+'%':'Radio clear'):m.exposure>.004?'Radar exposure  '+Math.round(m.exposure*100)+'%':'Below radar';
         if($('exposure').textContent!==line)$('exposure').textContent=line;
         $('exposure').classList.toggle('hot',m.exposure>.01);
       }
@@ -314,7 +314,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     $('notice').textContent='';
     graphics.resize(sizing.scale);
     f=new Flight(net?net.spawn():id?missions[id].start:locations[settings.location||0].start,ground,play);
-    m=sortie(id,net?{}:settings);m.weather=net?0:settings.weather;
+    m=sortie(id,net?{}:settings);m.weather=net?0:missions[id].weather??settings.weather;
     if(net)Object.assign(m,{online:true,sandbox:true,enemies:true,air:true,heard:true,playerId:net.id});
     attach(f,m,net?presets.Dogfight:settings.loadout);
     if(!respawn){view=settings.view;hide=false}
@@ -351,7 +351,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     const u=menuOpen?{pitch:0,roll:0,yaw:0,throttle:0,orbitX:0,orbitY:0}:controls;
     if(f.time>.3)frameCost(raw);
     const observer=m.rescue?{pos:m.rescue.pos,time:f.time+f.crashTime}:f;
-    blendWeather(w,net?0:settings.weather,dt,observer,graphics.noise);
+    blendWeather(w,net?0:missions[m.id].weather??settings.weather,dt,observer,graphics.noise);
     const autopilot=!f.crashed&&m.strike?.optics?strikeControls(f,m,u,dt,settings.assist):null;
     if(!autopilot&&!f.crashed)watch.before(f,m,u,dt);
     const steps=Math.ceil(dt*120);
@@ -459,7 +459,9 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
       graphics.draw(f,m,{orbitX,orbitY,range,angle,transform:scene.transform},0,3,w,0);
       c.clearRect(0,0,innerWidth,innerHeight);
     },map:canvas=>drawMap(canvas,f,m,!net&&settings.weather===3?w.condition||'Variable':''),
+    progress:()=>net||!m?.id?'':m.text||'',
     continueFlight(){
+      settings.weather=missions[m.id].weather??settings.weather;
       m=sortie(0,settings);f.missionFuel=false;m.loadout=f.loadout;m.heard=true;m.weather=settings.weather;
       beginCombat(f,m);flights.start(f,m,view);
       play('silence');resume();

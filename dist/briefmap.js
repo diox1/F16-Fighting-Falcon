@@ -273,7 +273,7 @@ function route(c,p,peak){
     const lock=at(pair(along(760)),passFloor(760));
     line(c,paper,1.8,[lock,[lock[0]+46,lock[1]-26]]);
     name('DRONE',lock[0]+104,lock[1]-26);
-  }else if(id===2){
+  }else if(id===2||id===12){
     for(const [i,p] of trail.slice(1).entries()){
       gate(c,p);
       name(fmt(round(signals[i][1]*FT/100)*100)+' FT',p[0]+(i%2?104:-104),p[1]+[0,22,-22,0,0,0][i]);

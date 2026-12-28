@@ -335,7 +335,7 @@ export async function makeGraphics(canvas,settings){
     traffic(f,input.menu?null:m,dt,camera);
     landscape.fog.color.copy(groundWeather.haze);landscape.fog.density=groundWeather.fog*1.05;
     const inspection=view===3&&!input.menu;
-    const profile=m.online?0:input.menu?m.weather:settings.weather;
+    const profile=m.online?0:input.menu||m.id===12?m.weather:settings.weather;
     sunlight(groundWeather,flash,f);key(w,flash,f,inspection?1:lightAtJet(f,w,dt));
     if(inspection&&!coverLight)coverLight=environment(w);
     planeScene.environment=inspection?coverLight:maps[w.deckStorm&&w.storm<.32?0:profile];

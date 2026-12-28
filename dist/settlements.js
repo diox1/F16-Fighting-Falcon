@@ -4,6 +4,7 @@
 import * as T from './three.module.js';
 import {craterShader} from './craters.js';
 import {track,connectDamage} from './ruins.js';
+import {nightLights} from './nightlights.js';
 export {traceScenery,damageScenery,resetScenery} from './ruins.js';
 import {createTraffic,parkedCar,chassis} from './traffic.js';
 import {vehicleDamage} from './vehicle-damage.js';
@@ -120,7 +121,7 @@ function material(uniforms,common){
         float kind=panel.z;
         float nearDetail=1.-smoothstep(.08,.52,max(w.x,w.y));
         float shine=0.;
-        float dusk=max(storm,gold);
+        float dusk=max(storm,gold*(1.+6.*(1.-smoothstep(.3,.7,sunlight.g))));
         vec3 lamps=vec3(0.);
         if(kind<-.5){
           vec2 edge=abs(uv-vec2(0.,.5));
@@ -915,6 +916,7 @@ export function settlements(scene,ground,uniforms,common,roads){
   const traffic=createTraffic(settlements,ground,uniforms,roads,lanes,roadCurve,batch,mat,poles,moving,plan.portals);
   const crossing=bridgeTraffic(settlements,batch,mat,chassis,moving);
   const train=harborTrain(settlements,batch,mat,moving);
+  const updateLights=nightLights(settlements,ground,uniforms,poles,buildings);
   const updateDamage=connectDamage(buildings,settlements,ground,uniforms,common,batch,mat);
   return (camera,worldTime=0,startTime=0)=>{
     const time=worldTime-startTime;
@@ -923,6 +925,7 @@ export function settlements(scene,ground,uniforms,common,roads){
     train(camera,time);
     moving.update(camera,time);
     updateDamage(camera,time);
+    updateLights(camera);
     const q=uniforms.quality.value;
     const districtRange=q===0?11600:q===1?15800:20400;
     mat.uniforms.districtRange.value=districtRange;

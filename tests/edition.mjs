@@ -52,3 +52,27 @@ test('the credits carry the whole licence and every third-party notice',()=>{
   assert.ok(html.includes('href="'+source+'"'));
   for(const file of all.filter(f=>f.endsWith('LICENSE.txt')))assert.ok(html.includes('/'+file+'"'),file);
 });
+
+test('the night mission keeps its own sky and shares the fjord route with the day run',async()=>{
+  const {missions,sortie,tick,campaign}=await import('../dist/missions.js'),{fronts}=await import('../dist/atmosphere.js');
+  const night=missions[12];
+  assert.equal(fronts[night.weather].name,'Northern lights');
+  assert.ok(!campaign.includes(12));
+  const m=sortie(12),day=sortie(2);
+  assert.deepEqual(m.path.map(p=>p.toArray()),day.path.map(p=>p.toArray()));
+  // Night is read from dim light under a golden sky: true here, false in every other weather.
+  for(const [i,w] of fronts.entries())assert.equal(w.gold>.5&&w.sunlight.g<.5,i===night.weather,w.name);
+  const {Flight}=await import('../dist/flight.js'),said=[];
+  for(const p of m.path){const f=new Flight(night.start,()=>-100,()=>{});f.pos.copy(p);f.alt=p.y;tick(f,m,.02,()=>{},t=>said.push(t),()=>-100)}
+  assert.equal(m.done,true);assert.equal(said.filter(t=>/^Harbour \d answers$/.test(t)).length,5);
+});
+
+test('Lantern Run points follow the two rules the end screen states',async()=>{
+  const {lanternPoints}=await import('../dist/scores.js');
+  assert.equal(lanternPoints(150),6667);
+  assert.equal(lanternPoints(100),10000);
+  assert.equal(lanternPoints(100,1),5000);
+  assert.equal(lanternPoints(100,.5),7500);
+  for(const bad of [0,-1,NaN,undefined])assert.equal(lanternPoints(bad),0);
+  assert.equal(lanternPoints(100,9),5000);
+});

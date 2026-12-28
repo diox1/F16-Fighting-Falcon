@@ -95,7 +95,7 @@ function touchdown(tape,f,ground){
 // as it clears the last gate. The nose remains legible on portrait screens.
 function exitPass(tape,id,ground){
   const duration=2.6,span=Math.min(duration+.5,tape.end-tape.start);
-  const side=id===6||id===2?-1:1;
+  const side=id===6||id===2||id===12?-1:1;
   return {duration,cues:[],at(t,camera){
     const u=clamp(t/(duration+.5));
     const movie=tape.sample(tape.end-span*(1-u));

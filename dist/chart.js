@@ -397,7 +397,7 @@ function symbols(c,f,m,box,w,h){
           Math.round(m.path[i].y*3.28084)+' FT';
         notes.text(label,x,y,color,true);
       }
-      if(m.id===2)notes.text(gateName(i),x,y,color,true,i>=3);
+      if(m.id===2||m.id===12)notes.text(gateName(i),x,y,color,true,i>=3);
       if(m.id===8)notes.text('PASS '+(i+1),x,y,color,true,i>=4);
       if(!baseTarget(m)&&(m.online||m.sandbox||m.id===3||m.id===5))notes.text(m.id===5?'DRONE':contactName(m),x,y,color,true);
       if(m.id===6)notes.text(['LOW','DISH','RIDGE','BAY','RELAY A','RELAY B','EXIT'][i],x,y,color,true,i>3);
@@ -469,7 +469,7 @@ export function drawMap(canvas,f,m,weather=''){
   const redHome=m.battle&&m.team==='red',objective=baseTarget(m);
   const markPoint=mapContact(m),target=markPoint||(redHome?carrier:field);
   const name=!markPoint?(redHome?'CARRIER':'RWY 36'):objective?objective:m.online||m.sandbox||m.id===3?contactName(m):
-    m.strike?(m.phase===3?'EXIT':m.phase===0?'GATE':m.strike.plan.label.toUpperCase()):m.id===2?gateName(m.index):m.id===8?'PASS '+(m.index+1):m.id===5?'DRONE':
+    m.strike?(m.phase===3?'EXIT':m.phase===0?'GATE':m.strike.plan.label.toUpperCase()):m.id===2||m.id===12?gateName(m.index):m.id===8?'PASS '+(m.index+1):m.id===5?'DRONE':
     m.id===6?(m.index===1?'DISH':'ROUTE'):m.id===7?'SHIP':'RWY 36';
   pilot.textContent='HDG '+headingText(f.heading)+'°  ·  '+Math.round(f.pos.y*FT).toLocaleString('en-US')+' FT';
   fix.textContent=name+'  '+brg(f.pos,target)+'  /  '+nautical(distance(f.pos,target));

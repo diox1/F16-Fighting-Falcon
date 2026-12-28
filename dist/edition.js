@@ -2,7 +2,7 @@
 // that would leave the player's browser hangs on `online`, which stays off
 // until the rooms run on our own server.
 export const edition={
-  name:'Fjordlight',version:'0.1',
+  name:'Fjordlight',slug:'fjordlight',games:'/games',version:'0.1',
   online:false,
   // The original recordings came without a source, so none ship. The effects
   // are ours (sound.js); radio voices and music/<name>.mp3 are still to come.

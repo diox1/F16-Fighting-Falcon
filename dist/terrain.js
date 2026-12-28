@@ -651,7 +651,10 @@ vec3 reflectedSky(float height){
   float path=max(0.,height)*.92;
   vec3 blue=vec3(.001,.016,.088)+vec3(.665,.828,1.17)*exp(-vec3(15.6,8.08,5.23)*path);
   vec3 sky=mix(zenith,haze,exp(-path*5.3));
-  return mix(sky,blue,(1.-storm)*(1.-.86*gold));
+  float night=gold*(1.-smoothstep(.3,.7,sunlight.g));
+  // The curtains overhead tint the water between the swells.
+  sky+=night*vec3(.010,.085,.048)*smoothstep(.03,.5,height)*(1.-.4*smoothstep(.6,1.,height));
+  return mix(sky,blue,(1.-storm)*(1.-.86*gold)*(1.-night));
 }
 vec4 glacialWater(vec3 p,vec3 view,vec3 mid,vec3 exposure,float range,vec4 river,
                   vec2 grain,vec2 grit,float patches){
