@@ -27,7 +27,7 @@ html=html.replace(/(<link rel="preload" href=")fjord\.bin(" as="fetch" crossorig
   (_,a,b)=>pieces['fjord.bin'].map(name=>a+name+b).join('\n'));
 // The lab hands out .json but no .webmanifest, and only to a signed-in reader.
 html=html.replace('<link rel="manifest" href="app.webmanifest">','<link rel="manifest" href="app.json" crossorigin="use-credentials">');
-html=html.replaceAll('href="./"','href="'+base+'"')
+html=html.replaceAll('href="./"','href="https://www.honestapps.io'+base+'"')
   .replace(/\b(href|src|srcset)="(?!https?:|data:|\/|#)([^"]+)"/g,(_,k,url)=>k+'="'+base+'/'+url+'"')
   .replace("import('./main.js')","import('"+base+"/main.js')");
 writeFileSync(join(out,'index.html'),html);
