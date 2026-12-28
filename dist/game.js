@@ -23,6 +23,7 @@ import {toggleFuelRoute,sampleFuel} from './fuel-guide.js';
 import {mobileQuality} from './mobile-quality.js';
 import {startupProfile} from './profile.js';
 import {flightAnalytics} from './flight-analytics.js';
+import {lanternCalls} from './nightlights.js';
 import {createImpactAudio} from './impact-audio.js';
 import {updateBattleHud} from './battle-hud.js';
 import {coastalContact} from './vessels.js';
@@ -333,7 +334,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     tape.clear();reel.reset();
     if(net)formation.update(f,m,0,play,toast);
     else tape.record(f,m,w,flash,true);
-    staged=!!id;render(0,center);
+    staged=!!id;lanternCalls(net?null:m,f.time);render(0,center);
     if(respawn)flights.respawn(f,m);
     else if(!id)flights.start(f,m,view,settings.location||0);
     if(!id){play('launch');resume()}
@@ -401,6 +402,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
       tape.record(f,m,w,flash);
       if(m.id)reel.collect(f,m);
     }
+    lanternCalls(net?null:m,f.time);
     render(dt,u);
     // A deliberate cut skips the recovery report. The multiplayer server
     // owns its own countdown and team spawn, and never takes this branch.
@@ -461,6 +463,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     },map:canvas=>drawMap(canvas,f,m,!net&&settings.weather===3?w.condition||'Variable':''),
     progress:()=>net||!m?.id?'':m.text||'',
     continueFlight(){
+      lanternCalls(null);
       settings.weather=missions[m.id].weather??settings.weather;
       m=sortie(0,settings);f.missionFuel=false;m.loadout=f.loadout;m.heard=true;m.weather=settings.weather;
       beginCombat(f,m);flights.start(f,m,view);

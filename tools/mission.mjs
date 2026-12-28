@@ -36,7 +36,8 @@ try{
   await p.wait("document.getElementById('menu').classList.contains('live')",30000);
   await press('#missions');await press('.sortie[data-id="'+id+'"]');await press('[data-go="launch"]');
   await p.wait("document.querySelector('#readyFlight button')",20000);await press('#readyFlight button');
-  await p.wait("window.flightQA",5000);
+  await p.wait("window.flightQA&&document.getElementById('shade').hidden",8000);
+  if(id===12)console.log('clearance on the straight line to each harbour (m):',await p.eval(`(()=>{const {f,m,ground}=flightQA();let a=f.pos;return m.path.map(b=>{let low=1e9;for(let i=0;i<=100;i++){const t=i/100;low=Math.min(low,a.y+(b.y-a.y)*t-Math.max(0,ground(a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t)))}a=b;return Math.round(low)}).join(', ')})()`));
   const held=new Set(),codes={ArrowUp:38,ArrowDown:40,ArrowLeft:37,ArrowRight:39,Shift:16};
   const hold=async(key,on)=>{
     if(on===held.has(key))return;
@@ -48,16 +49,28 @@ try{
   const steer=async(roll,pitch,burner)=>{
     if(!phone){
       await hold('ArrowRight',roll>.3);await hold('ArrowLeft',roll< -.3);
-      await hold('ArrowUp',pitch>.25);await hold('ArrowDown',pitch< -.25);await hold('Shift',burner);return;
+      await hold('ArrowDown',pitch>.25);await hold('ArrowUp',pitch< -.25);await hold('Shift',burner);return;
     }
-    const at={x:centre[0]+roll*centre[2]*.8,y:centre[1]-pitch*centre[2]*.8,id:1},points=burner?[at,{x:burn[0],y:burn[1],id:2}]:[at];
+    const at={x:centre[0]+roll*centre[2]*.8,y:centre[1]+pitch*centre[2]*.8,id:1},points=burner?[at,{x:burn[0],y:burn[1],id:2}]:[at];
     if(!thumb){await p.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:centre[0],y:centre[1],id:1}]});thumb=1}
     if(burner&&thumb<2){await p.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points});thumb=2}
     else await p.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:thumb===2?[at,{x:burn[0],y:burn[1],id:2}]:[at]});
   };
   const said=[],slow=[];let last='',shots=0,clip=false;
   for(;;){
-    const s=await p.eval(`(()=>{const {f,m}=flightQA(),v=a=>[a.x,a.y,a.z];return {pos:v(f.pos),fwd:v(f.forward),up:v(f.up),right:v(f.right),speed:f.speed,t:f.time,target:m.target&&v(m.target),index:m.index,done:m.done,fail:f.failure||f.crashed,text:m.text,worst:m.worst,
+    const s=await p.eval(`(()=>{const {f,m,ground}=flightQA(),v=a=>[a.x,a.y,a.z];
+      // Look where a person looks: is there a mountain in the way, and which way round it is shorter?
+      let bend=0;
+      if(m.target){
+        const want=Math.atan2(m.target.x-f.pos.x,-(m.target.z-f.pos.z)),far=Math.min(2600,Math.hypot(m.target.x-f.pos.x,m.target.z-f.pos.z));
+        let best=1e9;
+        for(let k=-9;k<=9;k++){
+          const a=want+k*.14;let cost=Math.abs(k);
+          for(let d=250;d<=far;d+=120)if(ground(f.pos.x+Math.sin(a)*d,f.pos.z-Math.cos(a)*d)>Math.max(f.pos.y,m.target.y)-110)cost+=14*(1-d/3200);
+          if(cost<best){best=cost;bend=k*.14}
+        }
+      }
+      return {bend,pos:v(f.pos),fwd:v(f.forward),up:v(f.up),right:v(f.right),speed:f.speed,t:f.time,target:m.target&&v(m.target),index:m.index,done:m.done,fail:f.failure||f.crashed,text:m.text,worst:m.worst,
       toast:document.getElementById('notice').textContent,over:!document.getElementById('shade').hidden}})()`);
     if(s.toast&&s.toast!==last){last=s.toast;said.push(s.t.toFixed(0)+' s: '+last)}
     if(s.done||s.fail||s.over){console.log(s.done?'done':'lost: '+s.fail,'after',s.t.toFixed(1),'s, harbour',s.index);break}
@@ -69,12 +82,12 @@ try{
         r.start(500);setTimeout(()=>r.stop(),15000)})()`);
     }
     const [dx,dy,dz]=s.target.map((v,i)=>v-s.pos[i]),flat=Math.hypot(dx,dz);
-    let turn=Math.atan2(dx,-dz)-Math.atan2(s.fwd[0],-s.fwd[2]);turn=Math.atan2(Math.sin(turn),Math.cos(turn));
+    let turn=Math.atan2(dx,-dz)+s.bend-Math.atan2(s.fwd[0],-s.fwd[2]);turn=Math.atan2(Math.sin(turn),Math.cos(turn));
     const bank=Math.atan2(-s.right[1],s.up[1]),climb=Math.asin(s.fwd[1]);
-    const lean=Math.max(-1.15,Math.min(1.15,turn*2.4)),rise=Math.max(-.22,Math.min(.25,Math.atan2(dy,Math.min(flat,2600))));
+    const lean=Math.max(-1.15,Math.min(1.15,turn*2.4)),high=flat>1900?Math.max(s.target[1],960)-s.pos[1]:dy,rise=Math.max(-.26,Math.min(.25,Math.atan2(high,Math.min(flat,1500))));
     const clampOne=v=>Math.max(-1,Math.min(1,v));
-    await steer(clampOne((lean-bank)*1.7),clampOne((rise-climb)*5+(1-Math.cos(bank))*1.5),s.t>5&&Math.abs(turn)<.35&&s.speed<290);
-    if(s.index===2&&!shots){shots=1;await p.shot(join(out,who+'-lantern.jpg'))}
+    await steer(clampOne((lean-bank)*1.7),clampOne((rise-climb)*5+(1-Math.cos(bank))*1.5),s.t>5&&s.t<13||Math.abs(turn)<.3&&s.speed<205);
+    if(s.index===3&&flat<4000&&!shots){shots=1;await p.shot(join(out,who+'-lantern.jpg'))}
     await sleep(45);
   }
   if(!phone)for(const key of [...held])await hold(key,false);

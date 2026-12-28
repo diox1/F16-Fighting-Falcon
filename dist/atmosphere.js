@@ -759,7 +759,7 @@ vec3 aurora(vec3 d){
     vec3 tone=mix(vec3(.07,1.,.50),vec3(.50,.22,.95),smoothstep(.22,.9,t));
     light+=tone*body*exp(-2.1*t)*smoothstep(0.,.10,t);
   }
-  return light*lift*.17;
+  return light*lift*.14;
 }
 vec3 nightSky(vec3 d){
   // Stars sit on a fixed grid over the dome, a few bright, most faint.

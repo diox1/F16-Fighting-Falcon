@@ -67,7 +67,7 @@ export const missions=[
     start:insert},
   ...strikeMissions,
   {name:'Lantern Run',call:'',icon:'moon',duration:'2–3 min',weather:5,brief:'Fly up the fjord by night and wake six harbours.',
-    story:'The storm took the power line and the northern lights drown out every radio above the ridges. Six harbours have lit their lamps and are waiting. Fly low past each one so they know the way is open.',
+    story:'The storm took the power line and the northern lights drown out every radio above the ridges. Six harbours have lit their lamps and are waiting. Fly low past each one and watch it light up.',
     order:'Six harbours are waiting. Follow the lights.',
     detail:'Fly within 0.36 NM of each amber diamond and within 400 ft of its altitude. The white marker previews the next bend. Stay under 3,600 ft or the northern lights cut the radio.',
     outcome:'All six harbours have answered. The whole fjord is awake.',
@@ -200,7 +200,7 @@ export function tick(f,m,dt,play,toast,ground){
     if(dist<NM*.36&&Math.abs(f.alt-m.target.y)*FT<=400){
       m.index++;
       if(m.index===m.path.length){m.done=true;return}
-      play('gate');toast(word+m.index+(id===12?' answers':' captured'));
+      play(id===12?'complete':'gate');toast(word+m.index+(id===12?' answers':' captured'));
       m.target=m.path[m.index];dist=f.pos.distanceTo(m.target);
     }
     const height=Math.round(m.target.y*FT/100)*100;

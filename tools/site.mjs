@@ -76,7 +76,7 @@ const swap={name:'served names',setup(b){
 if(process.env.QA){
   if(!process.env.OUT)throw Error('QA builds need their own OUT folder');
   const setup=swap.setup;
-  swap.setup=b=>{setup(b);b.onLoad({filter:/\/game\.js$/},({path})=>({contents:readFileSync(path,'utf8').replace('    attach(f,m,net?','    globalThis.flightQA=()=>({f,m});attach(f,m,net?')}))};
+  swap.setup=b=>{setup(b);b.onLoad({filter:/\/game\.js$/},({path})=>({contents:readFileSync(path,'utf8').replace('    attach(f,m,net?','    globalThis.flightQA=()=>({f,m,ground});attach(f,m,net?')}))};
 }
 const code=await build({...shared,entryPoints:[join(src,'main.js')],splitting:true,plugins:[swap]});
 const main=named(code,'dist/main.js'),game=named(code,'dist/game.js');

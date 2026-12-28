@@ -76,3 +76,22 @@ test('Lantern Run points follow the two rules the end screen states',async()=>{
   for(const bad of [0,-1,NaN,undefined])assert.equal(lanternPoints(bad),0);
   assert.equal(lanternPoints(100,9),5000);
 });
+
+test('villages wait in the dark, light up when their harbour answers, and stay lit elsewhere',async()=>{
+  const {lanternCalls}=await import('../dist/nightlights.js'),{sortie}=await import('../dist/missions.js');
+  const m=sortie(12);
+  assert.deepEqual(lanternCalls(m,1).map(c=>c.z),[-1,-1,-1,-1,-1,-1]);
+  m.index=1;lanternCalls(m,20);
+  assert.deepEqual(lanternCalls(m,23).map(c=>c.z),[3,-1,-1,-1,-1,-1]);
+  m.index=5;m.done=true;assert.ok(lanternCalls(m,60).every(c=>c.z>=0));
+  assert.equal(lanternCalls(sortie(2),1),null);
+  assert.ok(lanternCalls(sortie(12),0).every(c=>c.z===-1),'a restart begins in the dark');
+});
+
+test('each of the six harbours lies under its marker and has a shore with open water',async()=>{
+  const {harbours,shoreNear}=await import('../dist/nightlights.js'),{route}=await import('../dist/missions.js');
+  assert.deepEqual(harbours,route.map(([x,,z])=>[x,z]));
+  // A straight coast: land for x below zero, sea beyond it.
+  const shore=shoreNear(x=>-x*.1,[300,0]);
+  assert.ok(shore&&shore.x<0&&shore.sx>.9);
+});
