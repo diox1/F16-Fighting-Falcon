@@ -15,7 +15,7 @@ for(const side of [-1,1]){
   for(let i=1;i<=8;i++)drone.push([side*i*.896,.058*i,-.19+.61*i,.78]);
   drone.push([side*2.2,1.42,4.64,.68],[side*2.77,2.52,5.22,.57]);
 }
-falcon.push([0,1.22,4.78,.71],[0,2.3,5.35,.65],[0,3.24,5.91,.49]);
+for(const side of [-1,1])falcon.push([side*.76,.62,4.5,.62],[side*1.05,1.32,5.07,.6],[side*1.32,1.98,5.63,.49]);
 const here=position(),motion=position(),pair=position(),local=position(),closest=position();
 const x=position(1,0,0),rot=new Quaternion();
 // The distant target is enlarged for readability. In Glacier Pursuit the

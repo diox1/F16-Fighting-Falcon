@@ -1,0 +1,91 @@
+// Plays the Lantern Run from the menu to its end screen with real keys or a
+// real thumb, on a QA build:  QA=1 OUT=/tmp/fjqa node tools/site.mjs
+//   SITE=/tmp/fjqa node tools/mission.mjs desk|phone <folder>      CLIP=1: also 15 s of picture and sound
+import {createServer} from 'node:http';
+import {readFileSync,existsSync,writeFileSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
+import {homedir} from 'node:os';
+import {join,extname} from 'node:path';
+
+const {browser,sleep}=await import(pathToFileURL(process.env.QA_PAGE||join(homedir(),'Documents/GitHub/HonestApps/lib/gamekit/qa/page.mjs')));
+const [who='desk',out='/tmp']=process.argv.slice(2),phone=who==='phone',id=+(process.env.MISSION||12);
+const site=process.env.SITE+'/',base='/games/fjordlight';
+const types={'.js':'text/javascript','.html':'text/html; charset=utf-8','.css':'text/css','.json':'application/json','.svg':'image/svg+xml',
+  '.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2','.bin':'application/octet-stream','.txt':'text/plain','.mp3':'audio/mpeg'};
+const asked=new Map();
+const server=createServer((req,res)=>{
+  const path=req.url.split('?')[0],name=path===base?'index.html':path.startsWith(base+'/')?path.slice(base.length+1):'';
+  const file=join(site,name),ok=name&&!name.includes('..')&&existsSync(file)&&(name==='index.html'||/reader=1/.test(req.headers.cookie||''));
+  asked.set(req.method+' '+path+' '+(ok?200:404),1);
+  if(!ok)return res.writeHead(404).end();
+  res.writeHead(200,{'Content-Type':types[extname(name)],'Cache-Control':'private, no-store',...(name==='index.html'?{'Set-Cookie':'reader=1; Path=/games; HttpOnly'}:{}),
+    'Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob:; worker-src 'self' blob:"});
+  res.end(readFileSync(file));
+}).listen(0,'127.0.0.1');
+await new Promise(r=>server.once('listening',r));
+const b=await browser();
+const give=setTimeout(()=>{console.error('Gave up after 260 s');process.exit(1)},260000);
+const wiretap=`(()=>{const connect=AudioNode.prototype.connect;AudioNode.prototype.connect=function(to,...r){
+  if(to===this.context.destination){window.tap??=this.context.createMediaStreamDestination();connect.call(this,window.tap)}return connect.call(this,to,...r)}})()`;
+try{
+  const p=await b.open('http://127.0.0.1:'+server.address().port+base,{...(phone?{w:844,h:390,mobile:true,dpr:1}:{w:1280,h:720}),before:wiretap});
+  const press=async selector=>{
+    const at=await p.wait(`(()=>{const r=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.offsetParent)?.getBoundingClientRect();return r&&[r.x+r.width/2,r.y+r.height/2]})()`,15000);
+    await p.tap(...at);
+  };
+  await p.wait("document.getElementById('menu').classList.contains('live')",30000);
+  await press('#missions');await press('.sortie[data-id="'+id+'"]');await press('[data-go="launch"]');
+  await p.wait("document.querySelector('#readyFlight button')",20000);await press('#readyFlight button');
+  await p.wait("window.flightQA",5000);
+  const held=new Set(),codes={ArrowUp:38,ArrowDown:40,ArrowLeft:37,ArrowRight:39,Shift:16};
+  const hold=async(key,on)=>{
+    if(on===held.has(key))return;
+    on?held.add(key):held.delete(key);
+    await p.send('Input.dispatchKeyEvent',{type:on?'keyDown':'keyUp',key,code:key==='Shift'?'ShiftLeft':key,windowsVirtualKeyCode:codes[key]});
+  };
+  let thumb=false,centre,burn;
+  if(phone)[centre,burn]=await p.eval("['stick',null].map(id=>id?document.getElementById(id):document.querySelector('[data-act=burner]')).map(e=>{const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,r.width/2]})");
+  const steer=async(roll,pitch,burner)=>{
+    if(!phone){
+      await hold('ArrowRight',roll>.3);await hold('ArrowLeft',roll< -.3);
+      await hold('ArrowUp',pitch>.25);await hold('ArrowDown',pitch< -.25);await hold('Shift',burner);return;
+    }
+    const at={x:centre[0]+roll*centre[2]*.8,y:centre[1]-pitch*centre[2]*.8,id:1},points=burner?[at,{x:burn[0],y:burn[1],id:2}]:[at];
+    if(!thumb){await p.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:centre[0],y:centre[1],id:1}]});thumb=1}
+    if(burner&&thumb<2){await p.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points});thumb=2}
+    else await p.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:thumb===2?[at,{x:burn[0],y:burn[1],id:2}]:[at]});
+  };
+  const said=[],slow=[];let last='',shots=0,clip=false;
+  for(;;){
+    const s=await p.eval(`(()=>{const {f,m}=flightQA(),v=a=>[a.x,a.y,a.z];return {pos:v(f.pos),fwd:v(f.forward),up:v(f.up),right:v(f.right),speed:f.speed,t:f.time,target:m.target&&v(m.target),index:m.index,done:m.done,fail:f.failure||f.crashed,text:m.text,worst:m.worst,
+      toast:document.getElementById('notice').textContent,over:!document.getElementById('shade').hidden}})()`);
+    if(s.toast&&s.toast!==last){last=s.toast;said.push(s.t.toFixed(0)+' s: '+last)}
+    if(s.done||s.fail||s.over){console.log(s.done?'done':'lost: '+s.fail,'after',s.t.toFixed(1),'s, harbour',s.index);break}
+    if(process.env.CLIP&&!clip&&s.t>3){
+      clip=true;
+      await p.eval(`(()=>{const v=document.getElementById('world').captureStream(30);window.tap?.stream.getAudioTracks().forEach(t=>v.addTrack(t));
+        const r=new MediaRecorder(v,{mimeType:'video/webm;codecs=vp9,opus',videoBitsPerSecond:9e6,audioBitsPerSecond:160000}),parts=[];r.ondataavailable=e=>parts.push(e.data);
+        r.onstop=async()=>{const u=new Uint8Array(await new Blob(parts).arrayBuffer());let s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode(...u.subarray(i,i+32768));window.clipDone=btoa(s)};
+        r.start(500);setTimeout(()=>r.stop(),15000)})()`);
+    }
+    const [dx,dy,dz]=s.target.map((v,i)=>v-s.pos[i]),flat=Math.hypot(dx,dz);
+    let turn=Math.atan2(dx,-dz)-Math.atan2(s.fwd[0],-s.fwd[2]);turn=Math.atan2(Math.sin(turn),Math.cos(turn));
+    const bank=Math.atan2(-s.right[1],s.up[1]),climb=Math.asin(s.fwd[1]);
+    const lean=Math.max(-1.15,Math.min(1.15,turn*2.4)),rise=Math.max(-.22,Math.min(.25,Math.atan2(dy,Math.min(flat,2600))));
+    const clampOne=v=>Math.max(-1,Math.min(1,v));
+    await steer(clampOne((lean-bank)*1.7),clampOne((rise-climb)*5+(1-Math.cos(bank))*1.5),s.t>5&&Math.abs(turn)<.35&&s.speed<290);
+    if(s.index===2&&!shots){shots=1;await p.shot(join(out,who+'-lantern.jpg'))}
+    await sleep(45);
+  }
+  if(!phone)for(const key of [...held])await hold(key,false);
+  else if(thumb)await p.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await p.wait("!document.getElementById('shade').hidden",20000);await sleep(900);
+  await p.shot(join(out,who+'-end.jpg'));
+  console.log('end screen:',(await p.eval("document.getElementById('panel').innerText")).replace(/\s+/g,' ').slice(0,700));
+  console.log('messages:',said.join(' | '));
+  if(clip){
+    const data=await p.wait("window.clipDone",20000);writeFileSync(join(out,'clip.webm'),Buffer.from(data,'base64'));
+    console.log('clip',(data.length*.75/1e6).toFixed(1),'MB');
+  }
+  console.log('errors:',p.errors.join(' | ')||'none');
+}finally{clearTimeout(give);await b.close();server.close();server.closeAllConnections()}

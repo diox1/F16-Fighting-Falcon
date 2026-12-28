@@ -10,7 +10,7 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {basename,join} from 'node:path';
 
-const root=fileURLToPath(new URL('../',import.meta.url)),src=join(root,'dist'),out=join(root,'dist-site'),assets=join(out,'assets');
+const root=fileURLToPath(new URL('../',import.meta.url)),src=join(root,'dist'),out=process.env.OUT||join(root,'dist-site'),assets=join(out,'assets');
 const base='/games/fjordlight',limit=3_500_000,tmp=mkdtempSync(join(tmpdir(),'fjordlight-'));
 process.on('exit',()=>rmSync(tmp,{recursive:true,force:true}));
 rmSync(out,{recursive:true,force:true});
@@ -72,6 +72,12 @@ const swap={name:'served names',setup(b){
     return {contents:next};
   });
 }};
+// QA=1 (into another folder, never the real one) lets tools/mission.mjs see where the jet is.
+if(process.env.QA){
+  if(!process.env.OUT)throw Error('QA builds need their own OUT folder');
+  const setup=swap.setup;
+  swap.setup=b=>{setup(b);b.onLoad({filter:/\/game\.js$/},({path})=>({contents:readFileSync(path,'utf8').replace('    attach(f,m,net?','    globalThis.flightQA=()=>({f,m});attach(f,m,net?')}))};
+}
 const code=await build({...shared,entryPoints:[join(src,'main.js')],splitting:true,plugins:[swap]});
 const main=named(code,'dist/main.js'),game=named(code,'dist/game.js');
 // What a chunk needs before it can run, so the page can ask for all of it at once.

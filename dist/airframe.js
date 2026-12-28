@@ -431,7 +431,9 @@ function geometry(root) {
   let section;
   const releaseParts=[];
   function detachable(name){section=name}
-  let zOffset=0;
+  let zOffset=0,warp=null;
+  // Build something in its own simple frame and set it down elsewhere.
+  function bent(fn,draw){warp=fn;draw();warp=null}
   function stationOffset(value){zOffset=value}
   function grid(mat,color,n,m,fn,flip=false,wrap=false) {
     if(!all.has(root)) all.set(root,new Map());
@@ -439,7 +441,8 @@ function geometry(root) {
     if(!group.has(mat))group.set(mat,new Batch());
     const batch=group.get(mat),start=batch.p.length/3;
     const index=batch.tris.length;
-    batch.grid(n,m,fn,color,flip,wrap,zOffset);
+    const place=warp;
+    batch.grid(n,m,place?(u,v)=>{const [x,y,z,...rest]=fn(u,v);return [...place(x,y,z),...rest]}:fn,color,flip,wrap,zOffset);
     if(section){
       const spans=batch.release??=[];
       if(spans.at(-1)?.name===section&&spans.at(-1).end===index)spans.at(-1).end=batch.tris.length;
@@ -556,7 +559,7 @@ function geometry(root) {
     grid(mat,color,1,segs,(t,v)=>vertex(0,v,t*2-1,true),inverse);
     grid(mat,color,1,segs,(t,v)=>vertex(1,v,t*2-1,true),!inverse);
   }
-  return {grid,loft,ellipsoid,block,rod,turn,foil,build,part,within,stationOffset,detachable,releaseParts};
+  return {grid,loft,ellipsoid,block,rod,turn,foil,build,bent,part,within,stationOffset,detachable,releaseParts};
 }
 
 export function createJet(compact=false) {
@@ -568,7 +571,7 @@ export function createJet(compact=false) {
   };
   const group=new THREE.Group();
   group.name='Fjordlight jet';
-  const {grid,loft,ellipsoid,block,rod,turn,foil,build,part,within,stationOffset,detachable,releaseParts}=geometry(group);
+  const {grid,loft,ellipsoid,block,rod,turn,foil,build,bent,part,within,stationOffset,detachable,releaseParts}=geometry(group);
   const paintMat=(name,metalness,roughness,map=null,extra={})=>new THREE.MeshStandardMaterial({
     name,metalness,roughness,map,vertexColors:true,...extra
   });
@@ -838,28 +841,28 @@ export function createJet(compact=false) {
   // Raised splitter and the pronounced D-shaped chin intake. The lip curves
   // backwards at the lower surface and the duct recedes into the fuselage.
   const lip=[
-    [-4.005,.572,-.603,.186,.397,.794],
-    [-4.036,.598,-.603,.207,.418,.804],
-    [-4.04,.611,-.603,.221,.433,.799],
-    [-4.029,.631,-.603,.235,.447,.799],
-    [-4.007,.645,-.603,.251,.458,.785],
-    [-3.932,.657,-.596,.254,.472,.784],
-    [-3.73,.702,-.602,.275,.508,.777],
-    [-3.22,.742,-.574,.335,.549,.764],
-    [-2.39,.78,-.546,.4,.568,.751],
+    [-4.005,.572,-.603,.186,.397,.44],
+    [-4.036,.598,-.603,.207,.418,.44],
+    [-4.04,.611,-.603,.221,.433,.44],
+    [-4.029,.631,-.603,.235,.447,.44],
+    [-4.007,.645,-.603,.251,.458,.44],
+    [-3.932,.657,-.596,.254,.472,.44],
+    [-3.73,.702,-.602,.275,.508,.47],
+    [-3.22,.742,-.574,.335,.549,.53],
+    [-2.39,.78,-.546,.4,.568,.62],
     [-1.58,.791,-.461,.447,.615,.762],
     [-.53,.764,-.356,.504,.631,.818],
     [.77,.708,-.301,.542,.593,.883]
   ];
   const lipPoint=(row,t)=>{
     const a=(t-.5)*TAU,b=Math.cos(a),[z,w,y,u,d,r]=row;
-    const lower=pow(b,r),q=z+(.079-.135*lower)*clamp((-z-1.6)/2.4);
+    const lower=pow(b,r),q=z+(.10-.46*lower)*clamp((-z-1.6)/2.4);
     return [w*pow(Math.sin(a),r),y+(b>=0?u:d)*lower,q,(q+4.75)/5.69,1-t];
   };
   grid(casing,light,56,lip.length-1,(u,v)=>lipPoint(lip[Math.round(v*(lip.length-1))],u),false,true);
   const darkMat=paintMat('inlet duct',0,.98,null,{envMapIntensity:.083});
   for(const [i,c] of [0x50565a,0x293033,0x161a1e,0x111317].entries()){
-    const duct=[lip[0],[-3.93,.561,-.612,.164,.391,.79],[-3.793,.541,-.642,.16,.351,.835],[-3.552,.531,-.656,.165,.322,.87],[-3.307,.494,-.655,.164,.306,.87]];
+    const duct=[lip[0],[-3.93,.561,-.612,.164,.391,.45],[-3.793,.541,-.642,.16,.351,.5],[-3.552,.531,-.656,.165,.322,.6],[-3.307,.494,-.655,.164,.306,.87]];
     grid(darkMat,c,56,1,(u,v)=>lipPoint(duct[i+v],u),true,true);
   }
   ellipsoid(darkMat,0x101215,[0,-.672,-3.293],[.552,.322,.091],38,22);
@@ -2119,15 +2122,9 @@ export function createJet(compact=false) {
       }
       rod(steel,steelDark,[.935*s,-.035,5.284],[1.182*s,-.035,5.284],.061,.054,16);
     })]);
-    // Paired anhedral ventral fins and mounting plates.
-    foil(coat,0x89949d,[
-      [-1.394,2.89,2.909,s*.758,.009],[-1.335,2.812,3.175,s*.743,.016],
-      [-1.16,2.711,3.959,s*.691,.022],[-.58,2.383,3.96,s*.531,.042]
-    ],{vert:true});
-    block(coat,grey,[s*.537,-.584,2.345],[s*.562,-.59,4.048],.093,.087);
   }
 
-  // Distinctive F-16C fin foot and rear electronics fairing.
+  // Low dorsal spine with the rear electronics fairing.
   const spine=[
     [1.19,.032,.662,.018],[1.73,.069,.653,.114,.07,.8],[2.42,.09,.645,.237,.073,.82],
     [3.172,.149,.621,.395,.101,.69],[3.658,.161,.624,.481,.081,.544],
@@ -2135,6 +2132,8 @@ export function createJet(compact=false) {
     [5.833,.13,.704,.449,.091,.545],[5.945,.112,.746,.337,.061,.518],
     [5.961,.04,.749,.313,.045,.458]
   ];
+  // Without a tail on top the spine stays low and runs out between the two.
+  bent((x,y,z)=>[x*1.15,y<.62?y:.62+(y-.62)*.36,z],()=>{
   const finBase=loft(casing,0x919ea9,spine,{n:34,k:3,skin:true,attach:true});
   block(coat,shadow,[0,.894,5.948],[0,.894,5.965],.228,.399,.193,.364);
   for(const s of sides){
@@ -2153,17 +2152,22 @@ export function createJet(compact=false) {
   cylinder(steel,steelDark,0,.871,5.86,.115,.115,24);
   cylinder(coat,deep,0,.871,5.974,.085,.021,22);
   cylinder(steel,steelLight,0,.871,5.995,.049,.029,18);
+  });
   const vtail=[
     [1.067,3.182,5.759,0,.108],[1.177,3.334,5.885,0,.106],[1.369,3.546,5.987,0,.098],
     [2.535,4.838,6.452,0,.069],[3.108,5.509,6.904,0,.039],[3.245,5.69,6.987,0,.035]
   ];
   const rudderAt=h=>4.999+(h-1.177)*.662;
-  within(parts[4],()=>{
+  // Our outline: two tails, leaning out from the shoulders behind the wing.
+  const lean=22*PI/180,tall=.9,C=Math.cos(lean),S=Math.sin(lean);
+  const tailAt=q=>(x,y,z)=>[q*(.60+(y-1.067)*S*tall)+x*C,.24+(y-1.067)*C*tall-q*x*S,z-.28];
+  for(const q of sides)within(parts[4],()=>bent(tailAt(q),()=>{
     foil(fin,0xa1abb4,vtail.slice(0,2),{vert:true,m:24});
     foil(fin,0xa1abb4,vtail.slice(1,5),{vert:true,rear:h=>rudderAt(h)-.007,m:22,
       surface:(s,start,stride)=>{
-        site(14,s,parts[4],fin,start+stride+6,stride,7,1,new V(s,0,0),.029,'vertical tail');
-        site(16,s,parts[4],fin,start+2*stride+11,stride,8,1,new V(s,0,0),.021,'vertical tail');
+        if(s!==q)return;
+        site(14,s,parts[4],fin,start+stride+6,stride,7,1,new V(s*C,-S,0),.029,'vertical tail');
+        site(16,s,parts[4],fin,start+2*stride+11,stride,8,1,new V(s*C,-S,0),.021,'vertical tail');
       }});
     foil(fin,0xa1abb4,vtail.slice(4),{vert:true,m:22});
     for(const s of sides){
@@ -2178,14 +2182,14 @@ export function createJet(compact=false) {
     cylinder(steel,steelDark,0,3.216,7.038,.048,.052);
     cylinder(coat,0x9e3035,0,3.216,7.079,.037,.019);
     cylinder(steel,steelLight,0,3.111,6.893,.039,.182);
-  });
-  const rudder=part('rudder',[0,1.177,rudderAt(1.177)],()=>{
+  }));
+  const rudders=sides.map(q=>part('rudder',tailAt(q)(0,1.177,rudderAt(1.177)),()=>bent(tailAt(q),()=>{
     foil(fin,0xa1acb9,vtail.slice(1,5),{vert:true,front:h=>rudderAt(h)+.008,m:12});
     for(const [h,z] of [[1.387,5.994],[2.03,6.245],[2.624,6.519]]){
       rod(steel,steelDark,[0,h,z-.032],[0,h,z+.155],.007,.005,7);
     }
-  });
-  const rudderAxis=new V(0,1,.662).normalize();
+  })));
+  const rudderAxes=sides.map(q=>new V(q*S*tall,C*tall,.662).normalize());
   block(coat,shadow,[0,.705,1.065],[0,.702,1.268],.052,.021,.042,.023);
   block(coat,light,[0,.654,1.116],[0,1.034,1.368],.024,.147,.013,.081);
   block(coat,grey,[0,-.94,.884],[0,-1.19,1.01],.018,.118,.018,.094);
@@ -2925,7 +2929,7 @@ export function createJet(compact=false) {
   }
   const halo=flare(0,yNozzle,6.477,0xff8039,3.4);
   const core=flare(0,yNozzle,6.33,0xffab65,1.39);
-  const beacon=flare(0,3.216,7.109,0xff3015,.405);
+  const beacon=flare(...tailAt(1)(0,3.216,7.109),0xff3015,.405);
   for(const {side,p,normal,color} of navLights){
     const glow=flare(...p,color,.327);
     glow.name=side<0?'Port navigation light':'Starboard navigation light';
@@ -2943,7 +2947,7 @@ export function createJet(compact=false) {
 
   for(const lamp of lamps)noseGear.attach(lamp);
   for(const [dest,unit] of breaks)dest.attach(unit);
-  parts[4].attach(rudder);parts[4].attach(beacon);
+  for(const rudder of rudders)parts[4].attach(rudder);parts[4].attach(beacon);
   let clock=0,rollSpeed=0;
   const ease=x=>clamp(x)**2*(3-2*clamp(x));
   const glance=(t,inward,hold,outward)=>ease(t/inward)-ease((t-inward-hold)/outward);
@@ -2981,7 +2985,7 @@ export function createJet(compact=false) {
     }
     for(const [s,flap,axis] of flaps)flap.setRotationFromAxisAngle(axis,clamp(droop-s*roll*.357*rate,-.401,.418));
     for(const [s,stab] of tails)stab.rotation.x=clamp(-.034-pitch*.313*rate-s*roll*.156*rate-.032*gear,-.424,.39);
-    rudder.setRotationFromAxisAngle(rudderAxis,.465*yaw*rate);
+    rudders.forEach((rudder,i)=>rudder.setRotationFromAxisAngle(rudderAxes[i],.465*yaw*rate));
     for(const [side,leaf] of brakes)leaf.rotation.x=-side*brake*(1.046-(grounded?0:.296*gear));
     // Open the doors first, then rotate the struts. The nose retracts
     // aft with a quarter turn, the main pair fold inwards and forwards.
