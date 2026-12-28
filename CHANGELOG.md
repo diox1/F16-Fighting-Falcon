@@ -3,8 +3,13 @@
 ## 0.1.0 · Alpha
 
 - First Fjordlight build: own name, logo and a night-dark jet with thin warm lines. No insignia, codes or serial numbers.
+- FLY puts you in the air at once, on Easy, with the sun to the side. Phones are offered tilt steering once.
+- Lantern Run: a night mission through the fjord under northern lights, with lit villages, the moon on the water, points and an online list.
+- The jet has its own outline: two canted tails, a raked intake, a low spine.
+- Every sound is our own recording: engine, afterburner, wind, flares, missiles, warnings, gear.
+- A new pause menu, a Games button and a download of 12 MB instead of 18.
 - Solo flight only. Nothing leaves your browser: no analytics, no rooms, no update checks.
-- The original music and recordings are out until our own are in. The credits hold the full licence.
+- The original music and recordings are out; there is no music yet. The credits hold the full licence.
 
 # Original release notes, up to the version this edition is built on
 

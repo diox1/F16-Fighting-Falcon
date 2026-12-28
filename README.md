@@ -8,8 +8,9 @@ What is different here:
 
 - Name, logo, icons and paint are ours. The jet carries no national insignia, codes or serial numbers.
 - `dist/edition.js` switches everything off that needs a server: rooms, presence, update checks, feedback, the admin link. Analytics is removed.
-- The original music and sound recordings are removed because their origin is not documented. What you hear is synthesized in the browser until our own files are in.
-- `npm run build:site` makes `dist-site/` for our own address and stops at any foreign address.
+- The original music and sound recordings are removed because their origin is not documented. Every sound is our own (`tools/sfx/sources.json`, cut by `tools/sfx/make.sh`); there is no music yet.
+- `Lantern Run` (mission 12) and its weather `Northern lights` are ours. Shaders read night from the dim light under a golden sky, so there is no extra switch.
+- `npm run build:site` makes `dist-site/` for our own address and stops at any foreign address. `node tools/fly.mjs desk|phone|tall <folder>` flies that build once; `tools/mission.mjs` plays a whole mission.
 
 ![A dark jet with thin warm lines over a fjord](dist/share.jpg)
 
