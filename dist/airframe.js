@@ -1,6 +1,6 @@
 import {canopy,station} from './canopy.js';
 /*
- * F-16C. All dimensions in metres, local nose along -Z.
+ * The jet. All dimensions in metres, local nose along -Z.
  * The lofts and foils are built at load, then batched by material and hinge.
  * Surface paint and markings are drawn in the airframe's own coordinates.
  */
@@ -27,6 +27,7 @@ function noise(seed) {
   return () => ((seed = Math.imul(seed,1664525)+1013904223|0) >>> 0)/4294967296;
 }
 
+const coatColor='#4a5673',emberColor='#ffae5e';
 function canvasPaint(w,h,left,top,width,height,draw) {
   const canvas=document.createElement('canvas');
   canvas.width=w; canvas.height=h;
@@ -70,18 +71,14 @@ function canvasPaint(w,h,left,top,width,height,draw) {
     ctx.font='900 100px Arial, sans-serif';ctx.textBaseline='middle';ctx.textAlign='center';ctx.fillStyle=c;
     ctx.fillText(str,0,0,Math.min(99999,width*100/h));ctx.restore();
   };
-  const roundel=(x,y,r,angle=0) => {
-    ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(r,r);
-    ctx.fillStyle='#414851';ctx.fillRect(-1.93,-.41,3.86,.82);
-    circle(0,0,1,'#414851');
-    for (const s of sides){
-      ctx.fillStyle='#dee1e3';ctx.fillRect(s*1.03,-.29,s*.78,.58);
-      ctx.fillStyle='#535964';ctx.fillRect(s*1.03,-.09,s*.78,.18);
-    }
-    patch(Array.from({length:10},(_,i)=>[Math.sin(i*PI/5)*(i%2?.335:.87),-Math.cos(i*PI/5)*(i%2?.335:.87)]),'#dee1e3');
-    ctx.restore();
+  // Our coat: night blue over every panel and seam, then thin warm lines.
+  // The skin shader lets those lines glow a little by themselves.
+  const night=(...lines)=>{
+    ctx.save();ctx.globalCompositeOperation='multiply';ctx.fillStyle=coatColor;
+    ctx.fillRect(left,top,width,height);ctx.restore();
+    for(const [p,size=.03] of lines)line(p,emberColor,size);
   };
-  draw({ctx,line,patch,circle,seam,panel,label,roundel,random});
+  draw({ctx,line,patch,circle,seam,panel,label,night,random});
   ctx.restore();
 
   // Worn paint, with fine-scale grain underneath broader oxide streaks.
@@ -104,9 +101,9 @@ function canvasPaint(w,h,left,top,width,height,draw) {
 // Under a grazing sun, reflected radiance from smooth grey paint can exceed
 // the diffuse contribution by orders of magnitude. Roll off just the narrow
 // specular lobe. Under normal incidence the paint still uses standard PBR.
-function enamel(material) {
+function enamel(material,lit=false) {
   const mapped=!!material.map;
-  material.customProgramCacheKey=()=>mapped?'weathered skin':'weathered hardware';
+  material.customProgramCacheKey=()=>lit?'night skin':mapped?'weathered skin':'weathered hardware';
   material.onBeforeCompile=shader=>{
     shader.fragmentShader=shader.fragmentShader
       .replace('#include <roughnessmap_fragment>',`
@@ -127,6 +124,7 @@ function enamel(material) {
         #endif
       `)
       .replace('#include <opaque_fragment>',`
+        ${lit?'totalEmissiveRadiance+=vec3(1.,.43,.13)*.5*smoothstep(.12,.45,sampledDiffuseColor.r-sampledDiffuseColor.b);':''}
         float luminanceDirect=dot(reflectedLight.directSpecular,vec3(.2126,.7152,.0722));
         vec3 enamelSpec=reflectedLight.directSpecular*varnish/(1.+.712*luminanceDirect);
         outgoingLight=totalDiffuse*mix(.944,varnish,.41)+enamelSpec+reflectedLight.indirectSpecular+totalEmissiveRadiance;
@@ -187,7 +185,7 @@ const reflectedLandscape=`
 `;
 
 function wingPaint(paint) {
-  return paint(1792,1792,-5.35,-3.5,10.7,10.7,({ctx,line,patch,circle,seam,panel,label,roundel,random})=>{
+  return paint(1792,1792,-5.35,-3.5,10.7,10.7,({ctx,line,patch,circle,seam,panel,label,night,random})=>{
     for(const s of sides) {
       ctx.save();ctx.scale(s,1);
       // Leading edge flaps and chordwise breaks
@@ -272,12 +270,15 @@ function wingPaint(paint) {
       for(let j=0;j<4;j++) label('NO STEP',s*(1.96+.56*j),edge(1.96+.56*j)+.3,.056,'#596068',.207,s*.696);
       label('NO STEP',s*1.542,5.847,.052,'#606972',.23);
     }
-    roundel(-2.697,1.246,.334);
+    night(...sides.flatMap(s=>[
+      [[[1.42,-.93],[2.74,.02],[4.62,1.34]]],[[[1.5,1.86],[3.7,2.23]],.022],
+      [[[4.5,1.42],[4.5,2.3]],.022],[[[1.3,4.42],[2.82,5.74]]]
+    ].map(([p,...size])=>[p.map(([x,z])=>[s*x,z]),...size])));
   });
 }
 
 function bodyPaint(paint) {
-  return paint(2560,768,-8.5,-PI,15.5,TAU,({ctx,line,seam,panel,label,circle,roundel,patch,random})=>{
+  return paint(2560,768,-8.5,-PI,15.5,TAU,({ctx,line,seam,panel,label,circle,night,patch,random})=>{
     // Two-tone grey demarcation with a curved shoulder aft of the cockpit.
     patch([[-3.44,0],[-3.31,-.5],[-2.62,-1.21],[-2.44,-1.56],[3.7,-1.76],[5.85,-2.06],[6.38,-1.7],[6.38,1.7],[5.85,2.06],[3.7,1.76],[-2.44,1.56],[-2.62,1.21],[-3.31,.5]],'#b0b7c1');
     for (const z of [-6.36,-6.18,-5.74,-5.17,-4.61,-3.81,-3.04,-2.3,-1.91,-1.76,-1.27,-.31,.33,.99,1.68,2.28,2.75,3.24,3.36,4.25,4.97,5.23])seam([[z,-PI],[z,PI]],false,true);
@@ -335,15 +336,12 @@ function bodyPaint(paint) {
       patch([[-3.96,1.18],[-3.75,1.18],[-3.86,.89]],'#f7f7f3');
       const arrow=[[-4.793,.978],[-4.451,.978],[-4.451,.915],[-4.278,1.053],[-4.451,1.188],[-4.451,1.121],[-4.793,1.121]];
       patch(arrow,'rgba(216,184,114,.41)');line(arrow,'#45494c',.012,true);
-      // Keep the full insignia upright above the gun blister on both cheeks.
-      ctx.save();ctx.translate(-2.485,.944);ctx.scale(.835,1.477);roundel(0,0,.177);ctx.restore();
       for(let j=0;j<130;j++){
         let u=-2.4+random()*8, v=random()*3;
         line([[u,v],[u+.34*random(),v]],'rgba(16,22,30,.094)',.05*random());
       }
       ctx.restore();
       ctx.save();ctx.translate(-5.94,s*1.32);ctx.scale(-s,s);
-      label('0837',-s*.151,-.097,.215,'#40474e',.22);
       label('RESCUE',-s*1.321,-.273,.076,'#343738',.28);
       label('WARNING',-s*.854,-.232,.032,'#404142',.174);
       label('CANOPY',-s*2.454,.043,.038,'#404142',.166);
@@ -360,47 +358,31 @@ function bodyPaint(paint) {
     const shadow=ctx.createLinearGradient(0,-.87,0,.87);
     shadow.addColorStop(0,'rgba(0,4,16,0)');shadow.addColorStop(.5,'rgba(0,4,16,.46)');shadow.addColorStop(1,'rgba(0,4,16,0)');
     ctx.fillStyle=shadow;ctx.fillRect(1.21,-.87,4.4,1.74);
+    night(...sides.flatMap(s=>[
+      [[[-7.7,s*1.3],[-3.11,s*1.3],[-2.1,s*1.41],[2.11,s*1.46],[5.5,s*1.35]],.026],
+      [[[-2.3,s*1.62],[1.6,s*1.66]],.014]
+    ]));
   });
 }
 
 function tailPaint(paint) {
-  return paint(2048,768,3,-3.45,9,3.375,({ctx,line,seam,panel,patch,circle,label})=>{
+  return paint(2048,768,3,-3.45,9,3.375,({ctx,line,seam,panel,night})=>{
     for(const side of sides){
       ctx.save();if(side>0)ctx.translate(4.5,0);
       for(const y of [1.17,1.37,1.59,2.14,2.56,2.86,3.04,3.11]) seam([[3,-y],[7.4,-y]],false,true);
       for(const x of [3.04,3.24,3.57,4.58,4.793,5.36])seam([[x,-1.032],[x+2.171,-3.2]],false,true);
       line([[4.958,-1.107],[6.283,-3.117],[6.921,-3.117]],'#343c46',.024);
-      // The canton faces the leading edge on both sides of the fin.
-      // Place the patch between the upper stiffener and the tail code.
-      ctx.save();ctx.translate(5.405,-2.791);
-      const h=.225,w=1.9*h;
-      ctx.fillStyle='#e6e2d9';ctx.fillRect(0,0,w,h);
-      ctx.fillStyle='#a52c37';
-      for(let i=0;i<13;i+=2)ctx.fillRect(0,h*i/13,w,h/13);
-      ctx.fillStyle='#213b61';ctx.fillRect(0,0,.4*w,h*7/13);
-      for(let j=0;j<9;j++)for(let i=0;i<6-(j%2);i++){
-        const x=.4*w*(1+2*i+j%2)/12,y=h*(j+1)*7/130;
-        patch(Array.from({length:10},(_,k)=>[x+Math.sin(k*PI/5)*(k%2?.003:.007),y-Math.cos(k*PI/5)*(k%2?.003:.007)]),'#f4f3e9');
-      }
-      ctx.restore();
-      function marking(x,y,size,str,w){
-        ctx.save();ctx.translate(x,y);if(side>0)ctx.scale(-1,1);
-        label(str,0,0,size,'#2d343a',w);ctx.restore();
-      }
-      marking(5.211,-2.235,.637,'AZ',.704);
-      const left=side<0?4.239:5.131;
-      marking(left,-1.824,.152,'AF',.213);
-      marking(left,-1.666,.164,'88',.214);
-      marking(4.703-side*.113,-1.733,.424,'0037',.72);
-      marking(4.589,-1.335,.092,'F-16 FIGHTING FALCON',.969);
-      circle(3.889,-1.325,.153,'#414a53');circle(3.889,-1.325,.139,'#c8d2d3');circle(3.889,-1.325,.127,'#435263');
-      patch([[3.969,-1.43],[3.796,-1.291],[3.876,-1.299],[3.818,-1.2],[3.97,-1.345],[3.914,-1.34]],'#d8a65e');
       for(let i=0;i<4;i++)panel(5.317+.265*i,-1.636-.375*i,.157,.09);
       const base=ctx.createLinearGradient(0,-1.052,0,-1.611);
       base.addColorStop(0,'rgba(10,20,31,.47)');base.addColorStop(1,'rgba(10,20,31,0)');
       ctx.fillStyle=base;ctx.fillRect(3,-1.65,4,.84);
       ctx.restore();
     }
+    // Three rising strokes, the lights over the fjord, instead of any code.
+    night(...[0,4.5].flatMap(x=>[
+      [[[3.42,-1.12],[5.4,-3.1]]],
+      ...[0,1,2].map(i=>[[[4.86+.2*i,-1.72],[5.36+.2*i,-2.22-.13*i]],.05-.011*i])
+    ].map(([p,...size])=>[p.map(([a,b])=>[a+x,b]),...size])));
   });
 }
 // Shared-vertex parametric mesh builder. Each batch becomes a single draw call.
@@ -585,7 +567,7 @@ export function createJet(compact=false) {
     return canvasPaint(w*scale,h*scale,...drawing);
   };
   const group=new THREE.Group();
-  group.name='F-16 Fighting Falcon 0837';
+  group.name='Fjordlight jet';
   const {grid,loft,ellipsoid,block,rod,turn,foil,build,part,within,stationOffset,detachable,releaseParts}=geometry(group);
   const paintMat=(name,metalness,roughness,map=null,extra={})=>new THREE.MeshStandardMaterial({
     name,metalness,roughness,map,vertexColors:true,...extra
@@ -596,7 +578,7 @@ export function createJet(compact=false) {
   const body=paintMat('skin',.31,.49,bodyPaint(paint));
   const wing=paintMat('lifting surfaces',.31,.48,wingPaint(paint));
   const fin=paintMat('fin',.21,.53,tailPaint(paint));
-  for(const skin of [body,wing,fin]){skin.bumpMap=skin.map;skin.bumpScale=.0024;enamel(skin)}
+  for(const skin of [body,wing,fin]){skin.bumpMap=skin.map;skin.bumpScale=.0062;enamel(skin,true)}
   const glass=paintMat('canopy coating',.58,.094,null,{transparent:true,opacity:.24,depthWrite:false,envMapIntensity:1.6});
   const visor=paintMat('mirrored polycarbonate visor',.61,.107,null,{envMapIntensity:1.27});
   // Specular response comes from the environment and directional lighting.
@@ -1071,7 +1053,6 @@ export function createJet(compact=false) {
       }
       ctx.restore();
     }
-    label('F-16',106,220,28,'#555f60',67,.12);
   });
   const shellFinish=paintMat('helmet composite',.27,.342,flightHelmet,{bumpMap:flightHelmet,bumpScale:.00007});
   const helmet=paintMat('helmet enamel',.13,.29);
@@ -1147,8 +1128,8 @@ export function createJet(compact=false) {
       ctx.fillStyle='#151c1e';ctx.fillRect(768,y,512,256);
       label(j?'FWD    ICP     NORM':'EJECTION  SEAT',1024,y+34,43,j?white:'#cdac58',455);
       label(j?'1     2     3     4     5     6':'WARNING   •   KEEP CLEAR',1024,y+98,32,white,454);
-      label(j?'A-A     A-G     LIST     ENTR':'SEAT  SERIAL    837   A',1024,y+159,27,j?green:white,446);
-      label(j?'UHF    VHF      IFF    D/L':'MFG    03 - 88    USA',1024,y+211,24,white,429);
+      label(j?'A-A     A-G     LIST     ENTR':'SEAT     CHECKED     A',1024,y+159,27,j?green:white,446);
+      label(j?'UHF    VHF      IFF    D/L':'ROCKET   MOTOR   LIVE',1024,y+211,24,white,429);
     }
     for(let k=0;k<2;k++){
       const y=220*k;
@@ -1314,13 +1295,10 @@ export function createJet(compact=false) {
     patch([[-.641,.15],[-.46,-.083],[-.251,.032],[.044,-.224],[.162,-.068],[.264,-.149],[.596,.142],[.113,.514]],'#617677');
     patch([[.349,-.557],[-.467,.093],[-.056,.073],[-.31,.531],[.459,-.157],[.095,-.096]],'#d9ad54');
     for(let j=0;j<12;j++)circle(.821*Math.cos(j*PI/6),.821*Math.sin(j*PI/6),.033,'#bdaf91');
-    label('F-16',0,-.488,.226,'#ded5b2',.688);
-    label('FW',.299,.278,.18,'#e5dfc1',.253);
-    for(let j=0;j<13;j++){
-      ctx.fillStyle=j%2?'#c2b6a3':'#773936';ctx.fillRect(1.086,-.885+j*.134,1.82,.135);
-    }
-    ctx.fillStyle='#233949';ctx.fillRect(1.086,-.885,.811,.936);
-    for(let i=0;i<9;i++)for(let j=0;j<6-i%2;j++)circle(1.15+j*.134+(i%2)*.067,-.836+i*.103,.028,'#c8c6b0');
+    label('FJORD',0,-.488,.2,'#ded5b2',.688);
+    label('FL',.299,.278,.18,'#e5dfc1',.253);
+    ctx.fillStyle='#17202f';ctx.fillRect(1.086,-.885,1.82,1.742);
+    for(let j=0;j<3;j++)line([[1.3+.36*j,.55],[1.75+.36*j,-.5-.12*j]],'#d98f4c',.11-.02*j);
     line([[1.055,-.913],[2.943,-.913],[2.943,.896],[1.055,.896],[1.055,-.913]],'#928564',.021);
   });
   const badge=paintMat('embroidered insignia',.014,.89,badgeAtlas,{side:THREE.DoubleSide});
@@ -2227,7 +2205,7 @@ export function createJet(compact=false) {
       if(sign>0)ctx.translate(-2.94,0);
       const x=sign<0?.823:1.967;
       patch([[x-.064,-.037],[x+.088,-.037],[x+.088,.024],[x-.064,.024]],'#b8bbb7');
-      label('CATM   0837',x+.014,-.021,.019,'#4d5757',.137);
+      label('CATM',x+.014,-.021,.019,'#4d5757',.137);
       label('CAPTIVE TRAINING',x+.014,-.001,.011,'#5f6461',.134);
       for(let j=0;j<3;j++)line([[x-.057,.01+.0045*j],[x+.063,.01+.0045*j]],'#78817e',.0013);
       for(const a of [.244,1.534,2.172,2.643]){
@@ -2596,7 +2574,7 @@ export function createJet(compact=false) {
       });
     }
     arcText('AIRCRAFT',0,.784);arcText('TUBELESS',PI,.784);
-    arcText('NYLON',PI*.5,.783);arcText('F-16 0837',-PI*.5,.783);
+    arcText('NYLON',PI*.5,.783);arcText('FJORDLIGHT',-PI*.5,.783);
     for(const r of [.9,.872,.695,.676,.652,.631]){
       ctx.lineWidth=.006;ctx.strokeStyle='#303336';ctx.beginPath();ctx.arc(0,0,r,0,TAU);ctx.stroke();
     }

@@ -39,7 +39,7 @@ export const missions=[
     story:'The rescue crews are safe. The last flight of the day is yours. Bring the jet back to North Coast and stop before the runway ends.',
     order:'Cleared to land. Runway three six.',
     detail:'You start 420 m west of the centerline, gear down. Turn gently right, then straighten onto heading 360°. Hold 145–175 knots. Ease the nose up just before touchdown, then brake to a stop.',
-    outcome:'Falcon One is home. Operation Northstar is complete.',
+    outcome:'Ember One is home. Operation Northstar is complete.',
     start:{pos:[1580,382,7900],pitch:-3,speed:84,throttle:.272,gear:1}},
   {name:'Glacier Pursuit',call:'',icon:'target',duration:'2–4 min',brief:'Hunt the relay drone before it escapes the glacier.',
     story:'An unmanned relay is broadcasting the rescue route. Its boost system can outrun you, but the drone has to spend energy to dodge a missile. Force it to turn and catch it as it tires.',

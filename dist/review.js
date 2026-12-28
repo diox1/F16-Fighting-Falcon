@@ -92,7 +92,7 @@ export function flightReview(tape,graphics,sound){
     // Read the freshly rendered drawing buffer synchronously. No need to
     // enable preserveDrawingBuffer on every frame of every flight.
     stop();draw();
-    const title='F-16-Fighting-Falcon-'+now.toFixed(2)+'s-'+$('angleName').textContent+'.png';
+    const title='Fjordlight-'+now.toFixed(2)+'s-'+$('angleName').textContent+'.png';
     frame.toBlob(blob=>{
       if(!blob){setText('dragHint','Photo unavailable');return}
       const a=document.createElement('a');

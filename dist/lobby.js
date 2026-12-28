@@ -11,7 +11,7 @@ const modes={coop:'Co-op vs AI',teams:'Red vs Blue'};
 const modeLabel=r=>r.mode==='coop'?modes.coop+' · '+difficultyNames[difficultyTier(r.difficulty)]:modes[r.mode];
 const vacant=r=>r.phase==='lobby'&&r.count===0;
 const button=(action,label,primary=false)=>'<button type="button" data-mp="'+action+'" class="'+(primary?'mpPrimary':'')+'">'+label+'</button>';
-const pilotKey='falcon-callsign';
+const pilotKey='fjordlight-callsign';
 const moderation='<small>Moderators can review chat, pilot names, IP addresses and browser details.</small>';
 const radio=(text,id,checked)=>'<label class="mpCheck"><input id="'+id+'" type="checkbox" '+(checked?'checked':'')+'>'+text+'</label>';
 function input(label,id,value,limit,extra=''){

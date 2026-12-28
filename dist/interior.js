@@ -644,7 +644,7 @@ function ejectionSeat(b){
       box([s*118,137,-87],48,59,7,web,'seat',2);
       label([s*162,348,-85.27],23,52,({rect,text,w,h})=>{
         rect(0,0,w,h,'#ece3ce');
-        text('ACES II',14,6,5,'#222629');
+        text('EJECT II',14,6,5,'#222629');
         for(let i=0;i<9;i++)rect(5,13+i*3.7,16+3*sin(i*4),1.2,'#262a2b');
       },[0,Math.PI,0]);
       box([s*169,254,-91],38,22,5,0xae9b46,'paint',1.5);
@@ -807,7 +807,7 @@ function vest(b){
       box([0,51.4,-3],52,4.8,14,0x30382e,'seat',1.9);
       b.label([0,54,-3],47,10,({w,h,text,rect})=>{
         rect(0,0,w,h,'#31392f');
-        text(s<0?'OXYGEN':'FALCON 01',w/2,h/2,5.8,'#c3c6a9',700);
+        text(s<0?'OXYGEN':'EMBER 01',w/2,h/2,5.8,'#c3c6a9',700);
       },[-half,0,0],1.5);
       for(const k of [-1,1])cyl([k*35,50,-3],3.85,3.6,0x65695b,'steel',null,11);
     });

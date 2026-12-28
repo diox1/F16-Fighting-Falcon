@@ -1,0 +1,9 @@
+/* What our edition adds to the original style sheets. */
+#multiplayer[hidden],#feedback[hidden]{display:none!important}
+#creditLine{background:none;border:0;padding:6px 0;color:#fff;opacity:.72;font:500 12px/1.3 Barlow,sans-serif;text-align:left;cursor:pointer;text-shadow:0 1px 3px #000a}
+#creditLine:hover{opacity:1;text-decoration:underline}
+#credits{font:600 13px/1 Barlow,sans-serif}
+.credits{max-width:70ch;line-height:1.5}
+.credits a{color:#ffbd78}
+.credits pre{white-space:pre-wrap;font:400 12px/1.5 'IBM Plex Mono',monospace;opacity:.8;max-height:34vh;overflow:auto}
+.credits ul{padding-left:1.1em}

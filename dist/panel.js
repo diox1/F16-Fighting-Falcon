@@ -527,7 +527,7 @@ function screens(a,f,m){
 
 export function createPanel(){
   const group=new T.Group(),deck=new T.Group();
-  group.name='F-16C front instrument panel';group.scale.setScalar(.001);
+  group.name='front instrument panel';group.scale.setScalar(.001);
   deck.position.z=-737;deck.rotation.x=-.19;group.add(deck);
   const a=workshop(deck),h=hardware(a);
   structure(a,h);optics(a,h);keypad(a,h);displays(a,h);

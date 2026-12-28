@@ -2,8 +2,9 @@
 // Decoding is deferred until the user enables audio. An unavailable asset doesn't stop flight.
 const clip = value => Math.min(1, Math.max(0, value));
 import {flightResource} from './assets.js';
+import {edition} from './edition.js';
 import {ignitionSeconds,burnoutSeconds} from './rescue-limits.js';
-const recording = key => flightResource('sfx/' + key + '.mp3')
+const recording = key => !edition.recordings.includes(key) ? Promise.resolve(null) : flightResource('sfx/' + key + '.mp3')
   .then(response => response.ok ? response.arrayBuffer() : null).catch(() => null);
 // Start and duration in the controller recording, in seconds.
 const transmissions = {
@@ -181,7 +182,7 @@ export function createSound() {
   let lastTouch = -10, buckle = -10;
   let wreck;
   let scoreName, scoreLevel=0, playing=null, pending=null;
-  const cues={lobby:'First-Light',flight:'Slipstream'};
+  const cues=edition.music;
   // The stereo masters are already crossfaded on a bar boundary. Use
   // the audio clock for gapless playback. Only the active scene retains
   // a decoded buffer and music never holds up flight asset loading.

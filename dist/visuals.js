@@ -135,7 +135,7 @@ export async function makeGraphics(canvas,settings){
   // Observe both downloads immediately. They can reject while cockpit
   // assembly yields to the browser, before we reach the scenery wait.
   const sceneryReady=Promise.all([terrain.ready,atmosphere.ready]).then(()=>null,error=>error);
-  await preparing('Building the F-16C');
+  await preparing('Building the jet');
   const airport=createAirport(landscape),strike=lightning(landscape),ice=iceWake(landscape,atmosphere.noiseTex);
   const compact=settings.quality===0;
   const wash=waterWake(landscape,atmosphere.noiseTex,compact);

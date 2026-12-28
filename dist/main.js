@@ -1,3 +1,5 @@
+import {edition,art} from './edition.js';
+import {creditsHTML} from './credits.js';
 import {createPresence} from './presence.js';
 import {patchNotice} from './patch-client.js';
 import {playerBuild} from './multiplayer-client.js';
@@ -25,17 +27,14 @@ const $=id=>document.getElementById(id),sound=createSound();
 const coarse=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
 const motion=matchMedia('(prefers-reduced-motion: reduce)');
 const settings={theme:0,menuSound:0,...motionBlurPreference({},motion.matches),loadout:configure(),enemies:false,difficulty:1,targets:false,autoQuality:true,stats:false,nativeResolution:true,flightLimit:0,adaptiveScenery:true,adaptiveClouds:true,touch:coarse,location:0,weather:0,volume:.30,musicVolume:.10,lobbyMusic:true,flightMusic:true,mute:false,assist:false,invert:true,radio:true,shake:true,quality:coarse?0:1,view:0,hints:true,records:{}};
-const storage='f16-fighting-falcon-v1';
+const storage='fjordlight-v1';
 try{
-  // One-time migration keeps earned mission records and user choices.
   const saved=localStorage.getItem(storage);
-  const previous=JSON.parse(saved??localStorage.getItem('viper-v1')??'{}');
-  if(!saved&&previous.volume===.74)delete previous.volume;
+  const previous=JSON.parse(saved??'{}');
   // Weather is a choice for this session. Always join the Fair loading
   // frame on a fresh visit, including upgrades from a saved storm.
   Object.assign(settings,previous,motionBlurPreference(previous,motion.matches),{weather:0});
   settings.loadout=configure(settings.loadout);
-  if(!saved){localStorage.setItem(storage,JSON.stringify(settings));localStorage.removeItem('viper-v1')}
 }catch{}
 // A flight cap is opt-in per browser. The former boolean default
 // was also stored by unrelated settings changes in the previous build.
@@ -216,8 +215,8 @@ const desc={
   hints:'Show a short control guide at the start of each flight.',
   volume:'Adjust all sounds including music. The home speaker controls the same mix.',
   musicVolume:'Set the music level relative to the master volume. Radio calls briefly lower the music.',
-  lobbyMusic:'Play First Light in the main menu, hangar and mission briefing.',
-  flightMusic:'Play Slipstream during flights. Turn both music switches off to hear only the game sounds.',
+  lobbyMusic:'Play music in the main menu, hangar and mission briefing.',
+  flightMusic:'Play music during flights. Turn both music switches off to hear only the game sounds.',
   mute:'Silence the game without changing the volume level.',
   menuSound:'Choose a click for menus and equipment changes. Select a sound to hear it, or use Preview to listen again. Off leaves flight audio intact.',
   radio:'Hear mission instructions and flight calls.'
@@ -266,16 +265,16 @@ function preferences(tab='Graphics',device=settings.touch?'Mouse & touch':'Keybo
       toggle('assist','Bank assist')+toggle('shake','Camera vibration')+toggle('hints','Control hints'),
     Controls:()=>toggle('invert','Invert pitch')+toggle('touch','On-screen controls')+controlGuide(device),
     Audio:()=>row('volume','Master volume','<input id="s-volume" type="range" min="0" max="100" value="'+vol+'" data-set="volume"><output id="soundLevel" for="s-volume">'+vol+'%</output>')+toggle('mute','Mute sound')+
-      row('musicVolume','Music volume','<input id="s-musicVolume" type="range" min="0" max="100" value="'+Math.round(settings.musicVolume*100)+'" data-set="musicVolume"><output id="musicLevel" for="s-musicVolume">'+Math.round(settings.musicVolume*100)+'%</output>')+
-      toggle('lobbyMusic','Lobby music')+toggle('flightMusic','In-flight music')+
+      (!edition.music.lobby&&!edition.music.flight?'':row('musicVolume','Music volume','<input id="s-musicVolume" type="range" min="0" max="100" value="'+Math.round(settings.musicVolume*100)+'" data-set="musicVolume"><output id="musicLevel" for="s-musicVolume">'+Math.round(settings.musicVolume*100)+'%</output>'))+
+      (edition.music.lobby?toggle('lobbyMusic','Lobby music'):'')+(edition.music.flight?toggle('flightMusic','In-flight music'):'')+
       row('menuSound','Selection sound','<div class="soundPicker">'+options('menuSound',['Soft tap','Avionics','Toggle switch','Off'])+
-        '<button id="hearClick" '+(settings.mute||!vol||settings.menuSound===3?'disabled':'')+'>'+icon('volume')+'Preview</button></div>')+toggle('radio','Radio calls')
+        '<button id="hearClick" '+(settings.mute||!vol||settings.menuSound===3?'disabled':'')+'>'+icon('volume')+'Preview</button></div>')+(edition.recordings.includes('northcoast')?toggle('radio','Radio calls'):'')
   };
   modal('Settings','<nav class="sectionTabs" role="tablist" aria-label="Settings">'+sections.map(t=>
     '<button id="tab-'+t+'" role="tab" data-section="'+t+'" aria-controls="options" aria-selected="'+(t===tab)+'" tabindex="'+(t===tab?0:-1)+'">'+t+'</button>').join('')+'</nav>'+
     '<div class="settingsGrid"><div role="tabpanel" aria-labelledby="tab-'+tab+'" id="options">'+settingsHTML[tab]()+'</div>'+
-    '<aside class="briefing"><div class="scope" aria-hidden="true"><div class="miniMenu"><img src="falcon-logo.webp" alt=""><b>Free flight</b><span>Loadout</span><span>Missions</span><span>Multiplayer</span><span>Settings</span></div></div><h3 id="settingTitle"></h3><p id="settingInfo"></p><div id="detailReadout"></div></aside></div>'+
-    '<div class="configFoot"><button data-go="back"><kbd>Esc</kbd> Back</button><img src="falcon-logo.webp" alt=""></div>',active?pauseMenu:null);
+    '<aside class="briefing"><div class="scope" aria-hidden="true"><div class="miniMenu"><img src="'+art('logo.webp')+'" alt=""><b>Free flight</b><span>Loadout</span><span>Missions</span>'+(edition.online?'<span>Multiplayer</span>':'')+'<span>Settings</span></div></div><h3 id="settingTitle"></h3><p id="settingInfo"></p><div id="detailReadout"></div></aside></div>'+
+    '<div class="configFoot"><button data-go="back"><kbd>Esc</kbd> Back</button><img src="'+art('logo.webp')+'" alt=""></div>',active?pauseMenu:null);
   $('shade').className='settingsMode';
   if($('s-quality')&&settings.autoQuality)$('s-quality').value='-1';
   const show=e=>describe(e.target.closest('.row')?.querySelector('[data-set]')?.dataset.set);
@@ -378,7 +377,7 @@ function loadout(backTo=null){
     '<div class="bayStage" id="turntable" aria-label="Drag to rotate aircraft"></div>'+
     '<div id="bayControls" inert aria-busy="true">'+
       '<div class="baySpec">'+
-        '<div class="bayModel"><b>F-16C</b><span id="customKit" hidden>Custom</span></div>'+
+        '<div class="bayModel"><b>'+edition.name+'</b><span id="customKit" hidden>Custom</span></div>'+
         '<dl id="kitSpec" aria-live="polite" aria-atomic="true"></dl>'+
         '<div id="presets" role="group" aria-label="Loadout presets">'+Object.keys(presets).map(name=>'<button data-preset="'+name+'">'+name+'</button>').join('')+'</div>'+
         '<small>'+icon('orbit')+'Drag to rotate</small>'+
@@ -524,7 +523,7 @@ const facts=[
   [['Store','T-47'],['Release','12,000 FT'],['Aim','BRIDGE']],
   [['Store','B-910'],['Release','28,000 FT'],['Aim','HATCH']]
 ];
-const wingmark='<div class="badge"><img src="mark.svg" alt="">F-16</div>';
+const wingmark='<div class="badge"><img src="'+art('mark.svg')+'" alt="">'+edition.name+'</div>';
 let selection=0;
 function selectSortie(id){
   const panel=$('preview');
@@ -619,7 +618,7 @@ function briefing(id){
     console.error(error);
   });
 }
-const presence=createPresence(({total,single,multi})=>{
+const presence=!edition.online?{setMode(){},activity(){},close(){}}:createPresence(({total,single,multi})=>{
   $('population').hidden=false;
   for(const [key,value] of [['liveTotal',total],['liveSolo',single],['liveMulti',multi]]){
     const el=$(key);
@@ -627,7 +626,8 @@ const presence=createPresence(({total,single,multi})=>{
   }
   lobby.population(multi);
 });
-const updates=patchNotice(playerBuild);
+const updates=edition.online?patchNotice(playerBuild):
+  {show(){},refresh(){},check(){},receive(){},reload(){},close(){},build:playerBuild,blocked:false,stale:false,state:null};
 function activity(){
   const online=lobby.net.room?.phase==='playing';
   const patchScreen=dialog==='Game update';
@@ -670,7 +670,7 @@ function feedback(){
     </div>
     <div id="feedbackSent" hidden>
       ${icon('check')}<strong>Feedback sent</strong>
-      <p>Thanks for helping improve F-16 Fighting Falcon.</p>
+      <p>Thanks for helping improve Fjordlight.</p>
       <button type="button" class="primary" id="feedbackBack" data-go="back">Done</button>
     </div>`,()=>{
     draft.sent=false;
@@ -746,7 +746,7 @@ async function sendFeedback(){
   track('feedback_submit',{result:draft.sent?'sent':'failed'});
 }
 $('feedback').onclick=()=>{select();feedback()};
-$('github').onclick=()=>track('github_open');
+for(const id of ['credits','creditLine'])$(id).onclick=()=>{select();modal('Credits',creditsHTML())};
 function inMatch(){
   return active&&!loading&&lobby.net.room?.phase==='playing';
 }
@@ -792,12 +792,12 @@ function pauseMenu(){
       actions.map(parts=>button(...parts)).join('')+'</div>':'';
     modal('Multiplayer','<p id="matchNotice" role="status">'+notice+'</p><div id="matchMenu" class="stack">'+
       button('resume',paused?'View aircraft':'Back to flight','play',!paused)+owner+
-      button('map','Navigation map','map')+button('settings','Settings','cog')+button('feedback','Feedback','feedback')+
+      button('map','Navigation map','map')+button('settings','Settings','cog')+(edition.online?button('feedback','Feedback','feedback'):'')+
       button('menu','Leave server','home')+'</div>',resume);
     return;
   }
   modal('Flight paused','<div class="stack">'+button('resume','Resume flight','play',true)+button('review','Flight recorder','film')+
-    button('map','Navigation map','map')+button('settings','Settings','cog')+button('feedback','Feedback','feedback')+
+    button('map','Navigation map','map')+button('settings','Settings','cog')+(edition.online?button('feedback','Feedback','feedback'):'')+
     button('restart','Restart flight','restart')+button('menu','Main menu','home')+'</div>',resume);
 }
 function pause(manual=true){
@@ -946,7 +946,7 @@ $('multiplayer').onclick=()=>{select();lobby.open()};
 // never reads a session cookie or stores credentials.
 let checkingAccess=false;
 async function portalAccess(){
-  if(checkingAccess||document.hidden||active||viewer||$('menu').hidden)return;
+  if(!edition.online||checkingAccess||document.hidden||active||viewer||$('menu').hidden)return;
   checkingAccess=true;
   const button=$('adminPortal');
   try{
@@ -960,7 +960,8 @@ async function portalAccess(){
 }
 window.addEventListener('focus',portalAccess);
 document.addEventListener('visibilitychange',portalAccess);
-setInterval(portalAccess,30000);
+if(edition.online)setInterval(portalAccess,30000);
+for(const id of ['multiplayer','feedback'])$(id).hidden=!edition.online;
 $('pause').onclick=pause;$('inMap').onclick=showMap;$('view').onclick=()=>engine.cycle();
 $('matchPaused').onclick=pause;
 $('info').onclick=()=>{if(!inMatch())engine.pause();controlPanel()};
@@ -1208,5 +1209,5 @@ async function showTitle(){
   loop(performance.now());
 }
 if(location.hash==='#aircraft')inspect();else showTitle().then(()=>{
-  if(engine&&!active&&!dialog&&location.hash.startsWith('#join='))lobby.open(location.hash);
+  if(edition.online&&engine&&!active&&!dialog&&location.hash.startsWith('#join='))lobby.open(location.hash);
 });

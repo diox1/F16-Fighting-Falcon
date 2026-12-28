@@ -2,10 +2,10 @@
 // served from the browser cache. Expected lengths keep the denominator
 // stable when the server is streaming without Content-Length.
 export const flightAssets={
-  'fjord.bin':8548818,'granite.png':3895765,
-  'sfx/turbine.mp3':207884,'sfx/ignition.mp3':68012,'sfx/exhaust.mp3':228140,
-  'sfx/northcoast.mp3':352076,'sfx/reheat.mp3':85436,'sfx/boom.mp3':85580
+  'fjord.bin':8548818,'granite.png':3895765
 };
+// The site build cuts files that are too big for our server into pieces.
+import {pieces} from './pieces.js';
 const sizes={...flightAssets},loaded={};
 let stage='Loading flight data',scheduling=false,observe=null;
 let firstRequest=null;
@@ -41,12 +41,28 @@ export function preparing(description){
   stage=description;report();
   return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
 }
+async function joined(name,parts){
+  const chunks=await Promise.all(parts.map(async part=>{
+    if(!part.body)return [new Uint8Array(await part.arrayBuffer())];
+    const list=[],reader=part.body.getReader();
+    for(let next;!(next=await reader.read()).done;){
+      list.push(next.value);loaded[name]+=next.value.byteLength;
+      sizes[name]=Math.max(sizes[name]||0,loaded[name]);report();
+    }
+    return list;
+  }));
+  const whole=new Blob(chunks.flat());
+  sizes[name]=loaded[name]=whole.size;report();
+  return new Response(whole);
+}
 export async function flightResource(name){
   firstRequest??=performance.now();
   loaded[name]=0;report();
   try{
-    const response=await fetch(new URL('./'+name,import.meta.url));
-    if(!response.ok)throw new Error('Unavailable flight asset '+name);
+    const parts=await Promise.all((pieces[name]||[name]).map(file=>fetch(new URL('./'+file,import.meta.url))));
+    if(parts.some(part=>!part.ok))throw new Error('Unavailable flight asset '+name);
+    if(parts.length>1)return joined(name,parts);
+    const [response]=parts;
     const size=Number(response.headers.get('content-length'));
     if(size>0&&!response.headers.get('content-encoding'))sizes[name]=size;
     if(!response.body||!globalThis.TransformStream){
