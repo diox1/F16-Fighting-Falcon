@@ -77,7 +77,7 @@ try{
     if(/Slow/.test(s.text)&&s.text!==slow.at(-1)){slow.push(s.text);said.push(s.t.toFixed(0)+' s: '+s.text)}
     if(s.toast&&s.toast!==last){last=s.toast;said.push(s.t.toFixed(0)+' s: '+last)}
     if(s.done||s.fail||s.over){console.log(s.done?'done':'lost: '+s.fail,'after',s.t.toFixed(1),'s, harbour',s.index);break}
-    if(process.env.CLIP&&!clip&&s.t>9){
+    if(process.env.CLIP&&!clip&&s.t>+(process.env.FROM||9)){
       clip=true;
       await p.eval(`(()=>{const v=document.getElementById('world').captureStream(30);window.tap?.stream.getAudioTracks().forEach(t=>v.addTrack(t));
         const r=new MediaRecorder(v,{mimeType:'video/webm;codecs=vp9,opus',videoBitsPerSecond:9e6,audioBitsPerSecond:160000}),parts=[];r.ondataavailable=e=>parts.push(e.data);

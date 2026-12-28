@@ -73,7 +73,7 @@ export function nightLights(parent,ground,uniforms,poles,buildings){
         vec4 view=modelViewMatrix*vec4(position,1.);
         float range=length(view.xyz),real=pixels*2.4*look.x/max(1.,-view.z);
         // Below a pixel or two the point keeps its size and loses light instead.
-        float shown=clamp(real,look.x>5.?7.:2.2,look.x>5.?90.:26.);
+        float shown=clamp(real,look.x>5.?8.:2.7,look.x>5.?90.:26.);
         float power=min(1.,.30+real/shown)*exp(-range*fog*1.6)*(1.-smoothstep(15000.,24000.,range));
         if(waiting>.5){
           float near=1.e9,age=-1.;
@@ -83,7 +83,7 @@ export function nightLights(parent,ground,uniforms,poles,buildings){
           float on=age<0.?0.:smoothstep(0.,.5,since);
           power*=.13+.87*on+1.3*on*exp(-1.6*max(0.,since));
         }
-        glow=mix(vec3(1.,.55,.20),vec3(1.,.80,.47),look.y)*power*night*1.5;
+        glow=mix(vec3(1.,.55,.20),vec3(1.,.80,.47),look.y)*power*night*2.7;
         soft=smoothstep(2.,9.,shown);
         gl_PointSize=shown;
         gl_Position=night<.01?vec4(0.,0.,2.,1.):projectionMatrix*view;

@@ -81,7 +81,8 @@ function skill(f,m,s){
       const delay=s.gearTime;
       return [unit(1-(delay-1)/8),s.retracted&&delay<=3+1e-6,'Gear up in '+delay.toFixed(1)+' s'];
     }
-    case 2:case 12:return [unit(1-peak),peak===0,'Peak radar '+Math.ceil(peak*100)+'%'];
+    case 2:return [unit(1-peak),peak===0,'Peak radar '+Math.ceil(peak*100)+'%'];
+    case 12:return [unit(1-peak),peak===0,peak?'Radio lost '+Math.ceil(peak*100)+'%':'The radio never dropped'];
     case 3:return [1/(1+.45*s.breaks),!s.breaks,'Contact breaks '+s.breaks];
     case 4:{
       const sink=number(f.landRate),speed=number(f.landSpeed)*1.943844;

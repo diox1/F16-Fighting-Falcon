@@ -873,11 +873,13 @@ function result(f,m){
   const lantern=won&&currentId===12?lanternPoints(f.time,m.worst):0;
   modal(won?'Mission complete':recovery,
     '<p>'+(won?missions[currentId].outcome+(best?' Personal best.':''):report)+'</p>'+
-    (lantern?'<div class="lantern"><b>'+lantern.toLocaleString('en-US')+' points</b><span>One million divided by your seconds'+(m.worst>.004?', less '+Math.round(50*m.worst)+'% for the radio you lost':', and the radio never dropped')+'.</span><div id="scoreHost"></div></div>':'')+awards+
+    (lantern?'<div class="lantern"><b>'+lantern.toLocaleString('en-US')+' points</b><span>One million divided by your seconds'+(m.worst>.004?', less '+Math.round(50*m.worst)+'% for the radio you lost':', and the radio never dropped')+'.</span><div id="scoreHost"></div></div>'+
+      button('restart','Fly again','restart',true)+button('continue','Keep flying','flight'):'')+
+    awards+
     '<div class="stats">'+stats.map(([n,v])=>'<div>'+n+'<strong>'+v+'</strong></div>').join('')+'</div>'+
     (next?button('next','Next  ·  '+missions[next].name,'target',true):'')+
-    (won?button('continue','Continue in free flight','flight',!next):'')+
-    button('restart',won?'Fly again':'Try again','restart',!won)+(currentId?button('rebrief','Review briefing','map'):'')+button('review','Flight recorder','film')+button('menu','Main menu','home'),menu);
+    (won&&!lantern?button('continue','Continue in free flight','flight',!next):'')+
+    (lantern?'':button('restart',won?'Fly again':'Try again','restart',!won))+(currentId?button('rebrief','Review briefing','map'):'')+button('review','Flight recorder','film')+button('menu','Main menu','home'),menu);
   if(lantern)showScore($('scoreHost'),lantern);
 }
 function menu(stay=false){
