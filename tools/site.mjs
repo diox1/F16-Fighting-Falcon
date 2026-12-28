@@ -1,6 +1,6 @@
 // Builds dist-site/, the game as it stands at one fixed address of ours:
 // absolute links, no file over the server's 4 MB, nothing but our own files.
-import {cpSync,readFileSync,writeFileSync,rmSync,readdirSync,statSync} from 'node:fs';
+import {cpSync,renameSync,readFileSync,writeFileSync,rmSync,readdirSync,statSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 
@@ -25,17 +25,20 @@ writeFileSync(join(out,'pieces.js'),'export const pieces='+JSON.stringify(pieces
 let html=readFileSync(join(out,'index.html'),'utf8');
 html=html.replace(/(<link rel="preload" href=")fjord\.bin(" as="fetch" crossorigin>)/,
   (_,a,b)=>pieces['fjord.bin'].map(name=>a+name+b).join('\n'));
+// The lab hands out .json but no .webmanifest, and only to a signed-in reader.
+html=html.replace('<link rel="manifest" href="app.webmanifest">','<link rel="manifest" href="app.json" crossorigin="use-credentials">');
 html=html.replaceAll('href="./"','href="'+base+'"')
   .replace(/\b(href|src|srcset)="(?!https?:|data:|\/|#)([^"]+)"/g,(_,k,url)=>k+'="'+base+'/'+url+'"')
   .replace("import('./main.js')","import('"+base+"/main.js')");
 writeFileSync(join(out,'index.html'),html);
 const manifest=join(out,'app.webmanifest');
 writeFileSync(manifest,readFileSync(manifest,'utf8').replaceAll('"./"','"'+base+'"').replaceAll('"icon-','"'+base+'/icon-'));
+renameSync(manifest,join(out,'app.json'));
 
 // The guard: no address of anybody else in anything that runs.
 const foreign=[];
 for(const file of readdirSync(out)){
-  if(!/\.(js|html|css|webmanifest)$/.test(file))continue;
+  if(!/\.(js|html|css|json)$/.test(file))continue;
   for(const [url] of readFileSync(join(out,file),'utf8').matchAll(/(?:https?|wss?):\/\/[\w.-]+[^\s"'`)]*/g)){
     const allowed=url.startsWith('https://www.honestapps.io/games/fjordlight')||url.startsWith('http://www.w3.org/')||
       url==='https://ogp.me/ns#'||file==='credits.js'&&url==='https://github.com/sumohax0r/F16-Fighting-Falcon';

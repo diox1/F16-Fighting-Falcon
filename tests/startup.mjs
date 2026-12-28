@@ -67,7 +67,7 @@ if(process.argv[2]==='--link'){
     assert.doesNotMatch(html,/viper\.png/i);
     const css=new Set();
     for(const {tag,src,href,rel} of tags){
-      if(tag==='link'&&rel==='canonical')assert.equal(href,'https://f16.martysullens.com/');
+      if(tag==='link'&&rel==='canonical')assert.equal(href,'https://www.honestapps.io/games/fjordlight');
       else if(rel==='stylesheet')css.add(local(href).href);
       else if(src||href)local(src||href);
     }
@@ -83,7 +83,7 @@ if(process.argv[2]==='--link'){
     }
   });
   test('the title uses a native 4K engine plate, responsive variants and a transparent logo',()=>{
-    assert.ok(html.includes('<title>F-16 Fighting Falcon</title>'));
+    assert.ok(html.includes('<title>Fjordlight</title>'));
     assert.equal(html.includes('VIPER'),false);
     assert.deepEqual([...html.matchAll(/data-icon="[^"]+">(Free Flight|Loadout|Missions|Settings)<\/button>/g)].map(m=>m[1]),['Free Flight','Loadout','Missions','Settings']);
     for(const [key,w,h] of [['title-4k',3840,2160],['title-tablet',1920,1440],['title-portrait',1080,2160]]){
@@ -93,7 +93,7 @@ if(process.argv[2]==='--link'){
       const dimensions=tag==='VP8X'?[1+data.readUIntLE(24,3),1+data.readUIntLE(27,3)]:[data.readUInt16LE(26)&16383,data.readUInt16LE(28)&16383];
       assert.deepEqual(dimensions,[w,h]);
     }
-    assert.ok(readFileSync(local('falcon-logo.webp')).includes(Buffer.from('ALPH')));
+    assert.ok(readFileSync(local('logo.webp')).includes(Buffer.from('ALPH')));
   });
   test('flight manifest matches scenery and audio and the full elevation grid inflates',()=>{
     const files=['fjord.bin','granite.png',

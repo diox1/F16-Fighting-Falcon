@@ -572,7 +572,7 @@ export function createJet(compact=false) {
   const paintMat=(name,metalness,roughness,map=null,extra={})=>new THREE.MeshStandardMaterial({
     name,metalness,roughness,map,vertexColors:true,...extra
   });
-  const coat=enamel(paintMat('polyurethane',.19,.59));
+  const coat=enamel(paintMat('polyurethane',.19,.59));coat.color.set('#5a6784');
   const metal=paintMat('machined alloy',.72,.34);
   const steel=paintMat('heat-treated nickel',.58,.49);
   const body=paintMat('skin',.31,.49,bodyPaint(paint));
@@ -668,9 +668,9 @@ export function createJet(compact=false) {
   // Radome, pitot boom, forward fuselage and integrated engine trunk
   const shellMat=(name,metalness,roughness,map)=>{
     const m=paintMat(name,metalness,roughness,map);
-    m.bumpMap=map;m.bumpScale=.0016;return enamel(m);
+    m.bumpMap=map;m.bumpScale=.0042;return enamel(m,true);
   };
-  const casing=shellMat('belly and stores',.247,.51,paint(1500,704,0,-PI,6,TAU,({ctx,line,seam,patch,random,panel,circle,label})=>{
+  const casing=shellMat('belly and stores',.247,.51,paint(1500,704,0,-PI,6,TAU,({ctx,line,seam,patch,random,panel,circle,label,night})=>{
     for(const x of [.809,1.304,1.339,2.201,2.348,3.265,3.757,4.504,4.55,5.296]){
       seam([[x,-PI],[x,PI]],false,true);
     }
@@ -696,8 +696,9 @@ export function createJet(compact=false) {
       label('CAUTION',0,0,.098,'#65696f',.25);
       label('NO LIFT',0,.123,.072,'#727679',.212);ctx.restore();
     }
+    night();
   }));
-  const radar=shellMat('radome and nose',.154,.478,paint(1024,704,0,-PI,2.1,TAU,({ctx,line,seam,patch,random})=>{
+  const radar=shellMat('radome and nose',.154,.478,paint(1024,704,0,-PI,2.1,TAU,({ctx,line,seam,patch,random,night})=>{
     seam([[1.454,-PI],[1.454,PI]],false,true);
     for(let j=0;j<8;j++){
       const a=(j/8-.5)*TAU;
@@ -711,6 +712,7 @@ export function createJet(compact=false) {
     const shadow=ctx.createLinearGradient(0,0,2.15,0);
     shadow.addColorStop(0,'rgba(0,0,0,.12)');shadow.addColorStop(.79,'rgba(20,24,18,0)');shadow.addColorStop(1,'rgba(25,25,17,.22)');
     ctx.fillStyle=shadow;ctx.fillRect(0,-PI,2.2,TAU);
+    night([[[2.02,-PI],[2.02,PI]],.018]);
   }));
   // Fence strips run continuously across the radome taper to the fastener ring.
   turn(metal,0xd2d1c9,[0,-.275,-8.35],[0,-.275,-7.733],[

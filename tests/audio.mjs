@@ -3,8 +3,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSound,receiverCue} from '../dist/sound.js';
+import {edition} from '../dist/edition.js';
 import {createFormation} from '../dist/formation.js';
 import {Vector3} from '../dist/three.module.js';
+
+// None of the original recordings ship. The playback paths stay covered
+// for our own files with the same names.
+edition.recordings=['turbine','exhaust','ignition','reheat','boom','northcoast'];
+edition.music={lobby:'First-Light',flight:'Slipstream'};
 
 async function graph(t,{missingBoom=false}={}){
   const nodes=[],played=[];

@@ -24,6 +24,6 @@ The Latin WOFF2 files in `dist/fonts/` use the [SIL Open Font License 1.1](https
 
 ## Project assets and external resources
 
-[Artwork notes](ARTWORK.md) document the generated title lettering, concept studies, rock texture and rendered menu images. The [terrain generator](tools/fjord.cpp) produces the map and canyon path procedurally. The two music cues, *First Light* and *Slipstream*, and the six sound effects in `dist/sfx/` were prepared from the project’s local audio sources.
+This edition is built on [F-16 Fighting Falcon](https://github.com/sumohax0r/F16-Fighting-Falcon), copyright (c) 2026 sumohax0r, [MIT license](LICENSE). [Artwork notes](ARTWORK.md) document the rock texture, the sky studies and the rendered menu images. The [terrain generator](tools/fjord.cpp) produces the map and canyon path procedurally. The original music and sound recordings are not included.
 
 Server operators supply any [GeoIP country databases](server/regions.md) separately. The optional [PlayCanvas benchmark](tests/renderer/README.md) requires a separate engine install.

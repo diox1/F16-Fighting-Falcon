@@ -277,7 +277,7 @@ test('static mode exposes the game only, with bounded same-origin commands',asyn
   assert.equal((await fetch(url+'/')).status,200);
   const script=await fetch(url+'/multiplayer-client.js');
   assert.equal(script.status,200);assert.match(script.headers.get('content-type'),/javascript/);
-  const manifest=await fetch(url+'/falcon.webmanifest');
+  const manifest=await fetch(url+'/app.webmanifest');
   assert.equal(manifest.headers.get('content-type'),'application/manifest+json');
   assert.equal((await manifest.json()).display,'standalone');
   for(const path of ['/server/index.mjs','/tests/multiplayer.mjs','/.git/config','/multiplayer/other','/foo','/%2e%2e%2fserver/index.mjs'])

@@ -1,8 +1,6 @@
 # Original menu art
 
-The transparent title lettering was made with ImageGen. The original is [falcon-logo.png](tools/art/falcon-logo.png). The full-res game opening and mobile variants are rendered in the browser using [the first-frame capture](tests/cover.html) with [the live camera](dist/portrait.js). The loadout bay uses a [modeled shell](dist/hangar-shell.js) and [real-time lighting and reflections](dist/hangar.js). The browser loads both when opening Loadout. Sortie maps are plotted from the actual terrain grid.
-
-[Original concept art](tools/art/original-cover.png) is retained for reference outside the release.
+The Fjordlight lettering, mark and icons are drawn in code: [logo.html](tools/art/logo.html), rendered by [make.sh](tools/art/make.sh). The full-res game opening and mobile variants are rendered in the browser using [the first-frame capture](tests/cover.html) with [the live camera](dist/portrait.js). The loadout bay uses a [modeled shell](dist/hangar-shell.js) and [real-time lighting and reflections](dist/hangar.js). The browser loads both when opening Loadout. Sortie maps are plotted from the actual terrain grid.
 
 ## Updating the opening frame
 

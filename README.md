@@ -1,10 +1,19 @@
-# F-16 Fighting Falcon
+# Fjordlight
 
-[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.3](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
+[Alpha 0.1.0](CHANGELOG.md) · our own edition, solo flight only for now
 
-F-16 Fighting Falcon is a browser-based 3D flight game built with Three.js and WebGL 2. Chase drones through glacier canyons, fly low over the sea on strike missions, or dogfight with up to 10 players. Dynamic weather, customizable loadouts, and a detailed cockpit bring the jet to life on desktop and mobile.
+**Built on [F-16 Fighting Falcon](https://github.com/sumohax0r/F16-Fighting-Falcon) by sumohax0r, MIT.** The flight model, the fjords, the missions and nearly all of the code are their work; the [licence](LICENSE) and the [third-party notices](THIRD_PARTY_NOTICES.md) stay with every copy.
 
-[![An F-16 banking over a turquoise fjord between mountain peaks](dist/falcon-social.jpg)](https://f16.martysullens.com/)
+What is different here:
+
+- Name, logo, icons and paint are ours. The jet carries no national insignia, codes or serial numbers.
+- `dist/edition.js` switches everything off that needs a server: rooms, presence, update checks, feedback, the admin link. Analytics is removed.
+- The original music and sound recordings are removed because their origin is not documented. What you hear is synthesized in the browser until our own files are in.
+- `npm run build:site` makes `dist-site/` for our own address and stops at any foreign address.
+
+![A dark jet with thin warm lines over a fjord](dist/share.jpg)
+
+The rest of this file is the original guide, with the parts about multiplayer still describing the original.
 
 ## Pick your flight
 

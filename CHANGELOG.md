@@ -1,20 +1,28 @@
 # Release notes
 
-## 0.1.3 · Alpha
+## 0.1.0 · Alpha
+
+- First Fjordlight build: own name, logo and a night-dark jet with thin warm lines. No insignia, codes or serial numbers.
+- Solo flight only. Nothing leaves your browser: no analytics, no rooms, no update checks.
+- The original music and recordings are out until our own are in. The credits hold the full licence.
+
+# Original release notes, up to the version this edition is built on
+
+## 0.1.3 · Original
 
 - Rebalanced Free Flight and co-op dogfights. Easy gives pilots more time to aim and dodge. Harder opponents evade and attack sooner.
 - Fuel runs out faster in combat. Dropped tanks take their fuel with them. Tap the fuel timer or press N for a refueling waypoint.
 - AI pilots now return to land, refuel and rearm. You can follow and intercept them.
 - Watch the cockpit canopy lift and the seat fire, then steer in freefall. Dive with Up, slow with Shift and let the chute open automatically near the ground.
 
-## 0.1.2 · Alpha
+## 0.1.2 · Original
 
 - Rebuilt the ejection seat, pilot and parachute. Hold E to eject, Shift to brake and X to cut away.
 - Free Flight missile hits now damage or destroy your jet. Q selects weapons and A/D control the rudder.
 - Added full-circle free look, local moving rain showers and live homepage weather previews. New visits start on Fair.
 - Escape keeps multiplayer running. Only the owner can pause, resume or return everyone to the lobby to reconfigure.
 
-## 0.1.1 · Alpha
+## 0.1.1 · Original
 
 - The campaign now has ten missions, with new briefings, strike objectives and cinematic sequences.
 - Free Flight lets you choose target types and review your loadout before takeoff.
@@ -28,7 +36,7 @@
 - Water strikes throw up spray and foam. Heavier bombs create larger plumes, and the weapon camera pulls back to show them.
 - Added 493 editable moderation rules for pilot names, public and private server names, and team and global chat. Repeated messages and chat floods are limited.
 
-## 0.1.0 · Alpha
+## 0.1.0 · Original
 
 The first source release of **F-16 Fighting Falcon** includes the browser game, multiplayer service, admin portal, flight and rendering tests, and tools for building terrain and filming the trailer.
 
