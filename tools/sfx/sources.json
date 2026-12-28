@@ -1,0 +1,65 @@
+{
+ "note": "Every sound is ours, made with ElevenLabs Sound Effects, our own account. Not yet heard by a person; levels only measured.",
+ "credits_spent_here": 73,
+ "new": {
+  "flares": {
+   "prompt": "Fighter jet releasing two decoy flares: two quick dull pops, then a short bright magnesium hiss fading away, outdoors, no music, no voice",
+   "seconds": 1.6,
+   "credits": "19"
+  },
+  "missile": {
+   "prompt": "Air to air missile leaving the wing rail of a fighter jet: sharp ignition crack, tearing rocket rush going away fast into the distance, no explosion, no music, no voice",
+   "seconds": 2.2,
+   "credits": "26"
+  },
+  "lock": {
+   "prompt": "Cockpit missile lock tone: one steady clean high electronic growl tone held without a break, dry, no music, no voice",
+   "seconds": 1.2,
+   "credits": "14"
+  },
+  "chirp": {
+   "prompt": "Aircraft landing: both main tyres touch the runway once with a short rubber chirp and a low thump, close, no engine, no music, no voice",
+   "seconds": 1.2,
+   "credits": "14"
+  }
+ },
+ "reused": {
+  "umbra": [
+   "engine",
+   "burner",
+   "wind",
+   "buffet",
+   "burner-on",
+   "warn",
+   "thunder",
+   "rush",
+   "gate"
+  ],
+  "heist60": [
+   "rain",
+   "gear"
+  ],
+  "HonestApps wreck-de-triomphe": [
+   "tyres",
+   "blast"
+  ],
+  "HonestApps call-out-fee": [
+   "hit",
+   "crash",
+   "splash",
+   "ui"
+  ],
+  "HonestApps uap": [
+   "boom"
+  ],
+  "HonestApps scp096": [
+   "tear"
+  ],
+  "HonestApps hotwire": [
+   "latch"
+  ],
+  "HonestApps backrooms": [
+   "done"
+  ]
+ }
+}

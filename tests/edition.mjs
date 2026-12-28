@@ -29,9 +29,9 @@ test('every server call in the main module waits for the online switch',()=>{
   assert.match(main,/\['multiplayer','feedback'\]\)\$\(id\)\.hidden=!edition\.online/);
 });
 
-test('no recording ships that the edition does not list',()=>{
-  const listed=[...edition.recordings.map(n=>'sfx/'+n+'.mp3'),...Object.values(edition.music).map(n=>'music/'+n+'.mp3')];
-  assert.deepEqual(all.filter(f=>/\.(mp3|ogg|wav|m4a)$/.test(f)).sort(),listed.sort());
+test('music and radio stay off until they are ours',()=>{
+  assert.equal(edition.radio,false);assert.deepEqual(edition.music,{});
+  assert.ok(all.filter(f=>/\.(mp3|ogg|wav|m4a)$/.test(f)).every(f=>f.startsWith('sfx/')));
 });
 
 test('the maker\'s and the air force\'s names stay out of everything a player sees',()=>{

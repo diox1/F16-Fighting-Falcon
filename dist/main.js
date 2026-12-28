@@ -268,7 +268,7 @@ function preferences(tab='Graphics',device=settings.touch?'Mouse & touch':'Keybo
       (!edition.music.lobby&&!edition.music.flight?'':row('musicVolume','Music volume','<input id="s-musicVolume" type="range" min="0" max="100" value="'+Math.round(settings.musicVolume*100)+'" data-set="musicVolume"><output id="musicLevel" for="s-musicVolume">'+Math.round(settings.musicVolume*100)+'%</output>'))+
       (edition.music.lobby?toggle('lobbyMusic','Lobby music'):'')+(edition.music.flight?toggle('flightMusic','In-flight music'):'')+
       row('menuSound','Selection sound','<div class="soundPicker">'+options('menuSound',['Soft tap','Avionics','Toggle switch','Off'])+
-        '<button id="hearClick" '+(settings.mute||!vol||settings.menuSound===3?'disabled':'')+'>'+icon('volume')+'Preview</button></div>')+(edition.recordings.includes('northcoast')?toggle('radio','Radio calls'):'')
+        '<button id="hearClick" '+(settings.mute||!vol||settings.menuSound===3?'disabled':'')+'>'+icon('volume')+'Preview</button></div>')+(edition.radio?toggle('radio','Radio calls'):'')
   };
   modal('Settings','<nav class="sectionTabs" role="tablist" aria-label="Settings">'+sections.map(t=>
     '<button id="tab-'+t+'" role="tab" data-section="'+t+'" aria-controls="options" aria-selected="'+(t===tab)+'" tabindex="'+(t===tab?0:-1)+'">'+t+'</button>').join('')+'</nav>'+

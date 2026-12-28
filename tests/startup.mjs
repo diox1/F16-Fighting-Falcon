@@ -95,9 +95,8 @@ if(process.argv[2]==='--link'){
     }
     assert.ok(readFileSync(local('logo.webp')).includes(Buffer.from('ALPH')));
   });
-  test('flight manifest matches scenery and audio and the full elevation grid inflates',()=>{
-    const files=['fjord.bin','granite.png',
-      ...[...tree].filter(name=>/^sfx\/.*\.mp3$/.test(name))];
+  test('flight manifest matches the scenery and the full elevation grid inflates',()=>{
+    const files=['fjord.bin','granite.png'];
     assert.deepEqual(Object.keys(flightAssets).sort(),files.sort());
     let bytes;
     for(const file of files){

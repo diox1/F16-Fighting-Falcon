@@ -4,9 +4,9 @@
 export const edition={
   name:'Fjordlight',version:'0.1',
   online:false,
-  // The original recordings came without a source, so none ship. Names of our
-  // own files go here: sfx/<name>.mp3 and music/<name>.mp3.
-  recordings:[],music:{}
+  // The original recordings came without a source, so none ship. The effects
+  // are ours (sound.js); radio voices and music/<name>.mp3 are still to come.
+  radio:false,music:{}
 };
 // Module URLs keep working when the page itself has no trailing slash.
 export const art=name=>new URL('./'+name,import.meta.url).href;

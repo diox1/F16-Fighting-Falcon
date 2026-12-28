@@ -395,7 +395,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     }else{
       const live=m.sandbox&&(!net||net.room?.phase==='playing'&&m.code!=='SYNC');
       sound.update(dt,{...f,storm:w.storm*clamp((4000-f.alt)/1100),rain:w.rain||0,mist:w.mist||0,
-        cockpit:view===1&&!watch.active,paused,threat:live?m.threat:0,incoming:live&&!!m.incoming});
+        cockpit:view===1&&!watch.active,paused,threat:live?m.threat:0,incoming:live&&!!m.incoming,flares:m.flares?.at(-1)?.time});
     }
     if(!net){
       tape.record(f,m,w,flash);
