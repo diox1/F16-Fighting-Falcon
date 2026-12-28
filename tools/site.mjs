@@ -1,50 +1,113 @@
-// Builds dist-site/, the game as it stands at one fixed address of ours:
-// absolute links, no file over the server's 4 MB, nothing but our own files.
-import {cpSync,renameSync,readFileSync,writeFileSync,rmSync,readdirSync,statSync} from 'node:fs';
+// Builds dist-site/, the game as it stands at one fixed address of ours. The
+// code becomes a few bundles, pictures and textures shrink, every file is
+// named after its content (so browsers may keep it for good), nothing is over
+// the server's 4 MB, and nothing points anywhere but home.
+import {build} from 'esbuild';
+import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync,readdirSync,statSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
-import {join} from 'node:path';
+import {basename,join} from 'node:path';
 
-const root=fileURLToPath(new URL('../',import.meta.url)),out=join(root,'dist-site');
-const base='/games/fjordlight',limit=3_500_000;
+const root=fileURLToPath(new URL('../',import.meta.url)),src=join(root,'dist'),out=join(root,'dist-site'),assets=join(out,'assets');
+const base='/games/fjordlight',limit=3_500_000,tmp=mkdtempSync(join(tmpdir(),'fjordlight-'));
+process.on('exit',()=>rmSync(tmp,{recursive:true,force:true}));
 rmSync(out,{recursive:true,force:true});
-cpSync(join(root,'dist'),out,{recursive:true});
-cpSync(join(root,'LICENSE'),join(out,'LICENSE.txt'));
-cpSync(join(root,'THIRD_PARTY_NOTICES.md'),join(out,'THIRD_PARTY_NOTICES.txt'));
-
-const pieces={};
-for(const name of ['fjord.bin']){
-  const data=readFileSync(join(out,name)),list=[];
-  for(let i=0;i*limit<data.length;i++){
-    list.push(name.replace('.','-'+i+'.'));
-    writeFileSync(join(out,list[i]),data.subarray(i*limit,(i+1)*limit));
-  }
-  rmSync(join(out,name));pieces[name]=list;
+mkdirSync(join(assets,'fonts'),{recursive:true});
+const pieces={},sizes={};
+// name-1a2b3c4d.ext, the pattern our server recognises as never changing
+function put(name,data,ext=name.split('.').pop()){
+  const hash=createHash('sha256').update(data).digest('hex').slice(0,8);
+  const file=basename(name).replace(/\.\w+$/,'')+'-'+hash+'.'+ext;
+  writeFileSync(join(assets,file),data);
+  return file;
 }
-writeFileSync(join(out,'pieces.js'),'export const pieces='+JSON.stringify(pieces)+';\n');
+function webp(name,...options){
+  const file=join(tmp,basename(name)+'.webp');
+  execFileSync('cwebp',['-quiet','-m','6',...options,join(src,name),'-o',file]);
+  return readFileSync(file);
+}
+const map=readFileSync(join(src,'fjord.bin'));
+pieces['fjord.bin']=[];sizes['fjord.bin']=map.length;
+for(let i=0;i*limit<map.length;i++)pieces['fjord.bin'].push(put('fjord'+i+'.bin',map.subarray(i*limit,(i+1)*limit)));
+const rock=webp('granite.png','-q','86');
+pieces['granite.png']=[put('granite.webp',rock)];sizes['granite.png']=rock.length;
+// The first picture of all: it shows for a second or two and then comes alive.
+pieces['title-4k.webp']=[put('title-wide.webp',webp('title-4k.webp','-q','76','-resize','2560','1440'))];
+pieces['title-tablet.webp']=[put('title-tablet.webp',webp('title-tablet.webp','-q','76','-resize','1440','1080'))];
+pieces['title-portrait.webp']=[put('title-portrait.webp',webp('title-portrait.webp','-q','76'))];
+for(const name of ['logo.webp','mark.svg','apple-touch-icon.png','icon-192.png','icon-512.png'])pieces[name]=[put(name,readFileSync(join(src,name)))];
+for(const name of readdirSync(join(src,'sfx')))pieces['sfx/'+name]=[put(name,readFileSync(join(src,'sfx',name)))];
+// Licences keep their names. The credits link to them.
+for(const name of readdirSync(src,{recursive:true}).map(String).filter(n=>/LICENSE\.txt$/.test(n)))copyFileSync(join(src,name),join(assets,name));
+copyFileSync(join(root,'LICENSE'),join(out,'LICENSE.txt'));
+copyFileSync(join(root,'THIRD_PARTY_NOTICES.md'),join(out,'THIRD_PARTY_NOTICES.txt'));
+copyFileSync(join(src,'share.jpg'),join(out,'share.jpg'));
 
-let html=readFileSync(join(out,'index.html'),'utf8');
-html=html.replace(/(<link rel="preload" href=")fjord\.bin(" as="fetch" crossorigin>)/,
-  (_,a,b)=>pieces['fjord.bin'].map(name=>a+name+b).join('\n'));
-// The lab hands out .json but no .webmanifest, and only to a signed-in reader.
-html=html.replace('<link rel="manifest" href="app.webmanifest">','<link rel="manifest" href="app.json" crossorigin="use-credentials">');
-html=html.replaceAll('href="./"','href="https://www.honestapps.io'+base+'"')
-  .replace(/\b(href|src|srcset)="(?!https?:|data:|\/|#)([^"]+)"/g,(_,k,url)=>k+'="'+base+'/'+url+'"')
-  .replace("import('./main.js')","import('"+base+"/main.js')");
+let html=readFileSync(join(src,'index.html'),'utf8');
+const sheets=[...html.matchAll(/<link rel="stylesheet" href="([^"]+)">\n/g)];
+writeFileSync(join(tmp,'all.css'),sheets.map(([,file])=>'@import '+JSON.stringify(join(src,file))+';').join('\n'));
+const shared={bundle:true,minify:true,format:'esm',target:['es2022','safari16.4'],outdir:assets,metafile:true,write:true,
+  entryNames:'[name]-[hash]',chunkNames:'[name]-[hash]',assetNames:'[name]-[hash]',loader:{'.woff2':'file'},legalComments:'none',logLevel:'warning'};
+const named=(result,end)=>basename(Object.keys(result.metafile.outputs).find(f=>result.metafile.outputs[f].entryPoint?.endsWith(end)));
+const css=named(await build({...shared,entryPoints:[join(tmp,'all.css')],plugins:[{name:'pictures',setup(b){
+  b.onResolve({filter:/\.(webp|png|svg)$/},({path})=>{
+    const served=pieces[basename(path)];
+    if(!served)throw Error('A style sheet asks for '+path+', which the build does not know');
+    return {path:'./'+served[0],external:true};
+  });
+}}]}),'all.css');
+const worker=named(await build({...shared,entryPoints:[join(src,'cloud-worker.js')]}),'cloud-worker.js');
+const swap={name:'served names',setup(b){
+  b.onLoad({filter:/pieces\.js$/},()=>({contents:'export const pieces='+JSON.stringify(pieces)+';'}));
+  b.onLoad({filter:/atmosphere\.js$/},({path})=>{
+    const code=readFileSync(path,'utf8'),next=code.replace("'./cloud-worker.js'",JSON.stringify('./'+worker));
+    if(next===code)throw Error('atmosphere.js no longer starts the cloud worker this way');
+    return {contents:next};
+  });
+  b.onLoad({filter:/assets\.js$/},({path})=>{
+    const code=readFileSync(path,'utf8'),next=code.replace(/export const flightAssets=\{[^}]*\}/,'export const flightAssets='+JSON.stringify({'fjord.bin':sizes['fjord.bin'],'granite.png':sizes['granite.png']}));
+    if(next===code)throw Error('assets.js no longer lists its sizes this way');
+    return {contents:next};
+  });
+}};
+const code=await build({...shared,entryPoints:[join(src,'main.js')],splitting:true,plugins:[swap]});
+const main=named(code,'dist/main.js'),game=named(code,'dist/game.js');
+// What a chunk needs before it can run, so the page can ask for all of it at once.
+const needs=new Set(),follow=file=>{
+  if(needs.has(file))return;needs.add(file);
+  const key=Object.keys(code.metafile.outputs).find(f=>basename(f)===file);
+  for(const i of code.metafile.outputs[key].imports)if(i.kind==='import-statement')follow(basename(i.path));
+};
+follow(main);follow(game);
+
+const at=name=>base+'/assets/'+(pieces[name]?.[0]||name);
+for(const [line] of sheets)html=html.replace(line,'');
+html=html.replace(/<link rel="modulepreload"[^>]*>\n/g,'')
+  .replace(/<link rel="preload" href="fjord\.bin"[^>]*>\n/,()=>[...needs].map(f=>'<link rel="modulepreload" href="'+at(f)+'">\n').join('')+
+    pieces['fjord.bin'].map(f=>'<link rel="preload" href="'+at(f)+'" as="fetch" crossorigin>\n').join('')+'<link rel="stylesheet" href="'+at(css)+'">\n')
+  .replace('<link rel="manifest" href="app.webmanifest">','<link rel="manifest" href="'+base+'/app.json" crossorigin="use-credentials">')
+  .replaceAll('href="./"','href="https://www.honestapps.io'+base+'"')
+  .replace(/\b(href|src|srcset)="(?!https?:|data:|\/|#)([^"]+)"/g,(_,k,url)=>{
+    if(!pieces[url])throw Error('index.html asks for '+url+', which the build does not know');
+    return k+'="'+at(url)+'"';
+  })
+  .replace("import('./main.js')","import('"+at(main)+"')");
 writeFileSync(join(out,'index.html'),html);
-const manifest=join(out,'app.webmanifest');
-writeFileSync(manifest,readFileSync(manifest,'utf8').replaceAll('"./"','"'+base+'"').replaceAll('"icon-','"'+base+'/icon-'));
-renameSync(manifest,join(out,'app.json'));
+writeFileSync(join(out,'app.json'),readFileSync(join(src,'app.webmanifest'),'utf8').replaceAll('"./"','"'+base+'"').replace(/"(icon-[^"]+)"/g,(_,f)=>'"'+at(f)+'"'));
 
 // The guard: no address of anybody else in anything that runs.
-const foreign=[];
-for(const file of readdirSync(out)){
+const files=readdirSync(out,{recursive:true}).map(String).filter(f=>statSync(join(out,f)).isFile()),foreign=[];
+for(const file of files){
   if(!/\.(js|html|css|json)$/.test(file))continue;
   for(const [url] of readFileSync(join(out,file),'utf8').matchAll(/(?:https?|wss?):\/\/[\w.-]+[^\s"'`)]*/g)){
     const allowed=url.startsWith('https://www.honestapps.io/games/fjordlight')||url.startsWith('http://www.w3.org/')||
-      url==='https://ogp.me/ns#'||file==='credits.js'&&url==='https://github.com/sumohax0r/F16-Fighting-Falcon';
+      url==='https://ogp.me/ns#'||url==='https://github.com/sumohax0r/F16-Fighting-Falcon';
     if(!allowed)foreign.push(file+': '+url);
   }
 }
 if(foreign.length){console.error('Foreign addresses:\n'+foreign.join('\n'));process.exit(1)}
-const files=readdirSync(out,{recursive:true}).map(f=>statSync(join(out,f))).filter(s=>s.isFile());
-console.log('dist-site: '+files.length+' files, '+(files.reduce((a,s)=>a+s.size,0)/1e6).toFixed(1)+' MB');
+const mb=list=>(list.reduce((a,f)=>a+statSync(join(out,f)).size,0)/1e6).toFixed(1)+' MB';
+console.log('dist-site: '+files.length+' files, '+mb(files)+'; code '+mb(files.filter(f=>f.endsWith('.js')))+', first flight about '+
+  mb(files.filter(f=>/\.(js|css|bin|html)$/.test(f)||/granite|title-wide|logo/.test(f))));

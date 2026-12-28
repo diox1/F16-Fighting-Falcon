@@ -1,7 +1,7 @@
 // Every sound is one of our own recordings (tools/sfx/sources.json): nothing
 // here is synthesized, only levels, pitch, tone and position follow the jet.
 // The files load after the first tap, and a missing one never stops a flight.
-import {edition} from './edition.js';
+import {edition,art} from './edition.js';
 
 const clip=value=>Math.min(1,Math.max(0,value||0));
 export const loops=['engine','burner','wind','buffet','tyres','rain','lock'];
@@ -40,7 +40,7 @@ export function createSound(){
     if(wanted.has(name))return;
     wanted.add(name);
     try{
-      const response=await fetch(new URL('./sfx/'+name+'.mp3',import.meta.url));
+      const response=await fetch(art('sfx/'+name+'.mp3'));
       if(!response.ok)throw Error('Missing sound '+name);
       const audio=await ctx.decodeAudioData(await response.arrayBuffer());
       buffers[name]=loops.includes(name)?seamless(ctx,audio,name==='lock'?.12:.6):audio;
@@ -205,7 +205,7 @@ export function createSound(){
     if(playing)return near(playing.bus.gain,scoreLevel,.05);
     if(pending)return;
     const load=pending={name,request:new AbortController()};
-    fetch(new URL('./music/'+edition.music[name]+'.mp3',import.meta.url),{signal:load.request.signal})
+    fetch(art('music/'+edition.music[name]+'.mp3'),{signal:load.request.signal})
       .then(r=>{if(!r.ok)throw Error('Music unavailable');return r.arrayBuffer()})
       .then(bytes=>pending===load?ctx.decodeAudioData(bytes):null).then(buffer=>{
         if(!buffer||pending!==load)return;

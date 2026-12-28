@@ -1,3 +1,4 @@
+import {pieces} from './pieces.js';
 // Fjordlight is our own edition of the MIT game by sumohax0r. Everything
 // that would leave the player's browser hangs on `online`, which stays off
 // until the rooms run on our own server.
@@ -9,4 +10,4 @@ export const edition={
   radio:false,music:{}
 };
 // Module URLs keep working when the page itself has no trailing slash.
-export const art=name=>new URL('./'+name,import.meta.url).href;
+export const art=name=>new URL('./'+(pieces[name]?.[0]||name),import.meta.url).href;

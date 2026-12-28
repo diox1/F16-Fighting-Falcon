@@ -31,7 +31,7 @@ async function graph(t,{missing=[]}={}){
   globalThis.AudioContext=class{constructor(){return context}};
   t.mock.method(console,'warn',()=>{});
   t.mock.method(globalThis,'fetch',async url=>{
-    const file=url.pathname.split('/').at(-1).replace('.mp3','');asked.push(file);
+    const file=new URL(url).pathname.split('/').at(-1).replace('.mp3','');asked.push(file);
     return new Response(file,{status:missing.includes(file)?404:200});
   });
   const sound=createSound();sound.start();

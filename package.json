@@ -22,5 +22,8 @@
     "title:check": "node tools/title.mjs --check",
     "test": "node --test --test-concurrency=1 \"tests/*.mjs\"",
     "build:site": "node tools/site.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }
