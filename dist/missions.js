@@ -72,7 +72,7 @@ function departure(heading){
   return {...missions[1].start,pos:[crosswind.x+x,36.92,z],hdg:heading};
 }
 export const locations=[
-  {name:'North Coast',brief:'3,445 ft · Fly past the airfield',start:missions[0].start},
+  {name:'North Coast',brief:'3,445 ft · Fly past the airfield',start:{...missions[0].start,hdg:28}},
   {name:'Runway 36',brief:'Parked · Take off from the runway',start:missions[1].start},
   // Approach over the bay aligned with the mouth. Both timed missions
   // retain the offset start that calls for an immediate left bank.

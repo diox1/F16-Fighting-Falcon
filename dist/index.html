@@ -94,6 +94,7 @@
     <button id="nextTarget" data-icon="target" aria-label="Switch target" hidden><kbd>T</kbd><span><span>Switch </span>target</span></button>
     <button id="reload" data-icon="restart" hidden><kbd>R</kbd><span>Reload</span></button>
   </div>
+  <div id="tiltOffer" role="group" aria-label="Steering" hidden><span>Steer by tilting your phone?</span><button id="tiltYes" type="button">Tilt</button><button id="tiltNo" type="button">Use the stick</button></div>
   <div id="notice" role="status"></div>
   <div id="deckGuide" hidden><span></span><progress max="1" value="0" aria-label="Align with catapult"></progress></div>
   <div id="coach"></div>
@@ -159,7 +160,7 @@
       <div class="community">
         <span class="version">0.1.0 <b>Alpha</b></span>
         <button id="feedback" type="button" hidden data-icon="feedback" aria-haspopup="dialog">Feedback</button>
-        <button id="credits" type="button">Credits</button>
+        <button id="creditLine" type="button">Built on work by sumohax0r, MIT</button>
       </div>
       <button id="inspect" data-icon="camera" aria-label="Aircraft viewer" title="Aircraft viewer"></button>
       <button id="volumeMenu" aria-label="Volume" title="Volume" aria-controls="mixer" aria-expanded="false"></button>
@@ -173,7 +174,8 @@
       <img class="logotype" src="logo.webp" alt="Fjordlight" fetchpriority="high">
     </h1>
     <nav class="homeActions" aria-label="Main menu">
-      <button class="primary" id="fly" data-icon="flight">Free Flight</button>
+      <button class="primary" id="fly" data-icon="flight">Fly</button>
+      <button id="setup" data-icon="map">Free Flight</button>
       <button id="loadout" data-icon="loadout">Loadout</button>
       <button id="missions" data-icon="target">Missions</button>
       <button id="multiplayer" hidden data-icon="pilots">Multiplayer</button>
@@ -184,7 +186,6 @@
   </div>
   <footer>
     <div class="orbitHint" data-icon="orbit">Drag to orbit</div>
-    <button id="creditLine" type="button">Built on F-16 Fighting Falcon by sumohax0r, MIT</button>
     <div class="theater">
       <button id="location" class="locale" title="Free Flight starting point" aria-expanded="false" aria-haspopup="true"></button>
       <div id="locations" hidden></div>

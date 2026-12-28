@@ -39,7 +39,7 @@ test('the maker\'s and the air force\'s names stay out of everything a player se
   for(const file of own.filter(f=>f!=='credits.js'&&!f.endsWith('.css'))){
     const text=read(file).replace(/^\s*(\/\/|\*|\/\*).*$/gm,'').replace(/loadFalcon|falcon\.css|falcon-build|X-Falcon-\w+/g,'')
       .replace("group.name='F-16C cockpit'",'')
-      .replace('Built on F-16 Fighting Falcon by sumohax0r, MIT','');
+      ;
     const hit=text.split('\n').find(line=>name.test(line));
     assert.equal(hit?.trim().slice(0,120),undefined,file);
   }

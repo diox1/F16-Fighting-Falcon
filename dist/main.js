@@ -26,7 +26,7 @@ import {FT,NM} from './flight.js';
 const $=id=>document.getElementById(id),sound=createSound();
 const coarse=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
 const motion=matchMedia('(prefers-reduced-motion: reduce)');
-const settings={theme:0,menuSound:0,...motionBlurPreference({},motion.matches),loadout:configure(),enemies:false,difficulty:1,targets:false,autoQuality:true,stats:false,nativeResolution:true,flightLimit:0,adaptiveScenery:true,adaptiveClouds:true,touch:coarse,location:0,weather:0,volume:.30,musicVolume:.10,lobbyMusic:true,flightMusic:true,mute:false,assist:false,invert:true,radio:true,shake:true,quality:coarse?0:1,view:0,hints:true,records:{}};
+const settings={theme:0,menuSound:0,...motionBlurPreference({},motion.matches),loadout:configure(),enemies:false,difficulty:0,targets:false,autoQuality:true,stats:false,nativeResolution:true,flightLimit:0,adaptiveScenery:true,adaptiveClouds:true,touch:coarse,location:0,weather:0,volume:.30,musicVolume:.10,lobbyMusic:true,flightMusic:true,mute:false,assist:false,invert:true,radio:true,shake:true,quality:coarse?0:1,view:0,hints:true,records:{}};
 const storage='fjordlight-v1';
 try{
   const saved=localStorage.getItem(storage);
@@ -746,7 +746,7 @@ async function sendFeedback(){
   track('feedback_submit',{result:draft.sent?'sent':'failed'});
 }
 $('feedback').onclick=()=>{select();feedback()};
-for(const id of ['credits','creditLine'])$(id).onclick=()=>{select();modal('Credits',creditsHTML())};
+$('creditLine').onclick=()=>{select();modal('Credits',creditsHTML())};
 function inMatch(){
   return active&&!loading&&lobby.net.room?.phase==='playing';
 }
@@ -914,6 +914,7 @@ async function launch(id,net=null){
     $('pause').innerHTML=icon(net?'matchMenu':'pause');
     $('pause').setAttribute('aria-label',net?'Match menu':'Pause');
     if(net)matchState(net.room);
+    if(!id)offerTilt();
     if(id&&!net){
       // A staged flight renders its actual starting pose with no timer,
       // input or analytics running until the pilot accepts control.
@@ -936,7 +937,19 @@ async function launch(id,net=null){
 }
 function cancelLoad(){track('load_cancel',{});menu()}
 $('cancelLoad').onclick=cancelLoad;
-$('fly').onclick=()=>{select();freeFlight()};
+// One tap and you are flying. Everything that can be chosen is behind Free Flight.
+$('fly').onclick=()=>launch(0);
+$('setup').onclick=()=>{select();freeFlight()};
+// Tilt needs a tap before the phone lets us ask, so it is offered in the air, once.
+function offerTilt(){
+  if(!coarse||settings.tiltOffered||!window.DeviceOrientationEvent||window.isSecureContext===false)return;
+  settings.tiltOffered=true;save();
+  const offer=$('tiltOffer'),done=()=>{offer.hidden=true};
+  offer.hidden=false;
+  $('tiltYes').onclick=()=>{done();$('tilt').click()};
+  $('tiltNo').onclick=done;
+  setTimeout(done,9000);
+}
 $('loadout').onclick=()=>{select();loadout()};
 $('missions').onclick=()=>{select();menuOpen('missions');listMissions()};
 $('settings').onclick=()=>{select();preferences()};
