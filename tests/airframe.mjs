@@ -162,7 +162,7 @@ test('all symmetric loadouts fit without duplicate stores, leaving parked jets u
       assert.equal(mounted.length,outer.startsWith('missile')?Math.min(2,loadout.missiles):0);
       assert.equal(visible(jet.group,'K-2 Swift').length,
         (outer==='missileLite'?mounted.length:0)+(tip==='missileLite'?tips.length:0));
-      assert.equal(visible(jet.group,'V-6 Longbow').length,
+      assert.equal(visible(jet.group,'V-6 Longreach').length,
         (outer==='missileHeavy'?mounted.length:0)+(tip==='missileHeavy'?tips.length:0));
       assert.equal(visible(jet.group,'T-47 range store').length,outer==='bomb'?loadout.bombs:0);
       assert.equal(visible(jet.group,'G-8 glide bomb').length,outer==='bombGlide'?loadout.bombs:0);
@@ -344,7 +344,7 @@ test('short missile launches preserve their airframe mesh and never swap the two
   shot.store='missileLite';draw(f,m,0,cam,weather);
   assert.ok(swift.visible&&!regular.visible);
   shot.store='missileHeavy';draw(f,m,0,cam,weather);
-  const heavy=plane.getObjectByName('V-6 Longbow');
+  const heavy=plane.getObjectByName('V-6 Longreach');
   assert.ok(heavy.visible&&!swift.visible);
   shot.store='rocketPod';draw(f,m,0,cam,weather);
   const rocket=plane.getObjectByName('P-6 rocket');
