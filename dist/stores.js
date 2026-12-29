@@ -236,7 +236,7 @@ export function swiftMissile(){
 let longbow,rocket;
 export function longbowMissile(){
   if(!longbow){
-    const {body,metal,finish}=casing('V-6 Longreach','V-6    LONGBOW','ACCESS PANEL',3.62);
+    const {body,metal,finish}=casing('V-6 Longreach','V-6    LONGREACH','ACCESS PANEL',3.62);
     body.turn(0xdcdccf,[[-1.81,0],[-1.77,.021],[-1.54,.069],[-1.32,.092],[-1.19,.096]],32);
     body.turn(0xb7c3c8,[[-1.2,.096],[1.31,.096],[1.58,.094],[1.71,.086]],32,true);
     bands(body,[[-1.18,.041,.099,dim],[-1.02,.077,.099,ochre],[-.74,.027,.099,nickel],
