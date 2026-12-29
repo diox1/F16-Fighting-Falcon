@@ -233,9 +233,9 @@ export function swiftMissile(){
 
 // Two long strakes on each side distinguish the heavy round from the
 // compact Swift. Captive and released copies share paint and geometry.
-let longbow,rocket;
-export function longbowMissile(){
-  if(!longbow){
+let longreach,rocket;
+export function longreachMissile(){
+  if(!longreach){
     const {body,metal,finish}=casing('V-6 Longreach','V-6    LONGREACH','ACCESS PANEL',3.62);
     body.turn(0xdcdccf,[[-1.81,0],[-1.77,.021],[-1.54,.069],[-1.32,.092],[-1.19,.096]],32);
     body.turn(0xb7c3c8,[[-1.2,.096],[1.31,.096],[1.58,.094],[1.71,.086]],32,true);
@@ -247,9 +247,9 @@ export function longbowMissile(){
       foil(body,a,[[.09,-.57,.92,.012],[.16,-.14,.88,.007,light],[.226,.263,.818,.005,0x758893]]);
       foil(body,a,[[.087,1.03,1.707,.011],[.274,1.395,1.726,.006,light],[.314,1.473,1.725,.005,dim]]);
     }
-    longbow=finish();
+    longreach=finish();
   }
-  return longbow.clone();
+  return longreach.clone();
 }
 export function podRocket(){
   if(!rocket){
@@ -468,7 +468,7 @@ export function stores(landscape,planeScene,jet){
   let attached=regular,mounted=outerSets.empty,activeTips=jet.missiles;
   let event=-1,releaseTime=-1;
   function guidedPair(id,tip){
-    const model=id==='missileLite'?swiftMissile():longbowMissile();
+    const model=id==='missileLite'?swiftMissile():longreachMissile();
     return captiveRounds([model,model],id,tip);
   }
   function outerPair(id){

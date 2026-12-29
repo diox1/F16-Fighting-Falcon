@@ -1,7 +1,7 @@
 // Original uncrewed range target, training rockets and their visual effects.
 // Positions and guidance come from the mission. This module consumes poses.
 import * as T from './three.module.js';
-import {swiftMissile,longbowMissile,podRocket} from './stores.js';
+import {swiftMissile,longreachMissile,podRocket} from './stores.js';
 import {damageScale} from './payload.js';
 import {droneScale} from './contact.js';
 import {airborne} from './airborne.js';
@@ -924,7 +924,7 @@ export function pursuit(landscape,planeScene){
     }
   }
   function launch(r,pool){
-    const model=pool.pop()||(pool===short?swiftMissile():pool===long?longbowMissile():pool===pod?podRocket():missile.clone());
+    const model=pool.pop()||(pool===short?swiftMissile():pool===long?longreachMissile():pool===pod?podRocket():missile.clone());
     model.traverse(o=>{o.castShadow=false});
     const exhaust=pool===short?1.37:pool===long?1.81:pool===pod?.83:1.64;
     const wake=stream(2,V(0,0,exhaust+.311),++counter*3.739);
