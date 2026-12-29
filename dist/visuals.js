@@ -28,7 +28,7 @@ import {createSeatRelease} from './seat-release.js';
 import {createRescueRig} from './rescue-rig.js';
 import {createStrikeSite} from './strike-campaign.js';
 import {targetingCamera} from './sensor.js';
-import {createJet} from './airframe.js';
+import {createJet,skyRim} from './airframe.js';
 import {parking} from './parking.js';
 import {createTrafficLayer} from './wingmen.js';
 import {createAirport} from './airport.js';
@@ -340,6 +340,9 @@ export async function makeGraphics(canvas,settings){
     if(inspection&&!coverLight)coverLight=environment(w);
     planeScene.environment=inspection?coverLight:maps[w.deckStorm&&w.storm<.32?0:profile];
     planeScene.environmentIntensity=inspection?.68:.54+.31*(1-direct);
+    // Northern lights: their green runs along the wings and the spine.
+    const aurora=inspection?0:w.gold*(1-T.MathUtils.smoothstep(w.sunlight.g,.3,.7))*(1-(w.mist||0));
+    skyRim.value.setRGB(.045*aurora,.62*aurora,.33*aurora);
     landscape.environment=maps[inspection?1:profile];landscape.environmentIntensity=.34;
     ramp(camera,settings.quality,sceneTime,groundWeather);
     camera.updateProjectionMatrix();

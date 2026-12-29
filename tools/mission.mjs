@@ -1,6 +1,7 @@
 // Plays the Lantern Run from the menu to its end screen with real keys or a
 // real thumb, on a QA build:  QA=1 OUT=/tmp/fjqa node tools/site.mjs
 //   SITE=/tmp/fjqa node tools/mission.mjs desk|phone <folder>      CLIP=1: also 15 s of picture and sound
+//   MISSION=1 plays Sound Barrier instead: take off, gear up, climb, eight seconds past Mach 1
 import {createServer} from 'node:http';
 import {readFileSync,existsSync,writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
@@ -72,7 +73,7 @@ try{
           if(cost<best){best=cost;bend=k*.14}
         }
       }
-      return {bend,pos:v(f.pos),fwd:v(f.forward),up:v(f.up),right:v(f.right),speed:f.speed,t:f.time,target:m.target&&v(m.target),index:m.index,done:m.done,fail:f.failure||f.crashed,text:m.text,worst:m.worst,
+      return {bend,ias:f.ias,mach:f.mach,grounded:f.grounded,gear:f.gearTarget,feet:f.alt*3.28084,bank:f.bank,pos:v(f.pos),fwd:v(f.forward),up:v(f.up),right:v(f.right),speed:f.speed,t:f.time,target:m.target&&v(m.target),index:m.index,done:m.done,fail:f.failure||f.crashed,text:m.text,worst:m.worst,
       toast:document.getElementById('notice').textContent,over:!document.getElementById('shade').hidden}})()`);
     if(/Slow/.test(s.text)&&s.text!==slow.at(-1)){slow.push(s.text);said.push(s.t.toFixed(0)+' s: '+s.text)}
     if(s.toast&&s.toast!==last){last=s.toast;said.push(s.t.toFixed(0)+' s: '+last)}
@@ -83,6 +84,17 @@ try{
         const r=new MediaRecorder(v,{mimeType:'video/webm;codecs=vp9,opus',videoBitsPerSecond:9e6,audioBitsPerSecond:160000}),parts=[];r.ondataavailable=e=>parts.push(e.data);
         r.onstop=async()=>{const u=new Uint8Array(await new Blob(parts).arrayBuffer());let s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode(...u.subarray(i,i+32768));window.clipDone=btoa(s)};
         r.start(500);setTimeout(()=>r.stop(),15000)})()`);
+    }
+    if(id===1){
+      if(Math.floor(s.t/10)!==shots){shots=Math.floor(s.t/10);console.log(s.t.toFixed(0)+' s:',Math.round(s.ias)+' kt',Math.round(s.feet)+' ft','Mach '+s.mach.toFixed(2),'|',s.text);if(shots===2)await p.shot(join(out,who+'-climb.jpg'))}
+      if(!s.grounded&&s.gear&&s.pos[1]>60){
+        if(phone){await p.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});thumb=0;await press('[data-tap=gear]')}else await p.key('g',60);
+        await sleep(200);continue;
+      }
+      const up=Math.asin(s.fwd[1]),want=s.grounded?(s.ias>140?.2:0):s.feet<10300?.30:Math.max(-.12,Math.min(.12,(10900-s.feet)/9000)),one=v=>Math.max(-1,Math.min(1,v));
+      const off=Math.atan2(s.fwd[0],-s.fwd[2]);
+      await steer(s.grounded?0:one((one(-off*2)*.5-s.bank)*1.5),s.grounded&&s.ias<140?0:one((want-up)*5),true,false);
+      await sleep(45);continue;
     }
     const [dx,dy,dz]=s.target.map((v,i)=>v-s.pos[i]),flat=Math.hypot(dx,dz);
     let turn=Math.atan2(dx,-dz)+s.bend-Math.atan2(s.fwd[0],-s.fwd[2]);turn=Math.atan2(Math.sin(turn),Math.cos(turn));

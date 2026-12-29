@@ -771,7 +771,24 @@ vec3 nightSky(vec3 d){
   float star=step(.972,seed)*exp(-dot(grid-cell-spot,grid-cell-spot)*95.)*(.22+1.1*pow(fract(seed*913.),5.));
   return vec3(.80,.89,1.)*star*smoothstep(.0,.22,d.y)+aurora(d);
 }
-vec3 clearSky(vec3 d){
+// Our moon, seen from the north: grey seas on a pale disc, x to the right,
+// one unit from the middle to the rim.
+vec3 moonFace(vec2 q){
+  q=mat2(.94,-.34,.34,.94)*q;
+  vec2 torn=(textureLod(noiseTex,vec3(q*.21+.4,.37),0.).rg-.5)*.34;
+  vec2 p=q+torn;
+  float seas=0.;
+  #define SEA(x,y,w,h) seas=max(seas,1.-smoothstep(.55,1.15,length((p-vec2(x,y))/vec2(w,h))));
+  SEA(-.30,.46,.33,.29) SEA(.20,.38,.22,.19) SEA(.41,.13,.25,.20) SEA(.62,-.10,.15,.22)
+  SEA(-.62,.12,.26,.46) SEA(-.27,-.33,.27,.19) SEA(-.58,-.42,.13,.12) SEA(.72,.32,.11,.09) SEA(0.,.80,.44,.07)
+  float grain=textureLod(noiseTex,vec3(q*.62,.11),0.).b-.5;
+  float bright=.80+.20*grain-.46*seas;
+  bright+=.16*(1.-smoothstep(.02,.13,length(q-vec2(-.10,-.69))));
+  // A full disc hardly darkens towards its rim.
+  return vec3(1.,.965,.88)*bright*(1.-.20*pow(min(1.,dot(q,q)),3.));
+}
+// The aim point is the place on the glass, without the speed lens.
+vec3 clearSky(vec3 d,vec2 aim){
   float night=gold*(1.-smoothstep(.3,.7,sunlight.g));
   float alt=smoothstep(500.,16200.,eye.y);
   // Atmospheric path length shrinks quickly above the tropopause.
@@ -812,10 +829,17 @@ vec3 clearSky(vec3 d){
     float axis=1.-smoothstep(.0006,.018,dot(lens,lens)/max(.01,sunClip.z*sunClip.z));
     glare+=axis*(.94/(1.+3600.*r*r)+.16/(1.+290.*r*r));
     vec3 centre=mix(vec3(1.,.995,.969),vec3(1.,.91,.745),gold);
-    // The moon is larger, pale and flecked, with only a thin veil around it.
-    float moon=1.-smoothstep(.0185,.0200,r);
-    float maria=smoothstep(.36,.66,textureLod(noiseTex,offset*4.6+.31,0.).r);
-    vec3 pale=vec3(.90,.89,.82)*(.92-.42*maria)*moon+vec3(.30,.38,.52)*(.07/(1.+260.*r*r)+.05/(1.+24.*r));
+    // A wide view pulls everything near its edges into an egg. Measure the
+    // moon on the glass itself, so it stays round wherever it stands.
+    vec2 glassy=(aim-sunClip.xy/max(.05,sunClip.z))*vec2(aspect,1.)*2.*length(rayMatrix[1].xyz);
+    if(night>.5)r=length(glassy);
+    // Its face keeps upright with the horizon when the jet banks.
+    vec2 upright=normalize(vec2(rayMatrix[0].y/aspect,rayMatrix[1].y)+vec2(0.,1.e-5));
+    vec2 face=vec2(dot(glassy,vec2(upright.y,-upright.x)),dot(glassy,upright));
+    const float size=.030;
+    float moon=1.-smoothstep(size-.0011,size+.0007,r);
+    vec3 pale=moonFace(face/size)*moon
+      +vec3(.33,.42,.56)*(1.-moon)*(.30*exp(-max(0.,r-size)*46.)+.13*exp(-max(0.,r-size)*13.));
     col+=mix((centre*disc*5.4+mix(centre,sunlight,.41)*glare),pale,night)
       *((1.-storm)*(1.-smoothstep(.176,.27,r)));
     if(night>0.)col+=nightSky(d)*night*(1.-moon)*smoothstep(.02,.14,r);
@@ -1081,7 +1105,7 @@ void main(){
   }
   float horizonFade=isSky?1.:smoothstep(41200.,62000.,range);
   vec3 skyColor=vec3(0.);
-  if(horizonFade>0.)skyColor=clearSky(d);
+  if(horizonFade>0.)skyColor=clearSky(d,vUv-.5);
   vec3 col=isSky?terrain.rgb+(1.-terrain.a)*skyColor:mix(terrain.rgb,skyColor,horizonFade);
   if(!isSky&&airEnabled>.5&&z<4800.){
     col*=contactLight(uv,z);

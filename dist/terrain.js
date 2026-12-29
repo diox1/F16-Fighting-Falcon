@@ -647,13 +647,25 @@ vec4 reflectedBank(vec3 origin,vec3 ray,float cloudLight){
 // The same spectral extinction profile as the low-altitude daytime sky.
 // A grazing ray must retain the bright horizon. At a steeper angle the
 // red and green channels fall off much sooner than blue.
-vec3 reflectedSky(float height){
+float nightTime(){return gold*(1.-smoothstep(.3,.7,sunlight.g));}
+// The curtains of the northern lights (atmosphere.js), one slice of them,
+// as the water sees them along a reflected ray.
+vec3 mirroredLights(vec3 ray){
+  vec2 q=ray.xz/(max(0.,ray.y)+.16)*.84;
+  vec4 drift=textureLod(cloudMap,vec3(q*.031+.07,.21+clock*.0013),1.);
+  float sway=2.6*(drift.r-.5)+.34*sin(q.x*1.15+clock*.05)+.13*sin(q.x*3.7-clock*.09+4.*drift.g);
+  float near=q.y+1.45+.20*q.x+sway,far=q.y+3.1-.16*q.x+1.25*sway;
+  float curtain=exp(-13.*near*near)+.62*exp(-6.*far*far);
+  float rays=textureLod(cloudMap,vec3(q.x*.62+.4*sway,.33,clock*.005),1.).b;
+  return vec3(.045,.56,.30)*curtain*(.35+1.1*smoothstep(.30,.70,rays))*smoothstep(.0,.09,ray.y);
+}
+vec3 reflectedSky(vec3 ray){
+  float height=ray.y;
   float path=max(0.,height)*.92;
   vec3 blue=vec3(.001,.016,.088)+vec3(.665,.828,1.17)*exp(-vec3(15.6,8.08,5.23)*path);
   vec3 sky=mix(zenith,haze,exp(-path*5.3));
-  float night=gold*(1.-smoothstep(.3,.7,sunlight.g));
-  // The curtains overhead tint the water between the swells.
-  sky+=night*vec3(.010,.085,.048)*smoothstep(.03,.5,height)*(1.-.4*smoothstep(.6,1.,height));
+  float night=nightTime();
+  if(night>0.)sky+=night*mirroredLights(ray);
   return mix(sky,blue,(1.-storm)*(1.-.86*gold)*(1.-night));
 }
 vec4 glacialWater(vec3 p,vec3 view,vec3 mid,vec3 exposure,float range,vec4 river,
@@ -727,7 +739,7 @@ vec4 glacialWater(vec3 p,vec3 view,vec3 mid,vec3 exposure,float range,vec4 river
   // same sky and bank lighting as the full trace through the transition.
   float mu=clamp(dot(view,facet),0.,1.);
   float weight=quality>.5?(1.-smoothstep(1660.,2700.,range))*(1.-smoothstep(.49,.78,mu)):0.;
-  vec3 sky=reflectedSky(reflected.y)*.79;
+  vec3 sky=reflectedSky(reflected)*.79;
   vec3 mirror=sky;
   if(weight<1.){
     vec4 opposite=textureLod(relief,atlas(p.xz+reflected.xz*285.),.7);
@@ -779,6 +791,10 @@ vec4 glacialWater(vec3 p,vec3 view,vec3 mid,vec3 exposure,float range,vec4 river
     sunlit*=1.-.94*deck;
   }
   float light=sunlit*max(.0,dot(surface,sun));
+  // Without the sun nothing shines up from below. The flour and the
+  // white of the rapids go dark and only the surface is left.
+  float night=nightTime();
+  tint=mix(tint,tint.brg*vec3(.10,.10,.10)+vec3(.0,.004,.014),night);
   vec3 waterLight=ambient*(.81+.63*exposure.x)+.63*sunlight*light;
   tint*=1.+light*(1.-distant)*(.46*shoal*chop.a+.26*pool*catspaw*(chop.r-.5));
   vec3 water=mix(tint*waterLight,mirror,fresnel*(1.-.24*breaking-.26*shelf));
@@ -790,10 +806,10 @@ vec4 glacialWater(vec3 p,vec3 view,vec3 mid,vec3 exposure,float range,vec4 river
   float froth=.56*swell.b+.34*chop.b+.23*swell.r+.24*bubbles+.19*breaking+.052*shoal;
   froth+=.16*tail+.26*rapid*crestLine+.17*lip+.19*(eddy.b-.5)-.27*pool;
   float plume=smoothstep(.62,1.09,froth)*(.12+.34*boil+.09*lip);
-  water=mix(water,vec3(.24,.54,.56)*waterLight,plume);
+  water=mix(water,vec3(.24,.54,.56)*waterLight*(1.-.72*night),plume);
   float foam=smoothstep(.89,1.18,froth+.11*(grit.r-.5));
   foam*=.41+.57*max(breaking,boil);
-  vec3 white=vec3(.78,.93,.98)*(waterLight+.13)*(.71+.63*bubbles+.24*eddy.b);
+  vec3 white=vec3(.78,.93,.98)*(waterLight+.13)*(1.-.66*night)*(.71+.63*bubbles+.24*eddy.b);
   water=mix(water,white,foam*(1.-.56*distant));
   water+=sunlight*pow(max(0.,dot(surface,mid)),265.)*light*1.26*(1.-foam);
   return vec4(water,edge);
@@ -1360,7 +1376,7 @@ void main(){
   vec3 ray=reflect(-view,n);
   float rayY=max(0.,ray.y);
   float blocked=smoothstep(-.032,.058,skyLight.z*length(ray.xz)-rayY)*smoothstep(0.,.032,skyLight.z);
-  vec3 reflection=reflectedSky(rayY)*.69;
+  vec3 reflection=reflectedSky(vec3(ray.x,rayY,ray.z))*.69;
   float sunCloud=pow(max(0.,dot(ray,sun)),13.);
   reflection+=sunlight*sunCloud*(.066+.104*gold);
   if(quality>.5&&mu<.75){
@@ -1484,6 +1500,9 @@ void main(){
   marine=mix(marine,glacial,glacier);
   vec3 body=marine*(ambient*1.1+sunlight*light*.72);
   body*=1.+.26*(roll.b-.5)+.19*(chop.b-.5);
+  // By night the sea has no colour of its own, only what it mirrors.
+  float night=nightTime();
+  body=mix(body,body*vec3(.12,.06,.10)+vec3(.0003,.0009,.0034),night);
   body*=1.-.77*pier;
   reflection*=1.-.56*pier;
   float lace=clamp(ripple.a*.48+chop.a*.27+.51*(ripple.b-.38)+.51*(chop.g-.41),0.,1.);
@@ -1650,7 +1669,7 @@ void main(){
     float flakes=smoothstep(.29,.75,.51*roll.b+.24*wind.g+dot(current,vec2(.16,.09))+.35*(chop.b-.5));
     glint+=unresolved*beam*(.085+2.44*flakes*flakes)*(1.-storm);
   }
-  lit+=sunlight*glint*light;
+  lit+=sunlight*glint*light*(1.+1.5*night);
   // Continue the surface through both estuaries. The submerged channel
   // fades into the sea with depth, suppressing surf across the river mouth.
   vec2 estuary=min(abs(p.xz-vec2(14740.,2200.)),abs(p.xz-vec2(27240.,-16000.)));

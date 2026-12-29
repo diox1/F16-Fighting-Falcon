@@ -101,11 +101,15 @@ function canvasPaint(w,h,left,top,width,height,draw) {
 // Under a grazing sun, reflected radiance from smooth grey paint can exceed
 // the diffuse contribution by orders of magnitude. Roll off just the narrow
 // specular lobe. Under normal incidence the paint still uses standard PBR.
+// By night the sky above is the brightest thing there is: a thin line of its
+// light along every edge that turns away from the eye. Black means no such sky.
+export const skyRim={value:new THREE.Color(0,0,0)};
 function enamel(material,lit=false) {
   const mapped=!!material.map;
   material.customProgramCacheKey=()=>lit?'night skin':mapped?'weathered skin':'weathered hardware';
   material.onBeforeCompile=shader=>{
-    shader.fragmentShader=shader.fragmentShader
+    shader.uniforms.skyRim=skyRim;
+    shader.fragmentShader='uniform vec3 skyRim;\n'+shader.fragmentShader
       .replace('#include <roughnessmap_fragment>',`
         #include <roughnessmap_fragment>
         float varnish=.89;
@@ -145,6 +149,14 @@ function enamel(material,lit=false) {
           float brushed=clamp(varnish+nearDetail*grain*.47+stain*.84,.24,1.27);
           outgoingLight+=directionalLights[0].color*reflection*brushed*(.59*streak+.55*fleck);
         #endif
+        if(skyRim.g>0.){
+          float turned=1.-abs(dot(nonPerturbedNormal,normalize(vViewPosition)));
+          float up=inverseTransformDirection(nonPerturbedNormal,viewMatrix).y;
+          // Flat panels seen along their length stay dark; only where the skin
+          // curves away, or bends sharply at a leading edge, does it catch the sky.
+          float bent=length(fwidth(nonPerturbedNormal));
+          outgoingLight+=skyRim*(1.25*pow(turned,26.)+.75*turned*turned*smoothstep(.14,.50,bent))*smoothstep(-.25,.55,up);
+        }
         #include <opaque_fragment>
       `);
   };
