@@ -30,3 +30,8 @@ html[data-theme] #menu .homeActions #fly:hover{background:linear-gradient(100deg
 .lantern b{font:700 30px/1 Barlow,sans-serif;color:#ffbd78}
 .lantern span{font:500 14px/1.35 Barlow,sans-serif}
 .lantern + .action{margin-top:10px}
+/* A narrow phone held upright: the name has the first row to itself, the buttons stand under it, the credit under those. */
+@media (orientation:portrait) and (max-width:520px){
+  #menu header{inset:calc(var(--top) + clamp(54px,calc(15.34vw + 8px),96px)) var(--right) auto auto}
+  #menu .utility{--extra-row:48px}
+}

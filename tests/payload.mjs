@@ -95,10 +95,10 @@ test('successively heavier bombs increase mass, drag and blast size',()=>{
 
 test('mixed pairs deplete by rail with matching labels, mass and drag',()=>{
   const {f}=start({tip:'missileLite',outer:'missile',inner:'tankLite'}),kit=f.loadout;
-  assert.equal(manifest(kit),'2 K-2   /   2 AIM-9   /   3,820 kg fuel');
-  assert.equal(weaponLabel(configure(presets.Dogfight),true),'AIM-9 × 4');
+  assert.equal(manifest(kit),'2 K-2   /   2 T-12   /   3,820 kg fuel');
+  assert.equal(weaponLabel(configure(presets.Dogfight),true),'T-12 × 4');
   for(const [count,label,tips,wing] of [[4,'K-2 × 2+2',2,2],[3,'K-2 × 1+2',1,2],
-    [2,'AIM-9 × 2',0,2],[1,'AIM-9 × 1',0,1],[0,'AIM-9 × 0',0,0]]){
+    [2,'T-12 × 2',0,2],[1,'T-12 × 1',0,1],[0,'T-12 × 0',0,0]]){
     kit.missiles=count;consume(f,0);
     assert.equal(weaponLabel(kit,true),label);
     assert.equal(weight(kit,f.fuel),tips*57+wing*86+736);

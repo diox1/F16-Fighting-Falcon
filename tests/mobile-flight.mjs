@@ -223,7 +223,7 @@ test('mobile HUD leaves navigation, the notch, and the stores row clear',()=>{
       fillText(s,x,y){labels.push({s,x,y})},strokeRect(x,y,w,h){boxes.push({x,y,w,h})}
     },{get:(o,k)=>o[k]??noop});
     drawHud(c,W,H,f,{sandbox:true,air:true},camera,{},0,0,{bounds},false,0,true);
-    const heading=boxes[0],ammo=labels.find(p=>p.s.startsWith('AIM-9'));
+    const heading=boxes[0],ammo=labels.find(p=>p.s.startsWith('T-12'));
     if(W>H){
       assert.ok(heading.x+heading.w<W-bounds.nav-bounds.right);
       assert.ok(heading.y>=bounds.top-1);

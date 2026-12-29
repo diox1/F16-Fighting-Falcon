@@ -116,7 +116,7 @@ for(const file of files){
   }
 }
 // No name of the plane's maker or the air force in anything a visitor can load.
-for(const file of files)if(/falcon|f-?16/i.test(file)||/\.(js|html|css|json|svg|txt)$/.test(file)&&/F-?16\b|[Ff]alcon|FALCON|USAF|Lockheed/.test(readFileSync(join(out,file),'utf8')))foreign.push(file+': a name that stays out');
+for(const file of files)if(/falcon|f-?16/i.test(file)||/\.(js|html|css|json|svg|txt)$/.test(file)&&/F-?16\b|[Ff]alcon|FALCON|USAF|Lockheed|Sidewinder|AIM-?9/.test(readFileSync(join(out,file),'utf8')))foreign.push(file+': a name that stays out');
 if(foreign.length){console.error('Foreign addresses:\n'+foreign.join('\n'));process.exit(1)}
 const mb=list=>(list.reduce((a,f)=>a+statSync(join(out,f)).size,0)/1e6).toFixed(1)+' MB';
 console.log('dist-site: '+files.length+' files, '+mb(files)+'; code '+mb(files.filter(f=>f.endsWith('.js')))+', first flight about '+

@@ -37,7 +37,7 @@ test('scam and invitation filters allow ordinary chat, official links and callsi
   for(const text of ['Glacier Pass','carrier landing class','cockpit glass','missiles hit',
     'Black Hawk','Night Shift','Grapple','Scunthorpe','arsenal','Hancock','Dickens',
     'Pilot Scarlett','assists','assault','grass','launching missile no. 3','F-16',
-    'AIM-9','B-455','B-125','turn left immediately','As 5 jets','all aircraft',
+    'T-12','B-455','B-125','turn left immediately','As 5 jets','all aircraft',
     'Free Flight','pass 400 knots','Fox Two','Ready at 5','get me back','Press T. Me too.',
     'https://github.com/sumohax0r/F16-Fighting-Falcon','on Discord for voice chat',
     'discord.com/channels','mydiscord.gg','t.meeting','We hit Mach 1.5. Great flight!'])

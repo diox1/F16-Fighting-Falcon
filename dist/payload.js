@@ -1,9 +1,9 @@
 // Symmetric pairs on the six rails of the game's aircraft. Mass, fuel and
 // handling are per store and tuned for short game sessions.
 export const catalog={
-  missile:{type:'missile',name:'AIM-9 Sidewinder',code:'AIM-9',mass:86,drag:.095,fuel:0,detail:'Longer flight, wider turns'},
+  missile:{type:'missile',name:'T-12 Ember',code:'T-12',mass:86,drag:.095,fuel:0,detail:'Longer flight, wider turns'},
   missileLite:{type:'missile',name:'K-2 Swift',code:'K-2',mass:57,drag:.062,fuel:0,detail:'Tighter turns, shorter flight'},
-  missileHeavy:{type:'missile',name:'V-6 Longbow',code:'V-6',mass:128,drag:.142,fuel:0,detail:'High speed and reach, wide turns'},
+  missileHeavy:{type:'missile',name:'V-6 Longreach',code:'V-6',mass:128,drag:.142,fuel:0,detail:'High speed and reach, wide turns'},
   rocketPod:{type:'missile',name:'P-6 rocket pod',code:'P-6',mass:151,drag:.25,fuel:0,rounds:6,roundMass:19,detail:'6 rockets per pod, loose grouping'},
   bombLite:{type:'bomb',name:'B-125 light bomb',code:'B-125',mass:125,drag:.16,fuel:0,detail:'125 kg, light casing and shallow descent'},
   bomb:{type:'bomb',name:'T-47 guided bomb',code:'T-47',mass:230,drag:.28,fuel:0,detail:'Quick descent, short glide'},
@@ -98,7 +98,7 @@ export function weaponRail(kit,air){
   return remaining(kit,'tip')||catalog[kit.outer].type!=='missile'?'tip':'outer';
 }
 export function weaponCode(kit,air){
-  if(!kit)return air?'AIM-9':'T-47';
+  if(!kit)return air?'T-12':'T-47';
   const item=catalog[kit[weaponRail(kit,air)]];
   if(item.type===(air?'missile':'bomb'))return item.code;
   return air?'MSL':'BOMB';
