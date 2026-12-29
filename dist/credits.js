@@ -1,7 +1,7 @@
 import {art} from './edition.js';
 
-export const source='https://github.com/sumohax0r/F16-Fighting-Falcon';
-export const creditLine='Built on F-16 Fighting Falcon by sumohax0r, MIT';
+export const source='https://github.com/sumohax0r';
+export const creditLine='Built on a flight game by sumohax0r, MIT';
 const mit=`MIT License
 
 Copyright (c) 2026 sumohax0r

@@ -42,7 +42,7 @@ for(const name of readdirSync(join(src,'sfx')))pieces['sfx/'+name]=[put(name,rea
 // Licences keep their names. The credits link to them.
 for(const name of readdirSync(src,{recursive:true}).map(String).filter(n=>/LICENSE\.txt$/.test(n)))copyFileSync(join(src,name),join(assets,name));
 copyFileSync(join(root,'LICENSE'),join(out,'LICENSE.txt'));
-copyFileSync(join(root,'THIRD_PARTY_NOTICES.md'),join(out,'THIRD_PARTY_NOTICES.txt'));
+writeFileSync(join(out,'THIRD_PARTY_NOTICES.txt'),readFileSync(join(root,'THIRD_PARTY_NOTICES.md'),'utf8').replace('[F-16 Fighting Falcon](https://github.com/sumohax0r/F16-Fighting-Falcon), copyright','a flight game by [sumohax0r](https://github.com/sumohax0r), copyright'));
 copyFileSync(join(src,'share.jpg'),join(out,'share.jpg'));
 
 let html=readFileSync(join(src,'index.html'),'utf8');
@@ -60,6 +60,7 @@ const css=named(await build({...shared,entryPoints:[join(tmp,'all.css')],plugins
 }}]}),'all.css');
 const worker=named(await build({...shared,entryPoints:[join(src,'cloud-worker.js')]}),'cloud-worker.js');
 const swap={name:'served names',setup(b){
+  b.onLoad({filter:/interior\.js$/},({path})=>({contents:readFileSync(path,'utf8').replace("'F-16C cockpit'","'Cockpit'")}));
   b.onLoad({filter:/pieces\.js$/},()=>({contents:'export const pieces='+JSON.stringify(pieces)+';'}));
   b.onLoad({filter:/atmosphere\.js$/},({path})=>{
     const code=readFileSync(path,'utf8'),next=code.replace("'./cloud-worker.js'",JSON.stringify('./'+worker));
@@ -100,6 +101,7 @@ html=html.replace(/<link rel="modulepreload"[^>]*>\n/g,'')
     return k+'="'+at(url)+'"';
   })
   .replace("import('./main.js')","import('"+at(main)+"')");
+html=html.replace('</body>',()=>'<script>(/(^|\\.)honestapps\\.io$/.test(location.hostname)||/^\\?qa\\b/.test(location.search))&&import("/count.js")</script>\n</body>'); // the site's visitor counter
 writeFileSync(join(out,'index.html'),html);
 writeFileSync(join(out,'app.json'),readFileSync(join(src,'app.webmanifest'),'utf8').replaceAll('"./"','"'+base+'"').replace(/"(icon-[^"]+)"/g,(_,f)=>'"'+at(f)+'"'));
 
@@ -109,10 +111,12 @@ for(const file of files){
   if(!/\.(js|html|css|json)$/.test(file))continue;
   for(const [url] of readFileSync(join(out,file),'utf8').matchAll(/(?:https?|wss?):\/\/[\w.-]+[^\s"'`)]*/g)){
     const allowed=url.startsWith('https://www.honestapps.io/games/fjordlight')||url.startsWith('http://www.w3.org/')||
-      url==='https://ogp.me/ns#'||url==='https://github.com/sumohax0r/F16-Fighting-Falcon';
+      url==='https://ogp.me/ns#'||url==='https://github.com/sumohax0r';
     if(!allowed)foreign.push(file+': '+url);
   }
 }
+// No name of the plane's maker or the air force in anything a visitor can load.
+for(const file of files)if(/falcon|f-?16/i.test(file)||/\.(js|html|css|json|svg|txt)$/.test(file)&&/F-?16\b|[Ff]alcon|FALCON|USAF|Lockheed/.test(readFileSync(join(out,file),'utf8')))foreign.push(file+': a name that stays out');
 if(foreign.length){console.error('Foreign addresses:\n'+foreign.join('\n'));process.exit(1)}
 const mb=list=>(list.reduce((a,f)=>a+statSync(join(out,f)).size,0)/1e6).toFixed(1)+' MB';
 console.log('dist-site: '+files.length+' files, '+mb(files)+'; code '+mb(files.filter(f=>f.endsWith('.js')))+', first flight about '+

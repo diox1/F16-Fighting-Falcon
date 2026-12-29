@@ -106,7 +106,7 @@ test('new admissions carry page build and respect streamed or rejected patch sta
   const push=data=>stream.enqueue(new TextEncoder().encode(JSON.stringify({type:'update',...data})+'\n'));
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
     const what=url.split('/').at(-1);
-    calls.push([what,opts.headers['X-Falcon-Build']]);
+    calls.push([what,opts.headers['X-Flight-Build']]);
     if(what==='join')return Response.json({error:'Update pending',update:queued},{status:503});
     if(what==='create')return Response.json({queue:ticket},{status:202});
     if(what==='claim')return Response.json({room,token:'t',id:'one'});

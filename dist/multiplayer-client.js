@@ -48,7 +48,7 @@ function interpolate(a,b,t){
 }
 
 const tidy=text=>text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').trim();
-export const playerBuild=globalThis.document?.querySelector?.('meta[name="falcon-build"]')?.content||'dev';
+export const playerBuild=globalThis.document?.querySelector?.('meta[name="flight-build"]')?.content||'dev';
 const admissions=new Set(['create','join','claim','start']);
 export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=()=>{},onError=()=>{},onExit=()=>{},base='/multiplayer/'}={}){
   const root=base.replace(/\/*$/,'/');
@@ -83,9 +83,9 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
     const headers={};
     if(admissions.has(path)){
       if(updates?.blocked)throw new Error(updates.stale?'Reload the game to play.':'New matches are paused for an update.');
-      headers['X-Falcon-Build']=updates?.build||playerBuild;
+      headers['X-Flight-Build']=updates?.build||playerBuild;
     }
-    if(stream)headers['X-Falcon-Frames']='compact-1';
+    if(stream)headers['X-Flight-Frames']='compact-1';
     if(s)headers.Authorization='Bearer '+s.token;
     if(body)headers['Content-Type']='application/json';
     // Allow the service's HttpOnly identity cookie. Never follow redirects

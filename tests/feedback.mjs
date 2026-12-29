@@ -42,7 +42,7 @@ async function fixture(t,{persistent=false,storage=true}={}){
   async function request(path,expected,{body,raw,cookie,csrf,origin=base,ip='192.0.2.1',type='application/json'}={}){
     const headers={'X-Real-IP':ip,'User-Agent':'AnonymousFeedbackTest/1','Origin':origin};
     if(cookie)headers.Cookie=cookie;
-    if(csrf)headers['X-Falcon-CSRF']=csrf;
+    if(csrf)headers['X-Flight-CSRF']=csrf;
     const post=body!==undefined||raw!==undefined;
     if(post)headers['Content-Type']=type;
     const response=await fetch(base+path,{method:post?'POST':'GET',headers,body:raw??JSON.stringify(body),

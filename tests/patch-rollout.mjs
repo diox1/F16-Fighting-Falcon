@@ -17,7 +17,7 @@ async function fixture(t){
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const root=join(dir,'deploy'),source=join(dir,'source');
   for(const d of [root,join(source,'dist'),join(source,'server')])mkdirSync(d,{recursive:true});
-  writeFileSync(join(source,'dist/index.html'),'<meta name="falcon-build" content="dev">');
+  writeFileSync(join(source,'dist/index.html'),'<meta name="flight-build" content="dev">');
   writeFileSync(join(source,'dist/main.js'),'export const flight=true;');
   writeFileSync(join(source,'dist/fjord.bin'),'fixture');
   writeFileSync(join(source,'server/index.mjs'),'export const server=true;');
@@ -62,7 +62,7 @@ test('operator waits for the last real match, switches both site and API, then a
   const status=async()=> (await fetch(url+'/multiplayer/update')).json();
   async function post(path,body,token,build=old){
     const response=await fetch(url+'/multiplayer/'+path,{method:'POST',body:JSON.stringify(body),
-      headers:{'Content-Type':'application/json','X-Falcon-Build':build,...(token&&{Authorization:'Bearer '+token})}});
+      headers:{'Content-Type':'application/json','X-Flight-Build':build,...(token&&{Authorization:'Bearer '+token})}});
     return {status:response.status,...(response.status===204?{}:await response.json())};
   }
   const draft={name:'Lead',title:'Test flight'},pilots=[];

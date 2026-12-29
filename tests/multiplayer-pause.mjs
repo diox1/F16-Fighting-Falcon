@@ -29,7 +29,7 @@ async function setup(t,options={}){
     return data;
   }
   async function listen(p,compact=false){
-    const stream=await fetch(root+'stream',{headers:{...auth(p),...(compact&&{'X-Falcon-Frames':'compact-1'})},
+    const stream=await fetch(root+'stream',{headers:{...auth(p),...(compact&&{'X-Flight-Frames':'compact-1'})},
       signal:AbortSignal.timeout(12000)});
     assert.equal(stream.status,200);
     const reader=stream.body.pipeThrough(new TextDecoderStream()).getReader();

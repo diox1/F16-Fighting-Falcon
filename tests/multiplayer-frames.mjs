@@ -76,7 +76,7 @@ async function setup(t){
   }
   async function listen(key,format){
     const res=await fetch(base+'stream',{signal:abort.signal,headers:{Authorization:'Bearer '+key,
-      ...(format?{'X-Falcon-Frames':format}:{})}});
+      ...(format?{'X-Flight-Frames':format}:{})}});
     assert.equal(res.status,200);
     const reader=res.body.getReader(),decoder=new TextDecoder();
     let pending='';
@@ -249,8 +249,8 @@ test('a browser asking for compact frames can use a server that ignores negotiat
   let header;
   server.prependListener('request',req=>{
     if(req.url==='/multiplayer/stream'){
-      header=req.headers['x-falcon-frames'];
-      delete req.headers['x-falcon-frames'];
+      header=req.headers['x-flight-frames'];
+      delete req.headers['x-flight-frames'];
     }
   });
   let receive;

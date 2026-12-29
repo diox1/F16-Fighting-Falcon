@@ -7,7 +7,7 @@ import {validBuildId} from '../server/updates.mjs';
 
 const source=fileURLToPath(new URL('../',import.meta.url));
 const badge=/<span class="version">([\d.]+)\s+<b>Alpha<\/b><\/span>/g;
-const stamp=/<meta name="falcon-build" content="([^"]+)">/g;
+const stamp=/<meta name="flight-build" content="([^"]+)">/g;
 const heading=/^## ([\d.]+) · Alpha\r?$/gm;
 
 function single(text,pattern,label){

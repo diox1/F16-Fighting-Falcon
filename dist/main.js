@@ -374,7 +374,7 @@ let turntable=0;
 function loadout(backTo=null){
   menuOpen('loadout');
   modal('Loadout',
-    '<div id="bayLoad" role="status"><svg class="loadFalcon" aria-hidden="true" viewBox="0 0 112 68"><use href="#loaderShape"/><use href="#loaderProfile"/></svg><strong>Loading loadout</strong></div>'+
+    '<div id="bayLoad" role="status"><svg class="loadJet" aria-hidden="true" viewBox="0 0 112 68"><use href="#loaderShape"/><use href="#loaderProfile"/></svg><strong>Loading loadout</strong></div>'+
     '<div class="bayStage" id="turntable" aria-label="Drag to rotate aircraft"></div>'+
     '<div id="bayControls" inert aria-busy="true">'+
       '<div class="baySpec">'+
@@ -788,6 +788,8 @@ async function manageMatch(action){
     if(control)control.disabled=false;
   }
 }
+// The site's own counter: when a flight begins and how it ends, nothing else (public/count.js there).
+function run(phase,more){try{(window.haCount||=[]).push(['run',{phase,...more}])}catch{}}
 function pauseMenu(){
   if(inMatch()){
     const {paused,actions,notice}=matchOptions(lobby.net.room,lobby.net.id);
@@ -816,11 +818,13 @@ function pause(manual=true){
   if(!active||finished||loading||dialog)return;
   if(manual)menuOpen('pause');
   if(!inMatch())engine.pause();
+  try{(window.haCount||=[]).push(['pause',true])}catch{}
   pauseMenu();
 }
 function resume(){
   if(!active||finished)return;
   hide();sound.start();if(!inMatch())engine.resume();
+  try{(window.haCount||=[]).push(['pause',false])}catch{}
 }
 function showMap(){
   if(!active||finished)return;
@@ -860,6 +864,7 @@ function result(f,m){
     track('personal_best',{mission_id:currentId,seconds:Math.round(f.time)});
   }
   if(won)save();
+  run('end',{how:won?'won':'lost'});
   const stats=[['Flight time',formatTime(f.time)],['Distance',(f.distance/NM).toFixed(1)+' NM'],['Top speed','Mach '+f.maxMach.toFixed(2)],['Peak altitude',Math.round(f.maxAlt*FT).toLocaleString('en-US')+' ft']];
   if(currentId===8)stats[3]=['Gates cleared',m.index+' / '+m.path.length];
   if(currentId===5)stats[3]=['Missiles fired',m.shots];
@@ -885,6 +890,7 @@ function result(f,m){
 function menu(stay=false){
   pendingMatchAction=null;
   $('matchPaused').hidden=true;
+  if(active&&!finished)run('end',{how:'quit'});
   if(active&&!finished)engine.endFlight(stay===true?(lobby.net.room?'lobby':'disconnect'):'quit');
   if(stay!==true&&lobby.net.room)lobby.leave();
   generation++;loading=false;active=false;finished=false;score();
@@ -924,7 +930,7 @@ async function launch(id,net=null){
     if(g!==generation||!net&&requireNewBuild())return;
     game.start(id,net);
     if(id===12)beginScore();else leaveScore();
-    active=true;loading=false;score();activity();
+    active=true;loading=false;score();activity();run('play');
     $('menu').hidden=true;$('flight').hidden=false;$('loading').hidden=true;
     $('pause').title=net?'Match menu (Esc)':'Pause (Esc)';
     $('pause').innerHTML=icon(net?'matchMenu':'pause');

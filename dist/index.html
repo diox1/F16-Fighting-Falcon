@@ -2,7 +2,7 @@
 <html lang="en" prefix="og: https://ogp.me/ns#">
 <head>
 <meta charset="utf-8">
-<meta name="falcon-build" content="dev">
+<meta name="flight-build" content="dev">
 <title>Fjordlight</title>
 <meta name="description" content="Fly a night-dark jet through the fjords, right in your browser. Free flight, ten missions, nothing to install.">
 <link rel="canonical" href="https://www.honestapps.io/games/fjordlight">
@@ -34,7 +34,6 @@
 <link rel="preload" href="logo.webp" as="image" fetchpriority="high">
 <link rel="preload" href="title-4k.webp" as="image" media="(min-aspect-ratio: 3/2)" fetchpriority="high">
 <link rel="modulepreload" href="main.js">
-<meta name="robots" content="noindex">
 <link rel="modulepreload" href="game.js">
 <link rel="modulepreload" href="three.module.js">
 <link rel="modulepreload" href="three.core.min.js">
@@ -44,7 +43,7 @@
 <link rel="preload" href="granite.png" as="fetch" crossorigin>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="dispatch.css">
-<link rel="stylesheet" href="falcon.css">
+<link rel="stylesheet" href="jet.css">
 <link rel="stylesheet" href="lobby.css">
 <link rel="stylesheet" href="fullscreen.css">
 <link rel="stylesheet" href="mobile-menu.css">
@@ -142,7 +141,7 @@
       <img src="title-4k.webp" alt="" fetchpriority="high">
     </picture>
     <div class="startCopy">
-      <svg class="loadFalcon" aria-hidden="true" viewBox="0 0 112 68">
+      <svg class="loadJet" aria-hidden="true" viewBox="0 0 112 68">
         <use href="#loaderShape"/>
         <use href="#loaderProfile"/>
       </svg>
@@ -220,7 +219,7 @@
     <div id="content"></div>
   </section>
 </div>
-<div id="loading" hidden><img src="logo.webp" alt=""><strong id="loadTitle">Preparing flight</strong><svg class="loadFalcon" aria-hidden="true" viewBox="0 0 112 68"><use href="#loaderShape"/><use href="#loaderProfile"/></svg><div class="loadMeter"><div class="loadLine"><span id="loadBytes"></span></div><progress id="loadProgress" max="1" value="0" aria-label="Flight data loaded"></progress></div><div id="loadStatus" role="status">Loading flight data</div><button id="cancelLoad">Back to menu</button></div>
+<div id="loading" hidden><img src="logo.webp" alt=""><strong id="loadTitle">Preparing flight</strong><svg class="loadJet" aria-hidden="true" viewBox="0 0 112 68"><use href="#loaderShape"/><use href="#loaderProfile"/></svg><div class="loadMeter"><div class="loadLine"><span id="loadBytes"></span></div><progress id="loadProgress" max="1" value="0" aria-label="Flight data loaded"></progress></div><div id="loadStatus" role="status">Loading flight data</div><button id="cancelLoad">Back to menu</button></div>
 <div id="holdExit" hidden>Hold Esc to exit fullscreen</div>
 <script type="module">
   // This must work even when a dependency in the game module graph fails.

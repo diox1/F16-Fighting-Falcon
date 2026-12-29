@@ -331,7 +331,7 @@ export function createMultiplayerServer({
     if(action==='health'&&method==='GET')return json(res,200,{ok:true});
     if(action==='update'&&method==='GET'){
       limit('update:'+ip,900,10000);
-      if(updates.enabled)res.setHeader('X-Falcon-Patching','1');
+      if(updates.enabled)res.setHeader('X-Flight-Patching','1');
       return json(res,200,updates.status());
     }
     if(action==='list'&&method==='GET'){
@@ -341,7 +341,7 @@ export function createMultiplayerServer({
     if(!(method==='POST'&&actions.has(action)||method==='GET'&&action==='stream'))failure(404,'Unknown action');
     if(action==='create'||action==='join'){
       const b=await read(req);
-      updates.admit(req.headers['x-falcon-build']);
+      updates.admit(req.headers['x-flight-build']);
       const data=access(action,b,ip,registry?visitor(req,res,ip,region):null);
       return json(res,data.queue?202:200,data);
     }
@@ -350,7 +350,7 @@ export function createMultiplayerServer({
       const ticket=req.headers.authorization?.match(/^Bearer (q_[A-Za-z0-9_-]{32})$/)?.[1];
       if(!ticket)failure(401,'Queue ticket required');
       await read(req);
-      if(action==='claim')updates.admit(req.headers['x-falcon-build']);
+      if(action==='claim')updates.admit(req.headers['x-flight-build']);
       const data=gate.request(action,ticket);
       return json(res,!data?204:data.queue?202:200,data);
     }
@@ -358,7 +358,7 @@ export function createMultiplayerServer({
     if(!key||!sessions.has(key))failure(401,'Session ended');
     if(action==='stream'){
       limit('stream:'+ip,180);
-      return stream(sessions.get(key),res,req.headers['x-falcon-frames']==='compact-1');
+      return stream(sessions.get(key),res,req.headers['x-flight-frames']==='compact-1');
     }
     const b=await read(req),p=sessions.get(key);
     if(!p)failure(401,'Session ended');
@@ -385,7 +385,7 @@ export function createMultiplayerServer({
           'Check base range, gear and weapon readiness':'Wait for a lock and a ready missile');
       return json(res,204);
     }
-    if(action==='start')updates.admit(req.headers['x-falcon-build']);
+    if(action==='start')updates.admit(req.headers['x-flight-build']);
     return json(res,200,admin(p,action,b));
   }
   const server=createServer({maxHeaderSize:8192,requestTimeout:10000,headersTimeout:8000},(req,res)=>{

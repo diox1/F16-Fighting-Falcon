@@ -10,7 +10,7 @@ const dist=new URL('../dist/',import.meta.url);
 const all=readdirSync(dist,{recursive:true}).map(String);
 const own=all.filter(f=>/\.(js|html|css|svg|webmanifest)$/.test(f)&&!f.startsWith('three.'));
 const read=f=>readFileSync(new URL(f,dist),'utf8');
-const source='https://github.com/sumohax0r/F16-Fighting-Falcon';
+const source='https://github.com/sumohax0r';
 
 test('no file names an address of anybody else, except the credit',()=>{
   for(const file of own)for(const [url] of read(file).matchAll(/(?:https?|wss?):\/\/[\w.-]+[^\s"'`)]*/g))
@@ -36,10 +36,8 @@ test('music and radio stay off until they are ours',()=>{
 
 test('the maker\'s and the air force\'s names stay out of everything a player sees',()=>{
   const name=/F-?16|F(alcon|ALCON)|V(iper|IPER)|USAF|Air Force|AIR FORCE|Lockheed|\b0837\b/;
-  for(const file of own.filter(f=>f!=='credits.js'&&!f.endsWith('.css'))){
-    const text=read(file).replace(/^\s*(\/\/|\*|\/\*).*$/gm,'').replace(/loadFalcon|falcon\.css|falcon-build|X-Falcon-\w+/g,'')
-      .replace("group.name='F-16C cockpit'",'')
-      ;
+  for(const file of own){
+    const text=read(file).replace(/^\s*(\/\/|\*|\/\*).*$/gm,'').replace("group.name='F-16C cockpit'",''); // tools/site.mjs takes that one out
     const hit=text.split('\n').find(line=>name.test(line));
     assert.equal(hit?.trim().slice(0,120),undefined,file);
   }

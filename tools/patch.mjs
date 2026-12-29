@@ -75,7 +75,7 @@ export function stage(root,id,source){
     copyRuntime(dist,join(scratch,'dist'));
     copyRuntime(join(source,'server'),join(scratch,'server'),true);
     const index=join(scratch,'dist/index.html');
-    const marker='<meta name="falcon-build" content="dev">';
+    const marker='<meta name="flight-build" content="dev">';
     const html=readFileSync(index,'utf8');
     if(html.split(marker).length!==2)throw Error('Stage a clean checkout with the dev build marker.');
     writeFileSync(index,html.replace(marker,marker.replace('"dev"','"'+id+'"')));
@@ -119,7 +119,7 @@ function operatorStatus(port){
   return async()=>{
     const response=await fetch('http://127.0.0.1:'+port+'/multiplayer/update',{
       cache:'no-store',redirect:'error',signal:AbortSignal.timeout(2500)});
-    if(!response.ok||response.headers.get('x-falcon-patching')!=='1')
+    if(!response.ok||response.headers.get('x-flight-patching')!=='1')
       throw Error('The service must be running with FALCON_PATCH_FILE configured.');
     return response.json();
   };

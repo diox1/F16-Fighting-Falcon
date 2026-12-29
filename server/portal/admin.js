@@ -50,7 +50,7 @@ async function api(route,body){
   const headers={'Accept':'application/json'};
   if(body){
     headers['Content-Type']='application/json';
-    if(csrf)headers['X-Falcon-CSRF']=csrf;
+    if(csrf)headers['X-Flight-CSRF']=csrf;
   }
   const response=await fetch('/admin/api/'+route,{method:body?'POST':'GET',cache:'no-store',credentials:'same-origin',
     redirect:'error',headers,body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(12000)});

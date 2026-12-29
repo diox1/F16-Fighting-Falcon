@@ -145,7 +145,7 @@ function session(port,index,compact){
     return new Promise((done,fail)=>{
       const body=data?JSON.stringify(data):null;
       const headers={'X-Real-IP':address};
-      if(consumer&&compact)headers['X-Falcon-Frames']='compact-1';
+      if(consumer&&compact)headers['X-Flight-Frames']='compact-1';
       if(key)headers.Authorization='Bearer '+key;
       if(body)Object.assign(headers,{'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)});
       const req=request({hostname:host,port,localAddress:host,family:4,agent,method:body?'POST':'GET',

@@ -7,10 +7,10 @@ export const validBuildId=id=>typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{
 
 export function readBuildId(dist){
   const html=readFileSync(join(dist,'index.html'),'utf8');
-  const tag=html.match(/<meta\s+name=["']falcon-build["'][^>]*>/i);
+  const tag=html.match(/<meta\s+name=["']flight-build["'][^>]*>/i);
   if(!tag)return 'dev';
   const id=tag[0].match(/\bcontent=["']([^"']+)["']/i)?.[1];
-  if(!validBuildId(id))throw Error('Invalid falcon-build in index.html');
+  if(!validBuildId(id))throw Error('Invalid flight-build in index.html');
   return id;
 }
 

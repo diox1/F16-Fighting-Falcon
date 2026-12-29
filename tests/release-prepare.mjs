@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {prepareRelease} from '../tools/release.mjs';
 
 const paths=['package.json','dist/index.html','README.md','CHANGELOG.md'];
-const page=(build,version)=>'<meta name="falcon-build" content="'+build+'">\n'+
+const page=(build,version)=>'<meta name="flight-build" content="'+build+'">\n'+
   '<span class="version">'+version+' <b>Alpha</b></span>\n';
 
 function fixture(t){

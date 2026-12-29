@@ -147,7 +147,7 @@ export function moderation({registry,auth,rooms,remove,closeRoom,write,read,json
       if(!session.owner)fail(403,'Owner access required.');
       if(get)return json(res,200,registry.getTags());
       if(post){
-        if(req.headers['x-falcon-csrf']!==session.csrf)fail(403,'Session check failed.');
+        if(req.headers['x-flight-csrf']!==session.csrf)fail(403,'Session check failed.');
         limit('tags:'+ip,15);
         const tags=siteTags(await read(req,100000));
         if(!auth.session(req)?.owner)fail(401,'Sign in required.');
@@ -174,7 +174,7 @@ export function moderation({registry,auth,rooms,remove,closeRoom,write,read,json
       return json(res,200,{...data,live,...pressure()});
     }
     if(post){
-      if(req.headers['x-falcon-csrf']!==session.csrf)fail(403,'Session check failed.');
+      if(req.headers['x-flight-csrf']!==session.csrf)fail(403,'Session check failed.');
       if(path==='/admin/api/logout'){
         res.setHeader('Set-Cookie',auth.logout(req));
         return json(res,200,{ok:true});

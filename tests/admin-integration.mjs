@@ -35,7 +35,7 @@ async function fixture(t){
     if(origin)headers.Origin=origin;
     if(token)headers.Authorization='Bearer '+token;
     if(cookie)headers.Cookie=cookie;
-    if(csrf)headers['X-Falcon-CSRF']=csrf;
+    if(csrf)headers['X-Flight-CSRF']=csrf;
     if(body)headers['Content-Type']='application/json';
     const res=await fetch(base+path,{method:body?'POST':'GET',headers,
       body:body&&JSON.stringify(body),signal:AbortSignal.timeout(6500)});

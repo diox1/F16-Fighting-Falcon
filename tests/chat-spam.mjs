@@ -49,7 +49,7 @@ test('different messages can also flood chat, but moderator notices remain avail
   now+=2000;
   service.chat(room,lead,'Five','team');
   for(let i=0;i<5;i++){
-    const status=await service.portal({method:'POST',headers:{'x-falcon-csrf':'test'},
+    const status=await service.portal({method:'POST',headers:{'x-flight-csrf':'test'},
       body:{action:'message',code:room.code,text:'Hold position'}},
       {setHeader(){}},'/admin/api/action','127.0.0.1');
     assert.equal(status,200);

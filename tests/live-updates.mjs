@@ -36,7 +36,7 @@ async function setup(t,options={}){
   async function post(path,body={},token,build=current){
     const res=await fetch(root+path,{method:'POST',body:JSON.stringify(body),headers:{
       'Content-Type':'application/json',...(token&&{Authorization:'Bearer '+token}),
-      ...(build&&{'X-Falcon-Build':build})
+      ...(build&&{'X-Flight-Build':build})
     }});
     return {status:res.status,...(res.status!==204&&await res.json())};
   }
@@ -44,7 +44,7 @@ async function setup(t,options={}){
     const res=await fetch(root+'update');
     assert.equal(res.status,200);
     assert.equal(res.headers.get('cache-control'),'no-store');
-    assert.equal(res.headers.get('x-falcon-patching'),'1');
+    assert.equal(res.headers.get('x-flight-patching'),'1');
     return res.json();
   }
   const queue=(id=next,validating)=>writeFileSync(patchFile,JSON.stringify({next:id,validating}));
@@ -139,7 +139,7 @@ test('a start whose body arrives after a drain begins cannot reopen the drained 
   const {token}=await post('create',draft);
   const accepted=once(server,'request');
   const req=request(root+'start',{method:'POST',headers:{
-    'Content-Type':'application/json','X-Falcon-Build':current,Authorization:'Bearer '+token}});
+    'Content-Type':'application/json','X-Flight-Build':current,Authorization:'Bearer '+token}});
   const answer=once(req,'response');
   req.write('{"match":');
   await accepted;
@@ -194,7 +194,7 @@ test('a victory display still holds the release until its room returns to the lo
 
 test('build stamp stays fixed for the life of a running server and the marker stays private',async t=>{
   const dist=scratch(t);
-  const stamp=id=>writeFileSync(join(dist,'index.html'),'<meta name="falcon-build" content="'+id+'">');
+  const stamp=id=>writeFileSync(join(dist,'index.html'),'<meta name="flight-build" content="'+id+'">');
   stamp(current);
   assert.equal(readBuildId(dist),current);
   const {status,queue}=await setup(t,{dist,buildId:undefined});
@@ -209,7 +209,7 @@ test('build stamp stays fixed for the life of a running server and the marker st
 test('unstamped local servers stay playable without enabling a patch control plane',async t=>{
   const {root,post}=await setup(t,{buildId:'dev',patchFile:''});
   const res=await fetch(root+'update');
-  assert.equal(res.headers.has('x-falcon-patching'),false);
+  assert.equal(res.headers.has('x-flight-patching'),false);
   assert.deepEqual(await res.json(),{...expected('ready'),current:'dev'});
   assert.equal((await post('create',draft,null,null)).status,200);
 });
