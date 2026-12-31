@@ -83,7 +83,7 @@ if(process.argv[2]==='--link'){
     }
   });
   test('the title uses a native 4K engine plate, responsive variants and a transparent logo',()=>{
-    assert.ok(html.includes('<title>Fjordlight</title>'));
+    assert.ok(html.includes('<title>Fjordlight · Jet flying game in your browser, free</title>'));
     assert.equal(html.includes('VIPER'),false);
     assert.deepEqual([...html.matchAll(/data-icon="[^"]+">(Free Flight|Loadout|Missions|Settings)<\/button>/g)].map(m=>m[1]),['Free Flight','Loadout','Missions','Settings']);
     for(const [key,w,h] of [['title-4k',3840,2160],['title-tablet',1920,1440],['title-portrait',1080,2160]]){
