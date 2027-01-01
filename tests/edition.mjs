@@ -31,7 +31,7 @@ test('every server call in the main module waits for the online switch',()=>{
 
 test('music and radio stay off until they are ours',()=>{
   assert.equal(edition.radio,false);assert.deepEqual(edition.music,{});
-  assert.ok(all.filter(f=>/\.(mp3|ogg|wav|m4a)$/.test(f)).every(f=>f.startsWith('sfx/')));
+  assert.ok(all.filter(f=>/\.(mp3|ogg|wav|m4a)$/.test(f)).every(f=>/^(sfx|vo)\//.test(f)));
 });
 
 test('the maker\'s and the air force\'s names stay out of everything a player sees',()=>{

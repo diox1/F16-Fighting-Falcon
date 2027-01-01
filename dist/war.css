@@ -250,3 +250,6 @@
   .touchDevice #war .warGun span{display:none}.touchDevice #war .warGun{grid-template-columns:96px}
   .touchDevice #flight.warring #task{width:max-content;max-width:88vw}
 }
+#flight.warring #taskText{white-space:pre-wrap}
+#war .warHull,#war .warGun{background:#0b1428b8;border-radius:10px;padding:6px 12px}
+@media (orientation:portrait) and (max-width:760px){.touchDevice #war .warHull{grid-template-columns:auto 84px auto;gap:2px 8px;padding:5px 10px}.touchDevice #war .warGun{padding:5px 8px}}

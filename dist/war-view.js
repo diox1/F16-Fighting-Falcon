@@ -105,7 +105,7 @@ void main(){
   if(edge<0.)discard;
   vec2 big=cell(w.xz/150.+n1(w.xz*.012)*.5),small=cell(w.xz/34.);
   float px=max(1.,d*.0012);
-  float crack=smoothstep(.02,.05+px*.01,big.x),fine=mix(1.,smoothstep(.0,.07,small.x),clamp(1.-d/2600.)*.5);
+  float crack=smoothstep(.02,.05+px*.01,big.x),fine=mix(1.,smoothstep(.0,.07,small.x),clamp(1.-d/2600.,0.,1.)*.5);
   float snow=.78+.2*n1(w.xz*.02)+.1*n1(w.xz*.13);
   vec3 c=mix(vec3(.10,.17,.22),vec3(.84,.91,.97)*snow,crack*(.72+.28*fine));
   c=mix(vec3(.55,.72,.8),c,smoothstep(0.,26.,edge));

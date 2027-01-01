@@ -334,7 +334,7 @@ const moth={
         w.from=w.f.pos.clone();w.guide=m;
       },step(w){
         const left=w.hunters.filter(u=>u.alive).length,home=flatDistance(w.f.pos,field);
-        w.text='Turn back for Moth   '+left+' on him    or fly on home   '+(home/1000).toFixed(1)+' km';w.ratio=.7+.3*(1-left/w.hunters.length);
+        w.text='Save Moth, '+left+' on him   or home, '+(home/1000).toFixed(1)+' km';w.ratio=.7+.3*(1-left/w.hunters.length);
         if(!left){w.home=w.moth.alive;return true}
         if(!w.moth.alive||flatDistance(w.f.pos,w.moth.pos)>6500||home<1800){w.home=false;return true}
       }},
