@@ -623,6 +623,7 @@ void main(){
   // Cool, waxy needles catch the skylight. Conifer groups retain their
   // own tint even where individual needles are smaller than a pixel.
   wood*=mix(vec3(.88,1.,1.23),vec3(1.11,1.,.84),fract(form.y*.38));
+  wood=mix(wood,vec3(.78,.84,.92),winter*(.14+.56*smoothstep(.15,.95,position.y))*(.7+.5*seed));
   float canopyLight=mix(.53+.58*smoothstep(.03,.95,position.y),1.,upView);
   float transmission=exp(-fog*max(0.,d-180.));
   // Skylight between the pilot and the tree must survive local shading

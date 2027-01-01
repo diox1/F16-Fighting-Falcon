@@ -423,7 +423,7 @@ vec3 cloudParcel(vec3 uv){
   return uv;
 }
 uniform vec3 sun,haze,ambient,sunlight,zenith;
-uniform float fog,storm,clock,base,cloud,gold,quality,variable;
+uniform float fog,storm,clock,base,cloud,gold,quality,variable,winter;
 ${weatherFieldGLSL}
 float columnCover(vec2 uv){
   return cloudFront(cloudMap,uv,clock,variable,vec2(cloud,storm)).x;
@@ -633,6 +633,7 @@ vec4 reflectedBank(vec3 origin,vec3 ray,float cloudLight){
   vec3 crowns=textureLod(woods,(xz+36.*climate)/636.,lod+1.2).rgb;
   float trees=cover(vec3(xz.x,y,xz.y),n.y+.26*(crowns.r-.5),patches.x);
   float snow=smoothstep(1250.,1640.,y+710.*(n.y-.85)+274.*(patches.x-.5));
+  snow=max(snow,winter*smoothstep(.62,.84,n.y)*(1.-.45*trees));
   vec3 cliff=mix(vec3(.104,.112,.117),vec3(.34,.31,.259),patches.y);
   vec3 spruce=mix(vec3(.012,.035,.016),vec3(.081,.157,.042),crowns.b);
   if(origin.y>3.)spruce=autumn(spruce,smoothstep(.45,.70,.5*patches.y+.32*crowns.b+.18*crowns.g));
@@ -1167,6 +1168,13 @@ void main(){
   vec3 asphalt=mix(vec3(.236,.221,.177),vec3(.083,.083,.081),smoothstep(.65,.76,pave));
   asphalt+=vec3(.14,.12,.075)*smoothstep(.86,.97,pave);
   c=mix(c,asphalt,shoulder);
+  // The campaign's winter: fresh snow lies on everything flat enough to
+  // hold it, thin under the firs, cleared off the roads and the shore.
+  if(winter>0.){
+    float lies=winter*smoothstep(.60,.86,up+.16*noise+.10*(grit.r-.5)+.14*detail)*(1.-.88*shoulder)*smoothstep(1.,10.,p.y+5.*noise)*(1.-.40*forest);
+    c=mix(c,mix(vec3(.86,.90,.96),vec3(.58,.70,.85),clamp(.5*basin+.3*chute,0.,1.))*(.93+.14*grain.r+.06*stripe),lies);
+    snow=max(snow,lies);
+  }
   // A tilled field has no overhead fir crowns. Reduce the inherited
   // woodland normal so distant rows read as continuous swaths.
   float roughness=(.29+.092*rock+.45*forest)*(1.-.68*snow)*(1.-shoulder)*(1.-.77*cultivated);
@@ -1314,6 +1322,7 @@ void main(){
   vec3 hillside=normalize(vec3(bank.x,1.,bank.y));
   vec3 tint=mix(vec3(.024,.045,.031),vec3(.095,.095,.107),smoothstep(290.,1010.,landY));
   float snow=smoothstep(1390.,1950.,landY-760.*(1.-hillside.y));
+  snow=max(snow,.9*winter*smoothstep(.62,.84,hillside.y));
   vec3 direct=sunlight*max(0.,dot(hillside,sun));
   mountain=mix(tint,vec3(.48,.55,.61),snow)*(ambient*.74+direct*.72)+vec3(.008,.019,.032);
   skyLight=vec3(sunlightAt(world),cloudShadow(world),rise);
@@ -1713,7 +1722,7 @@ export function createTerrain(scene,noiseTex){
     stone.wrapS=stone.wrapT=T.MirroredRepeatWrapping;
     stone.anisotropy=4;stone.needsUpdate=true;
   });
-  const uniforms={...craterUniforms};
+  const uniforms={...craterUniforms,winter:{value:0}};
   for(const [name,value] of Object.entries({
     sun:new T.Vector3(-.83,.52,-.4).normalize(),haze:new T.Color(0xc6dded),
     sunlight:new T.Color(1.14,1.03,.9),ambient:new T.Color(.38,.47,.59),
@@ -1765,7 +1774,7 @@ export function createTerrain(scene,noiseTex){
     ready,elevation:uniforms.relief,
     update(camera,time,weather,quality=1){
       seekCraters(time-(weather.startTime||0));
-      uniforms.variable.value=weather.variable||0;
+      uniforms.variable.value=weather.variable||0;uniforms.winter.value=weather.winter||0;
       for(const k of ['sun','haze','sunlight','ambient','zenith','fog','base','cloud','storm','gold']){
         if(weather[k]!=null)uniforms[k].value=weather[k];
       }

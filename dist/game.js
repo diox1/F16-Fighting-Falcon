@@ -332,7 +332,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     attach(f,m,net?presets.Dogfight:plan?stationsFor(plan.fit.arms):settings.loadout);
     if(plan){f.gear=f.gearTarget=0;m.begin()}
     if(!respawn){view=settings.view;hide=false}
-    w=weather(m.weather);blendWeather(w,m.weather,15,f,graphics.noise);flash=thunderAt=0;nextFlash=5+Math.random()*4;
+    w=weather(m.weather);blendWeather(w,m.weather,15,f,graphics.noise);w.winter=plan?[0,0,.9,1][plan.flight.act]:0;flash=thunderAt=0;nextFlash=5+Math.random()*4;
     notification=0;
     if(!id&&f.grounded)toast(touch?'Hold A/B and pull up at 145 kt':'Hold Shift to accelerate · '+(settings.invert?'↓':'↑')+' to climb at 145 kt',8);
     if(net&&respawn&&f.grounded)toast((f.surface==='carrier'?'Carrier deck':'Runway 36')+'  ·  Afterburner to launch, then raise gear',7);
