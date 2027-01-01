@@ -9,7 +9,7 @@
 |---|---|---|---|
 | Tove Aspen, **Wick** (22, mechanic's daughter, talks too much when scared) | fast | quick lock, cool cannon | thin skin |
 | Bram Okoro, **Ferry** (51, flew the mail for 26 years, dry) | steady | tough, earns more salvage | slow lock |
-| Sunniva Rask, **Tinder** (36, blasted tunnels, says little) | heavy | two more bombs, wider blast | wide turns |
+| Sunniva Rask, **Tinder** (36, blasted tunnels, says little) | heavy | two more bombs, wider blast | cannon runs hot |
 | Cato Vey, **Moth** (29, was one of theirs; only if you bring him home) | night | sees in the dark, double flares | the others don't trust him at first |
 | Maud Lind, **Lamp** (64, lighthouse keeper, now the radio) | nothing | tells you the truth | |
 
@@ -20,11 +20,11 @@ Who doesn't fly speaks on the radio or flies on your wing. Shot down and landed 
 | 1 | I **Mail Run** | learn by flying with Bram: gates, burner, cannon on drifting mines, then two scouts jump you | |
 | 2 | I **Under the Door** | down the river gorge below the radar beam, pop up, bomb the dish | 2 or 3 first: the one left waiting gets worse |
 | 3 | I **Slow Boats** | three ferries full of people crossing; hold off torpedo planes and fast boats at wave height | each ferry saved pays and comes back later |
-| 4 | I **Night Mail** | northern lights, no marks on the glass: bombers only show as exhaust and in the searchlights | |
+| 4 | I **Night Mail** | northern lights, no marks on the glass: bombers only show as exhaust and under the parachute lights | |
 | 5 | I **Grey Anna** | an armoured gunship inside the fjord: guns, then bridge, then magazine, between two cliffs | |
-| 6 | II **White Road** | a truck column in the snow, one bridge; stop it before the tunnel | |
+| 6 | II **White Road** | a truck column on a snowed-in road: bring the snow shelves down on it before the tunnel | |
 | 7 | II **Open Water** | storm, no radar: find Bram's flare by eye, then guard the slow helicopter | 7 or 8 first: **8 first and Bram is gone**, 7 first and the fuel gets away |
-| 8 | II **The Kettle** | the fuel harbour: break the missile ring, one good bomb and it all goes | |
+| 8 | II **The Kettle** | the fuel harbour: three missile batteries that are blind under 90 m; break the ring, one good bomb and it all goes, get out of the bay | |
 | 9 | II **Moth** | do not shoot: fly on a deserter's wing through cloud while his own people hunt him | bring him home, or leave him |
 | 10 | II **The Cathedral** | a flying fortress above the clouds: turrets, engines, then inside its wake to the core | |
 | 11 | III **Hold the Lamps** | they come for Lantern Field from two sides at night; the field's guns shoot what you light up | the field's strength is what you left it with |
@@ -37,4 +37,6 @@ Who doesn't fly speaks on the radio or flies on your wing. Shot down and landed 
 **Money** is *crowns*, from targets, from what you protected, from an unhurt jet. It buys weapons and parts in the hangar, nothing else, and nothing costs real money.
 **Hangar.** Rails: K-2, T-12, V-6, P-6 rockets, B-125, T-47, G-8, B-455, B-910. Parts: plates, cooled cannon, engine tune, flare rack, wide seeker, field guns and repairs for Lantern Field.
 **Keys.** Space cannon (hold), X missile or bomb, Q swaps them, flares go by themselves when you break hard. Shown when needed in flight 1, all in the pause menu.
+**Radio.** Every line is spoken: recordings in `dist/vo`, cast in `tools/vo/cast.json`, made small by `tools/vo/make.sh`.
+**Winter.** Acts two and three lie in snow (`weather.winter`, set in `dist/game.js`); everything outside the campaign stays green.
 **Rules for the builder.** Flights are data plus a few lines of script in `dist/war-flights.js`; the rules in `dist/war.js` know no graphics, so `tools/war-bot.mjs` plays all of them in seconds. Saved after every flight under its own name (`fjordlight-war-v1`); nothing of the older save is touched.

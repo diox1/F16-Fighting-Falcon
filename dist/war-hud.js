@@ -15,12 +15,18 @@ export const lessons={
   gun:{key:[['Space','Hold to fire the cannon at the ring']],touch:[['GUN','Hold to fire at the ring']],pad:[['X','Hold to fire the cannon at the ring']]},
   special:{key:[['X','Fire when the ring has closed'],['T','Another target']],touch:[['Right button','Fire when the ring has closed']],pad:[['B','Fire when the ring has closed']]},
   low:{key:[['↑','Stay under the river banks. Above them their radar fills up']],touch:[['Stick','Stay under the river banks. Above them their radar fills up']],pad:[['Left stick','Stay under the river banks. Above them their radar fills up']]},
+  under:{key:[['↑','Stay close to the water. Under 90 m they cannot see you']],touch:[['Stick','Stay close to the water. Under 90 m they cannot see you']],pad:[['Left stick','Stay close to the water. Under 90 m they cannot see you']]},
+  beside:{key:[['Shift','Keep up'],['B','Slow down']],touch:[['A/B','Keep up'],['BRAKE','Slow down']],pad:[['RT','Keep up'],['LT','Slow down']]},
+  lantern:{key:[['Q','Lanterns'],['X','Let go over the dark water']],touch:[['Swap','Lanterns'],['Right button','Let go over the dark water']],pad:[['Y','Lanterns'],['B','Let go over the dark water']]},
   bomb:{key:[['Q','Bombs'],['X','Let go when the cross sits on the mark']],touch:[['Swap','Bombs'],['Right button','Let go when the cross sits on the mark']],pad:[['Y','Bombs'],['B','Let go when the cross sits on the mark']]}
 };
 export function speaker(line,pilot){
   const l=lines[line];if(!l)return null;
   return l.who===pilot&&l.or?{who:l.or[0],text:l.or[1],alt:true}:l.who===pilot?null:{who:l.who,text:l.text,alt:false};
 }
+// The takes one flight may need, by the names of their files.
+const take=(id,alt)=>id.replace('.','-')+(alt?'-or':'');
+const calls=w=>{const own=(w.flight.id==='cathedral'?'big':w.flight.id)+'.';return Object.keys(lines).filter(id=>id.startsWith(own)||id.startsWith('any.')).map(id=>[id,speaker(id,w.story.pilot)]).filter(([,s])=>s).map(([id,s])=>take(id,s.alt))};
 export function createWarHud(root,voice){
   const el=document.createElement('div');el.id='war';el.hidden=true;
   el.innerHTML='<div class="warRadio" role="status" aria-live="polite" hidden><img alt=""><div><b></b><p></p></div></div>'+
@@ -42,10 +48,13 @@ export function createWarHud(root,voice){
     }
     const rest=+(radio.dataset.rest||0)-dt;radio.dataset.rest=max(0,rest);
     if(rest>0||!w.queue.length)return;
+    // A take that is still on its way gets a moment.
+    const first=w.queue[0],alt=speaker(first.id,w.story.pilot)?.alt;
+    if(voice?.coming?.(take(first.id,alt))&&(first.late=(first.late??0)+dt)<2.5)return;
     const next=w.queue.shift(),said=speaker(next.id,w.story.pilot);
     if(!said)return;
     line=next.id;
-    const words=said.text.split(/\s+/).length,length=voice?.say?.(next.id,said.alt)||0;
+    const words=said.text.split(/\s+/).length,length=voice?.say?.(take(next.id,said.alt))||0;
     until=max(length+.35,1.5+words*.29);
     const face=cast[said.who];
     radio.hidden=false;radio.dataset.who=said.who;
@@ -57,7 +66,7 @@ export function createWarHud(root,voice){
     el.hidden=!w?.war||hide||!!w.rescue||f.crashed;
     root.classList.toggle('warring',!!w?.war);
     if(!w?.war)return;
-    if(owner!==w){reset();owner=w}
+    if(owner!==w){reset();owner=w;voice?.ready?.(calls(w))}
     talk(w,dt);
     const part=w.hull/w.hullMax,state=part<.28?'low':part<.55?'hurt':'';
     if(last.hull!==round(part*100)){last.hull=round(part*100);hull.querySelector('u').style.transform='scaleX('+part+')';hull.querySelector('b').textContent=Math.ceil(part*100);hull.className='warHull '+state}
@@ -119,6 +128,19 @@ export function createWarHud(root,voice){
       if(r<9000)say(u.name,x,y-15*S,14,'#ffe2bd');
       if((u.sea||u.tell)&&u.hp<u.hpMax){const k=34*S,v=u.hp/u.hpMax;line([[x-k/2,y+11*S],[x+k/2,y+11*S]],'#ffffff44',3);line([[x-k/2,y+11*S],[x-k/2+k*v,y+11*S]],v<.5?red:amber,3)}
       c.globalAlpha=1;
+    }
+    // The place or the person the order is about.
+    const aim=w.guide;
+    if(aim&&!w.won&&!w.lost){
+      p.copy(aim.pos);const [x,y,ok]=see(p),r=f.pos.distanceTo(aim.pos);
+      if(!ok||x<W*.07||x>W*.93||y<H*.12||y>H*.86){
+        q.copy(aim.pos).applyMatrix4(camera.matrixWorldInverse);
+        const a=atan2(-q.y,q.x),R=min(W,H)*(touch?.3:.36),ax=mid+cos(a)*R,ay=H/2+sin(a)*R*.86;
+        c.save();c.translate(ax,ay);c.rotate(a);line([[-8*S,-11*S],[6*S,0],[-8*S,11*S]],'#ffe2bd',3);c.restore();
+        say(aim.name+'  '+far(r),clamp(ax,110*S,W-110*S),ay+(sin(a)>.3?-24:24)*S,14,'#ffe2bd');
+      }else if(aim.r){
+        const k=clamp(aim.r/max(200,r)*H*.9,16*S,H*.3);c.setLineDash([7*S,9*S]);ring(x,y,k,'#ffd9a0',2);c.setLineDash([]);say(aim.name+'  '+far(r),x,y-k-14*S,15,'#ffe2bd');
+      }
     }
     // Everybody else who wants something from us.
     const mark=w.mark;

@@ -11,7 +11,7 @@ import {icon} from './icons.js';
 const {pilots,shop}=war;
 const face=who=>'<img class="face" src="'+art('faces/'+who+'.webp')+'" alt="" width="360" height="360">';
 const crowns=n=>n.toLocaleString('en-US');
-const sky=['Clear','Evening sun','Storm','Changing','Cold dawn','Grey','Night, northern lights'];
+const sky=['Clear','Evening sun','Storm','Changing','Cold dawn','Night, northern lights'];
 const acts=['','The mail still flies','The ice closes','The long night'];
 // What hangs under the wings, drawn from the side, nose to the left.
 const shape={
@@ -77,10 +77,46 @@ export function createWarRoom(host){
   // Ten lamps along the runway. The last one out ends the act.
   const lamps=()=>'<div class="lamps" role="img" aria-label="Lantern Field '+save.field+' of 100"><span>Lantern Field</span><i>'+Array.from({length:10},(_,i)=>'<u class="'+(save.field>i*10?'on':'')+'"></u>').join('')+'</i></div>';
 
+  // A page that is only told: the first evening, a new act, the end.
+  const page=(lines,button,more='')=>{
+    focus=null;let i=0;
+    html('story','<div class="told">'+more+lines.filter(Boolean).map(t=>'<p style="--i:'+(i++)+'">'+t+'</p>').join('')+'<div class="ends" style="--i:'+i+'">'+button+'</div></div>'+
+      '<button class="quit alone" data-do="back">'+icon('back')+'<span>'+(save?'Table':'Menu')+'</span></button>');
+    lay2();$('.go')?.focus({preventScroll:true});
+  };
+  const lay2=()=>{if(save)lay()};
+  const title=(small,big)=>'<small>'+small+'</small><h2>'+big+'</h2>';
+  const gone=()=>save.lost.includes('ferry'),moth=()=>!!save.done.moth?.home;
   function story(){
-    focus=null;
-    html('story','<div class="told"><p>Every winter the ice comes down the coast of Veyra and nobody can do a thing about it.</p><p>This winter somebody came down with it.</p><p>The Concord wants the fjords before they freeze shut. All that is left to say no is one airfield, one lamp and a handful of people who fly.</p><button class="go" data-do="pilots">Who flies?</button></div>'+
-      '<button class="quit alone" data-do="back">'+icon('back')+'<span>Menu</span></button>');
+    page(['Every winter the ice comes down the coast of Veyra and nobody can do a thing about it.','This winter somebody came down with it.','The Concord wants the fjords before they freeze shut. All that is left to say no is one airfield, one lamp and a handful of people who fly.'],'<button class="go" data-do="pilots">Who flies?</button>');
+  }
+  function newAct(){
+    page(save.act===2?[
+      'Grey Anna lies at the bottom of the fjord. The children have already named the fish that live in her.',
+      'The passage is freezing from both sides. The Concord cannot go home any more, so it has decided to stay.',
+      'For that it needs a road, a harbour full of fuel and some quiet. You have been asked to see to all three.'
+    ]:[
+      'The Cathedral came down on the high ice. People went out with sledges and brought back copper, a church organ and two cooks, all in working order.',
+      gone()?'There is an empty chair by the stove. Nobody moves it.':'Bram sits by the stove and tells everybody how cold the water was. It gets colder every evening.',
+      moth()?'Moth has found out where the cups are kept. That is how it starts.':'',
+      'The sun stays behind the mountain all day now. They have one great ship left, and she is coming for the lamp.'
+    ],'<button class="go" data-do="table">To the table</button>',title('Act '+['','one','two','three'][save.act],acts[save.act]));
+  }
+  function ending(){
+    const lit=save.ending==='lit',through=save.done.strait?.freighters??0;
+    page(lit?[
+      'She went out at four knots, with a lamp on every rock.',
+      'For three hundred years a light has stayed on here for any ship in trouble. It turned out that nobody had ever written down whose ship.',
+      gone()?'The first mail of the spring flew under Bram’s old number. It was eleven minutes late. He would have been furious.':'Bram took the mail out the next morning. Two bags for Veyra, and one with nine hundred letters going the other way.',
+      moth()?'Moth got a card with a foreign stamp. He read it twice and then he washed everybody’s cups.':'There is a lamp on the hill where Moth went down. Nobody will say who climbs up to light it.'
+    ]:[
+      'She went down at twenty past four, with nine hundred people. It was very quiet afterwards.',
+      'Veyra had won. The lamps had been put out for the attack, and that night nobody went to light them again.',
+      gone()?'The first mail of the spring flew under Bram’s old number. Nobody on board said a word.':'Bram flew the mail again in spring. He stopped telling the one about the cold water.',
+      moth()?'Moth had friends on her. He still comes to supper. He sits by the door.':'There was a list of names in the paper. Moth would have known most of them.'
+    ],'<button class="go" data-do="again">Begin another winter</button><span>Crowns, weapons and parts stay yours.'+(save.endings.length||save.winters?'':' The other way out is still there too.')+'</span>',
+    title('Day '+save.day,lit?'The lamps are lit':'The lamps are out')+'<div class="table4">'+['wick','ferry','tinder','moth'].map(p=>{const here=p==='moth'?moth():!save.lost.includes(p);return '<span class="'+(here?'':'gone')+'">'+face(p)+'<b>'+pilots[p].call+'</b></span>'}).join('')+'</div>');
+    el.querySelector('.told').classList.add('end',lit?'lit':'out');
   }
   function choose(first){
     const list=first?['wick','ferry','tinder']:war.crew(save);
@@ -88,7 +124,7 @@ export function createWarRoom(host){
       '<div class="crew">'+list.map(id=>{
         const p=pilots[id],ok=first||war.fitToFly(save,id);
         return '<button class="pilot" data-pilot="'+id+'" '+(ok?'':'disabled')+' aria-pressed="'+(!first&&save.pilot===id)+'">'+face(id)+'<span class="tag"><b>'+p.call+'</b><em>'+p.name+', '+p.age+'</em><q>'+p.line+'</q><i class="good">'+p.good+'</i><i class="bad">'+(ok?p.bad:'In bed until day '+save.hurt[id])+'</i></span></button>';
-      }).join('')+'</div>');
+      }).join('')+(!first&&(save.missing||gone())?'<div class="pilot away">'+face(save.missing||'ferry')+'<span class="tag"><b>'+pilots[save.missing||'ferry'].call+'</b><em>'+pilots[save.missing||'ferry'].name+'</em><i class="bad">'+(save.missing?'Somewhere out there on the water':'The chair stays where it is')+'</i></span></div>':'')+'</div>');
   }
   function map(pick){
     const open=war.open(save),all=flights.filter(f=>f.act===save.act);
@@ -108,7 +144,7 @@ export function createWarRoom(host){
       '<dl><div><dt>Pays</dt><dd>'+crowns(f.pay)+' crowns</dd></div><div><dt>New</dt><dd>'+f.new+'</dd></div>'+(f.waits&&war.open(save).length>1?'<div class="wait"><dt>If it waits</dt><dd>'+f.waits+'</dd></div>':'')+'</dl>'+
       '<button class="go" data-fly="'+f.id+'">Fly</button></article>';
   };
-  const rest=()=>'<article class="slip"><small>Day '+save.day+'</small><h3>The line held</h3><p class="what">That is every order on the table. The next act is being drawn on this coast right now, and your log book is waiting for it.</p><div class="voice">'+face('lamp')+'<q>Sleep while it is quiet. It is never quiet twice.</q></div><button class="go" data-do="back">To the menu</button></article>';
+  const rest=()=>'<article class="slip"><small>Day '+save.day+'</small><h3>The winter is over</h3><p class="what">'+(save.ending==='lit'?'Every harbour has its lamp back, and the sea is empty in the good way.':'The coast is free and dark.')+'</p><div class="voice">'+face('lamp')+'<q>'+(save.ending==='lit'?'I left mine on all night. At my age you are allowed to waste a little oil.':'I lit mine again. Somebody has to be first.')+'</q></div><button class="go" data-do="again">Begin another winter</button><button class="go quiet" data-do="ending">Read the last page</button></article>';
 
   // The hangar: the real jet on the left, a shelf on the right.
   let shelf=0,held='swift';
@@ -148,7 +184,7 @@ export function createWarRoom(host){
       '<div class="voice">'+face(who)+'<q>'+said[1]+'</q></div>'+
       '<ol>'+booked.list.map(([n,c])=>'<li style="--i:'+(at++)+'"><span>'+n+'</span><b>'+crowns(c)+'</b></li>').join('')+(won?'':'<li style="--i:'+(at++)+'"><span>Half pay for a flight that came home early</span><b></b></li>')+'<li class="sum" style="--i:'+at+'"><span>Crowns</span><b>'+crowns(booked.crowns)+'</b></li></ol>'+
       (booked.fell?'<p class="news bad">The last lamp on Lantern Field went out. The act starts again, with what you had then.</p>':booked.news.filter(n=>n!=='New act').map(n=>'<p class="news">'+n+(/[.!]$/.test(n)?'':'.')+'</p>').join(''))+
-      '<div class="ends">'+(won||booked.fell?'':'<button class="go" data-fly="'+id+'">Fly it again</button>')+'<button class="go '+(won||booked.fell?'':'quiet')+'" data-do="table">'+(won?'Back to the table':'To the table')+'</button></div></article>'+
+      '<div class="ends">'+(won||booked.fell?'':'<button class="go" data-fly="'+id+'">Fly it again</button>')+'<button class="go '+(won||booked.fell?'':'quiet')+'" data-do="'+(won&&save.ending&&id==='last'?'ending':booked.news.includes('New act')?'act':'table')+'">'+(won?id==='last'?'Turn the page':booked.news.includes('New act')?'Act '+['','one','two','three'][save.act]:'Back to the table':'To the table')+'</button></div></article>'+
       '<div class="state alone">'+lamps()+purse()+'</div>');
     lay();$('.go').focus({preventScroll:true});
   }
@@ -167,7 +203,7 @@ export function createWarRoom(host){
       }
       if(d.shelf){shelf=+d.shelf;return hangar()}
       if(d.ware){held=d.ware;return hangar()}
-      ({back,pilots:()=>choose(true),crew:()=>choose(false),hangar:openHangar,table:()=>map(),fold:()=>map(null),
+      ({back,pilots:()=>choose(true),crew:()=>choose(false),hangar:openHangar,table:()=>map(),act:newAct,ending,again(){save=war.thaw(save);store();map()},fold:()=>map(null),
         hang(){save=war.equip(save,held);store();hangar()},
         buy(){const n=war.buy(save,held);if(n){save=n;store();host.sound?.('reload');hangar()}}})[d.do]?.();
     };
@@ -175,6 +211,7 @@ export function createWarRoom(host){
   function back(){
     if(room==='hangar'||room==='log'||room==='pilots'&&save)return map();
     if(room==='pilots')return story();
+    if(room==='story'&&save)return map();
     close();host.leave();
   }
   const plan=id=>({flight:flightById(id),id,fit:war.fit(save),story:war.story(save),seed:save.day*977+(save.tries[id]??0)*31+7});
@@ -197,8 +234,8 @@ export function createWarRoom(host){
   function close(){token++;document.body.classList.remove('atWar');el.hidden=true;el.innerHTML='';room='';cancelAnimationFrame(raf)}
   // A flight is over: book it, save it, then talk about it.
   function result(id,f,m){
-    const won=!!m.won&&!f.failure,before=save??war.load()??war.fresh(m.story.pilot);
-    const result={won,earned:m.earned,hull:Math.max(0,m.hull/m.hullMax),kills:m.kills,down:!won&&!!f.failure,extra:m.extra??{},war:m};
+    const won=!!m.won&&!f.failure,extra=(won&&m.flight.finish?.(m))||{},before=save??war.load()??war.fresh(m.story.pilot);
+    const result={won,earned:m.earned,hull:Math.max(0,m.hull/m.hullMax),kills:m.kills,down:!won&&!!f.failure,extra,war:m};
     const booked={...war.settle(before,id,result),before,result};
     save=booked.save;store();
     return show(()=>log(id,booked,won,typeof m.lost==='string'?m.lost:f.failure||'The jet did not come back.'));

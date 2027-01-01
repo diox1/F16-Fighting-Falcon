@@ -5,6 +5,9 @@
 - CAMPAIGN on the menu: one winter on the coast of Veyra, told from a chart table. Pick the next flight, earn crowns, spend them in the hangar.
 - Four pilots who fly differently, one voice on the radio, saved after every flight.
 - New enemies drawn in code: gunboats, mine layers, torpedo planes, flak, a radar dish.
+- All fourteen flights in three acts, two endings, and another winter after that with the jet you built.
+- Real snow from the second act on, pack ice at sea, and recorded voices for everybody on the radio.
+- Fixed: dropping a flare in the campaign could stop the picture.
 
 ## 0.1.0 · Alpha
 

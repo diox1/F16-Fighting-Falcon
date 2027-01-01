@@ -170,6 +170,7 @@ export function createSound(){
 
   function update(dt,state){
     if(!ctx)return;
+    voice.hold(!!state.paused);
     if(state.paused||state.crashed||state.failure||state.grounded)warn();
     else warn(state.threat,state.incoming);
     if(paused!==!!state.paused){paused=!!state.paused;near(flight.gain,paused?0:1,paused?.04:.11)}
@@ -224,5 +225,34 @@ export function createSound(){
       }).catch(error=>{if(error.name!=='AbortError')console.warn('Music unavailable')})
       .finally(()=>{if(pending===load)pending=null});
   }
-  return {start,play,volume,update,music,radio(){}};
+  // The radio: one take per line (dist/vo, recorded with ElevenLabs), the rest
+  // of the sky a little quieter while somebody speaks, held with a pause.
+  const takes={};let talking=null,radioBus=null;
+  const speak=(buffer,from=0)=>{
+    radioBus??=gain(1,master);
+    const node=ctx.createBufferSource();node.buffer=buffer;node.connect(radioBus);node.start(0,from);
+    const now=ctx.currentTime;duck.gain.cancelScheduledValues(now);duck.gain.setTargetAtTime(.5,now,.06);duck.gain.setTargetAtTime(1,now+buffer.duration-from,.3);
+    node.onended=()=>{node.disconnect();if(talking?.node===node)talking=null};
+    return {node,buffer,at:now-from};
+  };
+  const hush=()=>{if(talking?.node){talking.node.onended=null;try{talking.node.stop()}catch{}talking.node.disconnect()}};
+  const voice={
+    ready(names){
+      if(!ctx)return;
+      for(const key in takes)if(!names.includes(key))delete takes[key];
+      for(const name of names)if(!takes[name]){
+        const take=takes[name]={state:'coming'};
+        fetch(art('vo/'+name+'.mp3')).then(r=>{if(!r.ok)throw Error('Missing');return r.arrayBuffer()}).then(b=>ctx.decodeAudioData(b)).then(b=>{take.buffer=b;take.state='here'}).catch(()=>{take.state='none'});
+      }
+    },
+    coming:name=>takes[name]?.state==='coming',
+    say(name){hush();talking=null;const b=takes[name]?.buffer;if(!b||ctx?.state!=='running')return 0;talking=speak(b);return b.duration},
+    hold(on){
+      if(!talking||on===!talking.node)return;
+      if(on){talking.left=ctx.currentTime-talking.at;hush();talking.node=null}
+      else if(talking.left<talking.buffer.duration)talking=speak(talking.buffer,talking.left);else talking=null;
+    },
+    stop(){hush();talking=null;if(ctx)near(duck.gain,1,.1)}
+  };
+  return {start,play,volume,update,music,voice,radio(){}};
 }
