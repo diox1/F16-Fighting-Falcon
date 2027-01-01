@@ -4,8 +4,8 @@
 import {edition,art} from './edition.js';
 
 const clip=value=>Math.min(1,Math.max(0,value||0));
-export const loops=['engine','burner','wind','buffet','tyres','rain','lock'];
-export const shots=['burner-on','missile','flares','warn','gear','chirp','boom','blast','hit','tear','crash','splash','thunder','ui','latch','rush','gate','done'];
+export const loops=['engine','burner','wind','buffet','tyres','rain','lock','cannon'];
+export const shots=['burner-on','missile','flares','warn','gear','chirp','boom','blast','hit','tear','crash','splash','thunder','ui','latch','rush','gate','done','flak','graze','tick','overheat'];
 
 // Cut the encoder's padding and lay the end over the beginning, so a loop has no seam.
 export function seamless(ctx,audio,overlap=.6){
@@ -24,7 +24,7 @@ export function seamless(ctx,audio,overlap=.6){
 
 export function createSound(){
   let ctx,master,effects,flight,warnings,duck;
-  let level=.3,paused=true,inside=false,rpm=0,lit=false,lastTick=-1,side=1,mode=0,flareTime=null,wreck=null;
+  let level=.3,paused=true,inside=false,rpm=0,lit=false,lastTick=-1,side=1,mode=0,flareTime=null,wreck=null,gunUntil=0,firing=false;
   let scoreName,scoreLevel=0,playing=null,pending=null;
   const buffers={},beds={},last={};
   const gain=(value,to)=>{const n=ctx.createGain();n.gain.value=value;n.connect(to);return n};
@@ -43,7 +43,7 @@ export function createSound(){
       const response=await fetch(art('sfx/'+name+'.mp3'));
       if(!response.ok)throw Error('Missing sound '+name);
       const audio=await ctx.decodeAudioData(await response.arrayBuffer());
-      buffers[name]=loops.includes(name)?seamless(ctx,audio,name==='lock'?.12:.6):audio;
+      buffers[name]=loops.includes(name)?seamless(ctx,audio,name==='lock'?.12:name==='cannon'?.2:.6):audio;
       if(loops.includes(name))bed(name);
     }catch(error){console.warn('Sound unavailable',name,error.message)}
   }
@@ -107,6 +107,14 @@ export function createSound(){
     shot('hit',.7*power,{rate:.6,at:.09,hz:hz*.6,where:.4,gap:.07});
   }
   const cues={
+    // The campaign: a gun that is held, what it hits and what hits back.
+    cannon(){gunUntil=ctx.currentTime+.13;if(!firing&&beds.cannon){firing=true;near(beds.cannon.fader,.62,.012);near(beds.cannon.tone,inside?5200:14000,.02)}},
+    gunHot(){gunUntil=0;shot('overheat',.75,{gap:.8})},
+    empty(){shot('latch',.45,{rate:1.5,gap:.2})},
+    tick(){shot('tick',.5,{rate:.94+.12*Math.random(),gap:.07})},
+    scrape2(){shot('graze',.8,{rate:.9+.2*Math.random(),where:Math.random()-.5,gap:.12})},
+    flak(meters=60){const near=clip(1-meters/260);shot('flak',.2+.75*near,{rate:.88+.24*Math.random(),hz:1800+13000*near,where:Math.random()*1.2-.6,gap:.09})},
+    farHit(meters=0){explosion(meters,.45)},
     silence(){warn()},
     menu(kind){if(kind!==3)shot('ui',.6,{rate:[1,1.35,.75][kind]||1})},
     select(){shot('latch',.8)},
@@ -165,6 +173,7 @@ export function createSound(){
     if(state.paused||state.crashed||state.failure||state.grounded)warn();
     else warn(state.threat,state.incoming);
     if(paused!==!!state.paused){paused=!!state.paused;near(flight.gain,paused?0:1,paused?.04:.11)}
+    if(firing&&(ctx.currentTime>gunUntil||paused)){firing=false;if(beds.cannon)near(beds.cannon.fader,0,.03)}
     if(paused)return;
     inside=!!state.cockpit;
     const {speed=0,throttle=0,burner=0,gear=0,g=1,alt=0,storm=0,rain=0,brake=0,grounded=false,stall=0,engine=1,damage=0}=state;

@@ -30,6 +30,7 @@ import {createStrikeSite} from './strike-campaign.js';
 import {targetingCamera} from './sensor.js';
 import {createJet,skyRim} from './airframe.js';
 import {parking} from './parking.js';
+import {createWarView} from './war-view.js';
 import {createTrafficLayer} from './wingmen.js';
 import {createAirport} from './airport.js';
 import {clamp,damp,RAD,position} from './flight.js';
@@ -142,7 +143,7 @@ export async function makeGraphics(canvas,settings){
   const sunlight=lighting(landscape),key=lighting(planeScene,true,compact),shade=shadow(landscape),vortex=trails(planeScene);
   const jet=createJet(compact);
   const ramp=parking(landscape,jet);
-  const traffic=createTrafficLayer(landscape,jet);
+  const traffic=createTrafficLayer(landscape,jet),war=createWarView(landscape);
   await preparing('Assembling cockpit instruments');
   const deck=flightDeck(renderer,compact);
   const rim=new T.DirectionalLight(0xf4f7ff,.86);
@@ -333,9 +334,10 @@ export async function makeGraphics(canvas,settings){
     if(!m.rescue)camera.near=follow?.55:Math.max(1.2,Math.min(m.online?4:75,f.agl*.054));
     const closeThreat=drone(f,m,dt,camera,w);
     traffic(f,input.menu?null:m,dt,camera);
+    war(f,input.menu?null:m,dt,camera,groundWeather);
     landscape.fog.color.copy(groundWeather.haze);landscape.fog.density=groundWeather.fog*1.05;
     const inspection=view===3&&!input.menu;
-    const profile=m.online?0:input.menu||m.id===12?m.weather:settings.weather;
+    const profile=m.online?0:input.menu||m.id===12||m.war?m.weather:settings.weather;
     sunlight(groundWeather,flash,f);key(w,flash,f,inspection?1:lightAtJet(f,w,dt));
     if(inspection&&!coverLight)coverLight=environment(w);
     planeScene.environment=inspection?coverLight:maps[w.deckStorm&&w.storm<.32?0:profile];
@@ -397,7 +399,12 @@ export async function makeGraphics(canvas,settings){
   function hangar(){
     return bay??=import('./hangar.js').then(({makeBay})=>makeBay(renderer,jet,mounts,coverLight||maps[0])).catch(err=>{bay=null;throw err});
   }
-  return {draw,resize,camera,stats,sampleFrame,hangar,noise:atmosphere.noiseTex,
+  // The campaign's chart table uses the same canvas and the same coast.
+  let chart=null;
+  function table(){
+    return chart??=import('./war-table.js').then(({makeTable})=>makeTable(renderer,ground,{light:compact})).catch(err=>{chart=null;throw err});
+  }
+  return {draw,resize,camera,stats,sampleFrame,hangar,table,noise:atmosphere.noiseTex,
     get unscaled(){return budget.scale===1&&scenery.scale===1},
     get sceneryWidth(){return atmosphere.sceneryWidth}};
 }

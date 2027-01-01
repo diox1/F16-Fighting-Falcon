@@ -35,7 +35,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
   if(flash>.01){c.fillStyle='rgba(215,229,255,'+flash*.056+')';c.fillRect(0,0,W,H)}
   if(hide)return;
   if(drawStrikeOptics(c,W,H,f,m,input,touch))return;
-  const actors=m.networkFrame?.actors;
+  const actors=m.war?null:m.networkFrame?.actors;
   if(cockpit&&!actors){if(input.drag)stickCue(c,input.drag);return}
   c.save();
   const ink='#9fffb4',amber='#ffca57',danger='#ff7652';
@@ -214,6 +214,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
     const bottom=H*.943,r=clamp(H*.108,40,116);
     c.save();
     miniMap(c,f,m,pad+r,bottom-r,r);c.restore();
+    if(!m.war){
     const width=clamp(W*.145,131,230);
     const power=f.burner>.1?'A/B':round(f.throttle*100)+'%';
     const y=bottom-S(29),barY=y+S(20),x=W-pad-width;
@@ -233,6 +234,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
       const label=onlineWeapon||(m.loadout?weaponLabel(m.loadout,air):weaponCode(null,air)+' × '+ammo);
       path([tx,ty,tx+8,ty-3,tx+41,ty-3,tx+46,ty-7,tx+46,ty+7,tx+41,ty+3,tx+8,ty+3,tx,ty]);
       text(label,W-pad,ty,max(14,S(18)),ammo&&(!m.online||!m.cooldown)?ink:amber,'right');
+    }
     }
   }else{
     const x=rail+11+clamp(S(72),47,105)*.5;

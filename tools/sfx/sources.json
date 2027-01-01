@@ -21,6 +21,31 @@
    "prompt": "Aircraft landing: both main tyres touch the runway once with a short rubber chirp and a low thump, close, no engine, no music, no voice",
    "seconds": 1.2,
    "credits": "14"
+  },
+  "flak": {
+   "prompt": "One anti-aircraft flak shell bursting in the sky near an aircraft, a short hard dry crack with a dull thump under it, a little air tail, no music",
+   "seconds": 1.6,
+   "credits": "19"
+  },
+  "graze": {
+   "prompt": "Bullets striking the metal skin of an aircraft, two quick hard metallic punches heard from inside the cockpit, dry, no ricochet whistle, no music",
+   "seconds": 0.8,
+   "credits": "10"
+  },
+  "tick": {
+   "prompt": "One very short dull metallic knock, a heavy round hitting steel plate far away, dry, no ring, no music",
+   "seconds": 0.5,
+   "credits": "6"
+  },
+  "overheat": {
+   "prompt": "A machine cannon stops, hot steel hisses briefly and one heavy bolt clunks shut, dry, close, no music",
+   "seconds": 0.9,
+   "credits": "11"
+  },
+  "cannon": {
+   "prompt": "Aircraft rotary cannon firing without pause, steady seamless loop, very fast heavy mechanical buzz with deep chest punch, close, dry, no reverb tail, no voice, no music",
+   "seconds": 3,
+   "credits": "36"
   }
  },
  "reused": {
@@ -61,5 +86,6 @@
   "HonestApps backrooms": [
    "done"
   ]
- }
+ },
+ "campaign_credits_all_takes": 361
 }

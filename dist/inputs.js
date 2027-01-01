@@ -275,7 +275,10 @@ export function controls(api,settings){
     try{pad=Array.from(navigator.getGamepads?.()||[]).find(p=>p?.connected&&p.mapping==='standard')}catch{}
     gamepad=!!pad;
     const b=i=>pad?.buttons[i]?.pressed?1:0;
-    for(const [i,fn] of [[10,api.drop],[11,api.switchTarget],[15,api.reload],[8,api.action],[1,gear],[2,api.showMap],[3,api.cycle],[9,api.pause]]){
+    const armed=!!api.war?.();
+    const pairs=armed?[[1,api.sensor],[3,api.weapon],[11,api.switchTarget],[10,api.cycle],[8,api.cycle],[9,api.pause],[2,()=>{}]]:
+      [[10,api.drop],[11,api.switchTarget],[15,api.reload],[8,api.action],[1,gear],[2,api.showMap],[3,api.cycle],[9,api.pause]];
+    for(const [i,fn] of pairs){
       if(!typing&&(!rescue||i===9)&&b(i)&&!previous[i])fn();
       previous[i]=b(i);
     }
@@ -306,7 +309,7 @@ export function controls(api,settings){
       slewY:unit(down+ax(1)),
       chuteBrake,cutChute,
       ejectHeld:enabled&&!rescue&&keys.has('KeyE'),
-      fireHeld:!rescue&&(keys.has('Space')||firingPointer!==null||!!b(8)),
+      fireHeld:!rescue&&(keys.has('Space')||firingPointer!==null||taps.has('gun')||!!b(armed?2:8)),
       pitch:unit((settings.invert?down:-down)+ax(1)+motion.pitch),
       roll:unit(lateral+motion.roll),
       yaw:unit(rudder+b(5)-b(4)),

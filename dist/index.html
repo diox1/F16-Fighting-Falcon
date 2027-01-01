@@ -52,6 +52,7 @@
 <link rel="stylesheet" href="campaign.css">
 <link rel="stylesheet" href="mission-card.css">
 <link rel="stylesheet" href="fjordlight.css">
+<link rel="stylesheet" href="war.css">
 <link rel="icon" href="mark.svg" type="image/svg+xml">
 </head>
 <body>
@@ -113,6 +114,10 @@
     </div>
     <button id="center" data-icon="target" aria-label="Center phone tilt" hidden>Center</button>
     <div id="stick" role="group" aria-label="Drag to pitch and roll"><i></i></div>
+    <div class="warKeys" role="group" aria-label="Weapons">
+      <button id="warShot" type="button" aria-label="Fire special weapon"><span></span></button>
+      <button data-act="gun" aria-label="Hold to fire the cannon">GUN</button>
+    </div>
     <div class="systems">
       <button data-tap="gear" aria-label="Landing gear" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4M5 15v-2h14v2"/><circle cx="12" cy="6" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/></svg>GEAR<span>UP</span>
@@ -175,6 +180,7 @@
     </h1>
     <nav class="homeActions" aria-label="Main menu">
       <button class="primary" id="fly" data-icon="flight">Fly</button>
+      <button id="campaign" data-icon="lantern">Campaign</button>
       <button id="setup" data-icon="map">Free Flight</button>
       <button id="loadout" data-icon="loadout">Loadout</button>
       <button id="missions" data-icon="target">Missions</button>

@@ -5,7 +5,7 @@
 import {build} from 'esbuild';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync,readdirSync,statSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync,readdirSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {basename,join} from 'node:path';
@@ -38,7 +38,7 @@ pieces['title-4k.webp']=[put('title-wide.webp',webp('title-4k.webp','-q','76','-
 pieces['title-tablet.webp']=[put('title-tablet.webp',webp('title-tablet.webp','-q','76','-resize','1440','1080'))];
 pieces['title-portrait.webp']=[put('title-portrait.webp',webp('title-portrait.webp','-q','76'))];
 for(const name of ['logo.webp','mark.svg','apple-touch-icon.png','icon-192.png','icon-512.png'])pieces[name]=[put(name,readFileSync(join(src,name)))];
-for(const name of readdirSync(join(src,'sfx')))pieces['sfx/'+name]=[put(name,readFileSync(join(src,'sfx',name)))];
+for(const folder of ['sfx','faces','vo'])if(existsSync(join(src,folder)))for(const name of readdirSync(join(src,folder)))pieces[folder+'/'+name]=[put(name,readFileSync(join(src,folder,name)))];
 // Licences keep their names. The credits link to them.
 for(const name of readdirSync(src,{recursive:true}).map(String).filter(n=>/LICENSE\.txt$/.test(n)))copyFileSync(join(src,name),join(assets,name));
 copyFileSync(join(root,'LICENSE'),join(out,'LICENSE.txt'));
@@ -77,7 +77,7 @@ const swap={name:'served names',setup(b){
 if(process.env.QA){
   if(!process.env.OUT)throw Error('QA builds need their own OUT folder');
   const setup=swap.setup;
-  swap.setup=b=>{setup(b);b.onLoad({filter:/\/game\.js$/},({path})=>({contents:readFileSync(path,'utf8').replace('    attach(f,m,net?','    globalThis.flightQA=()=>({f,m,ground});attach(f,m,net?')}))};
+  swap.setup=b=>{setup(b);b.onLoad({filter:/\/game\.js$/},({path})=>({contents:"import {autopilot as warBrain} from '../tools/war-brain.mjs';\n"+readFileSync(path,'utf8').replace('    attach(f,m,net?','    globalThis.flightQA=()=>({f,m,ground});let warThink=null;globalThis.warU=(w,dt)=>globalThis.warAuto&&w?.war?(warThink??=warBrain(w,ground))(dt):null;attach(f,m,net?').replace('    const u=menuOpen?','    const u=globalThis.warU?.(m,dt)??(menuOpen?').replace(':controls;',':controls);').replace('dt=clamp(raw,.0001,.075)','dt=clamp(raw,.0001,.075)*(globalThis.warWarp||1)')}))};
 }
 const code=await build({...shared,entryPoints:[join(src,'main.js')],splitting:true,plugins:[swap]});
 const main=named(code,'dist/main.js'),game=named(code,'dist/game.js');

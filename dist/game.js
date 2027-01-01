@@ -32,6 +32,9 @@ import {drawRescueHud} from './rescue-hud.js';
 import {sampleSortie} from './commendations.js';
 import {strikeControls,toggleStrikeView} from './strike-optics.js';
 import {beginCombat,combat,finishCombat} from './ga-combat.js';
+import {createWar,cushion} from './war.js';
+import {createWarHud} from './war-hud.js';
+import {stationsFor,emptied} from './war-kit.js';
 
 const $=id=>document.getElementById(id);
 export async function createGame({settings,sound,pause:pauseMenu,result,showMap,requireNewBuild}){
@@ -54,6 +57,10 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
   const impactAudio=createImpactAudio(watch,sound.play);
   let net=null,formation=null;
   let menuOpen=false;
+  // Campaign flights bring their own start, sky and name along.
+  const spec=()=>m.war?m.flight:missions[m.id];
+  let plan=null;
+  const warHud=createWarHud($('flight'),sound.voice);
   let f,m,w,view=0,last=0,notification=0,run=false,staged=false,hide=false,raf=0,paused=true;
   let flash=0,thunderAt=0,nextFlash=10;
   const flights=flightAnalytics();
@@ -85,12 +92,13 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
   }
   const fuelButton=$('fuelReadout');
   function navigate(){
-    if(run&&!paused&&!watch.active)toggleFuelRoute(f,m,toast);
+    if(run&&!m.war&&!paused&&!watch.active)toggleFuelRoute(f,m,toast);
   }
   fuelButton.onclick=navigate;
   const input=controls({cycle,gear,toast,navigate,
+    war:()=>!!m?.war&&!m.rescue,
     drop(){
-      if(!run||f.crashed||m.strike?.optics)return;
+      if(!run||f.crashed||m.strike?.optics||m.war)return;
       const before=f.fuel;
       if(jettison(f)){
         flights.jettison();play('gear');
@@ -98,11 +106,12 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
       }
       else toast(f.grounded?'Drop tanks once airborne':'No external tanks');
     },
-    reload(){if(run&&!watch.active&&reloadWeapons(f,m,play,toast))flights.resupply('manual')},
-    switchTarget(){if(run&&!watch.active&&m.sandbox)m.switchTarget=true},
-    sensor(){if(run&&!f.crashed&&!watch.active)toggleStrikeView(m)},
+    reload(){if(run&&!watch.active&&!m.war&&reloadWeapons(f,m,play,toast))flights.resupply('manual')},
+    switchTarget(){if(run&&!watch.active&&(m.sandbox||m.war))m.switchTarget=true},
+    sensor(){if(run&&m.war){if(!f.crashed)m.action=true;return}if(run&&!f.crashed&&!watch.active)toggleStrikeView(m)},
     weapon(){
       if(!run||f.crashed||m.online&&!m.battle||watch.active)return;
+      if(m.war)return m.swap();
       if(toggleStrikeView(m))return;
       if(m.id===0)m.chooseWeapon=true;
       else toast('Mission equipment assigned',1.2);
@@ -165,10 +174,10 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
   });
   function ui(){
     $('task').hidden=hide||!m.id&&!m.sandbox;
-    $('taskName').textContent=net?.room?.title||missions[m.id].name;
+    $('taskName').textContent=net?.room?.title||spec().name;
     document.querySelector('.flightbar').style.opacity=hide?0:1;
     $('coach').textContent='';
-    if(!hide&&settings.hints&&!touch){
+    if(!hide&&settings.hints&&!touch&&!m.war){
       const help=m.id===1||!m.id&&locations[settings.location]?.start.grounded?[['Shift','Afterburner'],[settings.invert?'↓':'↑','Climb'],['G','Gear'],['Ctrl','Level']]:
         m.id===4?[['↑ ↓','Pitch'],['A D','Rudder'],['W S','Throttle'],['B','Brakes']]:
         [['↑ ↓','Pitch'],['← →','Bank'],['W S','Throttle'],['Shift','Afterburner'],['C','View']];
@@ -186,7 +195,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
   document.addEventListener('visibilitychange',()=>{if(document.hidden)disarmSeat()});
   function pause(){
     disarmSeat();
-    if(run&&!net)tape.record(f,m,w,flash,true);
+    if(run&&!net&&!m.war)tape.record(f,m,w,flash,true);
     watch.reset();impactAudio.reset();
     staged=false;run=false;paused=true;cancelAnimationFrame(raf);input.set(false);
     silent();play('silence');
@@ -242,6 +251,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     }
     if(touch)input.sync?.(f);
     drawHud(c,innerWidth,innerHeight,f,m,graphics.camera,w,view,orbit,u,hide,flash,touch);
+    if(!hide)warHud.draw(c,innerWidth,innerHeight,f,m,graphics.camera,touch);
     const trigger=$('trigger');
     trigger.hidden=!m.button||hide&&!touch;
     if(!trigger.hidden){
@@ -304,7 +314,8 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     if(notification<=f.time && $('notice').textContent)$('notice').textContent='';
     $('coach').hidden=optics||f.time>11||hide||view===1||u.gamepad||!orders.hidden||!!m.button;
   }
-  function start(id,session=null,respawn=false){
+  function start(id,session=null,respawn=false,campaign=null){
+    plan=campaign;warHud.reset();
     if(!respawn)menuOpen=false;
     if(respawn)finishCombat(m,'respawn');
     else endFlight('restart');
@@ -314,10 +325,12 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     $('nextTarget').querySelector('kbd').textContent=net?'Y':'T';
     $('notice').textContent='';
     graphics.resize(sizing.scale);
-    f=new Flight(net?net.spawn():id?missions[id].start:locations[settings.location||0].start,ground,play);
-    m=sortie(id,net?{}:settings);m.weather=net?0:missions[id].weather??settings.weather;
+    f=new Flight(net?net.spawn():plan?plan.flight.start:id?missions[id].start:locations[settings.location||0].start,ground,play);
+    m=plan?createWar(plan.flight,f,ground,play,{...plan.fit,touch},plan.story,plan.seed):sortie(id,net?{}:settings);
+    m.weather=net?0:spec().weather??settings.weather;
     if(net)Object.assign(m,{online:true,sandbox:true,enemies:true,air:true,heard:true,playerId:net.id});
-    attach(f,m,net?presets.Dogfight:settings.loadout);
+    attach(f,m,net?presets.Dogfight:plan?stationsFor(plan.fit.arms):settings.loadout);
+    if(plan){f.gear=f.gearTarget=0;m.begin()}
     if(!respawn){view=settings.view;hide=false}
     w=weather(m.weather);blendWeather(w,m.weather,15,f,graphics.noise);flash=thunderAt=0;nextFlash=5+Math.random()*4;
     notification=0;
@@ -329,19 +342,20 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     if(!net&&!id&&settings.location===10)toast('Aim for the wires  ·  Idle throttle on touchdown',7);
     if(!net&&!id&&settings.location===7)toast('After liftoff, climb and turn right to 180°',10);
     if(!net&&!id&&settings.location===4)toast(touch?'Hold A/B to cross Mach 1':'Hold Shift to cross Mach 1',5);
-    beginCombat(f,m);
+    if(!plan)beginCombat(f,m);
     tick(f,m,0,play,toast,ground);
     tape.clear();reel.reset();
     if(net)formation.update(f,m,0,play,toast);
-    else tape.record(f,m,w,flash,true);
+    else if(!plan)tape.record(f,m,w,flash,true);
     staged=!!id;lanternCalls(net?null:m,f.time);render(0,center);
-    if(respawn)flights.respawn(f,m);
+    if(plan)warHud.update(f,m,0,{touch,pad:false,hide:true});
+    else if(respawn)flights.respawn(f,m);
     else if(!id)flights.start(f,m,view,settings.location||0);
     if(!id){play('launch');resume()}
   }
   function flyMission(){
     if(!m?.id||run||flights.active)return;
-    flights.start(f,m,view,settings.location||0);
+    if(!m.war)flights.start(f,m,view,settings.location||0);
     play('launch');resume();
   }
   function frame(now){
@@ -352,12 +366,12 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     const u=menuOpen?{pitch:0,roll:0,yaw:0,throttle:0,orbitX:0,orbitY:0}:controls;
     if(f.time>.3)frameCost(raw);
     const observer=m.rescue?{pos:m.rescue.pos,time:f.time+f.crashTime}:f;
-    blendWeather(w,net?0:missions[m.id].weather??settings.weather,dt,observer,graphics.noise);
+    blendWeather(w,net?0:spec().weather??settings.weather,dt,observer,graphics.noise);
     const autopilot=!f.crashed&&m.strike?.optics?strikeControls(f,m,u,dt,settings.assist):null;
-    if(!autopilot&&!f.crashed)watch.before(f,m,u,dt);
+    if(!autopilot&&!f.crashed&&!m.war)watch.before(f,m,u,dt);
     const steps=Math.ceil(dt*120);
     for(let i=0;i<steps&&!f.crashed;i++){
-      f.step(dt/steps,autopilot||(watch.active?weaponAssist(f,u,settings.assist,m):u),settings.assist,w.storm*clamp((4700-f.alt)/1300));
+      f.step(dt/steps,autopilot||(watch.active?weaponAssist(f,u,settings.assist,m):m.war?cushion(f,u,ground):u),settings.assist,w.storm*clamp((4700-f.alt)/1300));
       if(!f.crashed&&!f.grounded)coastalContact(f,m,dt/steps,w.startTime||0);
       flights.step();
       if(f.queue.length){toast(f.queue.shift(),2.5);if(f.losses>=4&&view===1)view=2}
@@ -369,8 +383,12 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     if(thunderAt&&observer.time>thunderAt){thunderAt=0;play('thunder')}
     flash*=Math.exp(-dt*7);
     if(m.done&&watch.active&&m.blast)m.blastAge+=dt;
+    if(m.war){
+      m.step(dt,menuOpen?{}:u);emptied(f.loadout,m.arms);
+      if(m.down&&!f.crashed){f.crashed=true;f.surface='air';play('impact')}
+    }
     tick(f,m,dt,play,toast,ground);
-    if(m.id&&!m.rescue)sampleSortie(f,m,dt);
+    if(m.id&&!m.war&&!m.rescue)sampleSortie(f,m,dt);
     if(!m.done&&!m.rescue&&f.losses>=5)beginRescue(f,m,ground);
     if(!m.rescue)holdEject(f,m,u,dt,ground);
     const respawn=formation?.update(f,m,dt,play,toast);
@@ -387,26 +405,27 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
         $('flight').querySelector('.flightbar').style.opacity=1;
       }
       stepRescue(f,m,u,dt,ground,w);
-    }else if(!autopilot)watch.after(f,m,dt);
+    }else if(!autopilot&&!m.war)watch.after(f,m,dt);
     impactAudio.update(f,m);
     if(f.crashed){
       f.crashTime+=dt;
       f.impact=.175*Math.exp(-5*f.crashTime);
       silent();
     }else{
-      const live=m.sandbox&&(!net||net.room?.phase==='playing'&&m.code!=='SYNC');
+      const live=m.war||m.sandbox&&(!net||net.room?.phase==='playing'&&m.code!=='SYNC');
       sound.update(dt,{...f,storm:w.storm*clamp((4000-f.alt)/1100),rain:w.rain||0,mist:w.mist||0,
         cockpit:view===1&&!watch.active,paused,threat:live?m.threat:0,incoming:live&&!!m.incoming,flares:m.flares?.at(-1)?.time});
     }
     if(!net){
-      tape.record(f,m,w,flash);
-      if(m.id)reel.collect(f,m);
+      if(!plan)tape.record(f,m,w,flash);
+      if(m.id&&!m.war)reel.collect(f,m);
     }
     lanternCalls(net?null:m,f.time);
+    warHud.update(f,m,dt,{touch,pad:u.gamepad,hide,flip:!settings.invert});
     render(dt,u);
     // A deliberate cut skips the recovery report. The multiplayer server
     // owns its own countdown and team spawn, and never takes this branch.
-    if(!net&&m.rescue?.status==='cut'&&m.rescue.elapsed>=.9){
+    if(!net&&!m.war&&m.rescue?.status==='cut'&&m.rescue.elapsed>=.9){
       const id=m.id;
       if(requireNewBuild?.()){pause();endFlight('crash');return}
       if(id)endFlight('crash');
@@ -419,7 +438,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     if(!net&&!watch.active&&finished){
       pause();
       endFlight(f.crashed?'crash':f.failure?'failed':'complete');
-      if(m.done&&m.id&&!f.crashed&&!f.failure&&!m.rescue){
+      if(m.done&&m.id&&!m.war&&!f.crashed&&!f.failure&&!m.rescue){
         playMissionFilm({tape:reel.take(),f,m,name:missions[m.id].name,ground,graphics,sound,
           onFinish(){
             // Restore the pilot's view before showing the report or allowing
@@ -433,7 +452,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
   }
   let cover,inspection;
   return {
-    stats:graphics.stats,hangar:graphics.hangar,
+    stats:graphics.stats,hangar:graphics.hangar,table:graphics.table,
     autoProfile:()=>settings.autoQuality?settings.quality:autoProfile(),
     titleFrame(dt,dispatch,orbit){
       if(run)return;
@@ -442,7 +461,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
       drawTitleFrame(graphics,cover,settings.loadout,dt,dispatch,orbit,settings.weather);
       c.clearRect(0,0,innerWidth,innerHeight);
     },
-    start,flyMission,endFlight,pause,resume,matchOverlay,toast,touchControls,resize,cycle,view:change,disableTilt:input.disableTilt,
+    start,startWar:plan=>start(13,null,false,plan),plan:()=>plan,war:()=>m?.war&&!m.rescue?m:null,flyMission,endFlight,pause,resume,matchOverlay,toast,touchControls,resize,cycle,view:change,disableTilt:input.disableTilt,
     review(close){
       c.clearRect(0,0,innerWidth,innerHeight);
       $('flight').hidden=true;

@@ -22,6 +22,7 @@ import {missionSteps,firstMove,prepareTakeoff} from './briefing.js';
 import {missions,campaign,locations} from './missions.js';
 import {fronts} from './atmosphere.js';
 import {createSound} from './sound.js';
+import {createWarRoom} from './war-ui.js';
 import {FT,NM} from './flight.js';
 
 const $=id=>document.getElementById(id),sound=createSound();
@@ -154,7 +155,7 @@ function goBack(){
   if(viewer){$('dismiss').click();return}
   if(dialog==='Loadout'&&$('choices')){$('parts').querySelector('[aria-expanded=true]').click();return}
   if(!$('mixer').hidden){mixer(false);$('volumeMenu').focus();return}
-  if(loading)cancelLoad();else if(dialog)back();else if(active)pause();else {weatherMenu(false);locationMenu(false)}
+  if(loading)cancelLoad();else if(warRoom.showing)warRoom.back();else if(dialog)back();else if(active)pause();else {weatherMenu(false);locationMenu(false)}
 }
 installEscape(goBack);
 $('expand').onclick=()=>{select();fullscreen()};
@@ -802,12 +803,13 @@ function pauseMenu(){
     return;
   }
   // Our pause: where you are, one big way back, everything else in one tap.
-  const task=currentId?missions[currentId].name:'Free flight';
+  const sortie=engine.plan?.(),task=sortie?sortie.flight.name:currentId?missions[currentId].name:'Free flight';
   modal('Flight paused','<div class="ourPause"><p class="where">'+task+(currentId&&engine.progress?.()?' · '+engine.progress():'')+'</p>'+
     button('resume','Resume','play',true)+
-    '<div class="pair">'+button('restart','Restart','restart')+button('map','Map','map')+
+    (sortie?warKeys():'')+
+    '<div class="pair">'+button('restart','Restart','restart')+(sortie?button('warTable','Chart table','map'):button('map','Map','map'))+
     button('settings','Settings','cog')+'<button data-go="sound" class="action" aria-pressed="'+!settings.mute+'">'+icon(settings.mute?'mute':'volume')+(settings.mute?'Sound off':'Sound on')+'</button>'+
-    button('review','Replay','film')+button('menu','Main menu','home')+'</div>'+
+    (sortie?button('controls','All controls','joystick'):button('review','Replay','film'))+button('menu','Main menu','home')+'</div>'+
     (edition.online?button('feedback','Feedback','feedback'):'')+
     '<a class="action games" href="'+edition.games+'">'+icon('back')+'All games</a></div>',resume);
   $('shade').className='pauseMode';
@@ -827,7 +829,7 @@ function resume(){
   try{(window.haCount||=[]).push(['pause',false])}catch{}
 }
 function showMap(){
-  if(!active||finished)return;
+  if(!active||finished||engine.plan?.())return;
   if(dialog==='Navigation map'){back();return}
   if(!inMatch())engine.pause();
   const tool=(name,title,body)=>'<button data-chart="'+name+'" title="'+title+'" aria-label="'+title+'">'+body+'</button>';
@@ -854,6 +856,10 @@ function timeKey(id,tier=settings.difficulty){
 function formatTime(t){return Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')}
 function result(f,m){
   finished=true;
+  if(m.war){
+    const sortie=engine.plan();run('end',{how:m.won&&!f.failure?'won':'lost'});
+    menu(false,true);warRoom.result(sortie.id,f,m).catch(warTrouble);return;
+  }
   const won=m.done&&!f.failure;
   const awards=settleSortie(f,m,settings);
   const recordKey=timeKey(currentId,m.difficulty),record=settings.records[recordKey];
@@ -887,7 +893,7 @@ function result(f,m){
     (lantern?'':button('restart',won?'Fly again':'Try again','restart',!won))+(currentId?button('rebrief','Review briefing','map'):'')+button('review','Flight recorder','film')+button('menu','Main menu','home'),menu);
   if(lantern)showScore($('scoreHost'),lantern);
 }
-function menu(stay=false){
+function menu(stay=false,toTable=false){
   pendingMatchAction=null;
   $('matchPaused').hidden=true;
   if(active&&!finished)run('end',{how:'quit'});
@@ -895,7 +901,9 @@ function menu(stay=false){
   if(stay!==true&&lobby.net.room)lobby.leave();
   generation++;loading=false;active=false;finished=false;score();
   $('menu').hidden=false;$('flight').hidden=true;$('loading').hidden=true;
-  engine?.pause();engine?.disableTilt();hide();weather();showTitle();$('fly').focus({preventScroll:true});$('fly').blur();
+  engine?.pause();engine?.disableTilt();hide();weather();
+  if(toTable){dialog='Campaign';$('menu').inert=true}
+  showTitle();$('fly').focus({preventScroll:true});$('fly').blur();
 }
 watchDownloads((loaded,total)=>{
   const mb=n=>(n/1e6).toFixed(1);
@@ -918,6 +926,7 @@ function requireNewBuild(){
   return true;
 }
 async function launch(id,net=null){
+  warRoom.close();
   if(loading||!net&&requireNewBuild())return;
   select();sound.play('silence');
   const g=++generation;
@@ -957,6 +966,39 @@ async function launch(id,net=null){
     $('loadStatus').textContent=err.message?.includes('WebGL')?'This flight needs WebGL 2. Enable hardware acceleration or try another browser.':'A flight asset failed to load. Check your connection and try again.';
   }
 }
+// The campaign: its rooms lie over the canvas, its flights use the same jet.
+const warKeys=()=>{
+  const pairs=settings.touch?[['Left thumb','Fly'],['GUN','Cannon'],['FIRE','Missile or bomb'],['Weapon name','Swap'],['A/B','Burner'],['Two fingers','Look around']]:
+    [[settings.invert?'↓ ↑':'↑ ↓','Climb, dive'],['← →','Bank'],['Space','Cannon'],['X','Missile or bomb'],['Q','Swap weapon'],['T','Next target'],['Shift','Burner'],['B','Brake'],['W S','Throttle'],['C','Camera']];
+  return '<div class="warKeyList">'+pairs.map(([k,t])=>'<span><kbd>'+k+'</kbd>'+t+'</span>').join('')+'</div>';
+};
+const warTrouble=error=>{
+  console.error(error);warRoom.close();dialog='';$('menu').inert=false;
+  modal('The chart table','<p>It could not be lit. Your log book is saved. Reload the page and try again.</p>'+button('menu','Main menu','home'),menu);
+};
+const warRoom=createWarRoom({
+  engine:getGame,click:()=>{sound.start();sound.play('menu',settings.menuSound)},sound:name=>sound.play(name),
+  leave(){dialog='';menu()},
+  async fly(plan){
+    const g=++generation;loading=true;dialog='';finished=false;currentId=0;$('menu').inert=false;
+    $('loading').hidden=false;$('loadTitle').textContent=plan.flight.name;$('loadStatus').textContent='';
+    try{
+      const game=await getGame();if(g!==generation)return;
+      await preparing('Starting flight systems');if(g!==generation)return;
+      leaveScore();game.startWar(plan);
+      active=true;loading=false;score();activity();run('play');
+      $('menu').hidden=true;$('flight').hidden=false;$('loading').hidden=true;
+      sound.start();game.flyMission();
+    }catch(error){if(g===generation){$('loading').hidden=true;loading=false;warTrouble(error)}}
+  }
+});
+function openCampaign(){
+  if(loading||active)return;
+  select();menuOpen('campaign');dialog='Campaign';$('menu').inert=true;
+  warRoom.open().catch(warTrouble);
+}
+$('campaign').onclick=openCampaign;
+for(const [node,act] of [[$('warShot'),m=>{m.action=true}],[document.querySelector('#war .warSwap'),m=>m.swap()]])node?.addEventListener('pointerdown',e=>{e.preventDefault();const m=active&&!dialog&&engine.war?.();if(m)act(m)});
 function cancelLoad(){track('load_cancel',{});menu()}
 $('cancelLoad').onclick=cancelLoad;
 // One tap and you are flying. Everything that can be chosen is behind Free Flight.
@@ -1054,7 +1096,9 @@ $('content').addEventListener('click',e=>{
     feedback,sendFeedback,review,reconfigure,lobby:()=>manageMatch('lobby'),
     pauseMatch:()=>manageMatch('pause'),resumeMatch:()=>manageMatch('resume'),
     rebrief:()=>{menu();briefing(currentId)},launch:()=>launch(+b.dataset.launch),resume,map:showMap,settings:preferences,controls:()=>controlPanel(),menu,
+    warTable:()=>{menu(false,true);warRoom.open().catch(warTrouble)},
     restart:()=>{
+      const sortie=engine.plan?.();if(sortie){hide();run('end',{how:'quit'});engine.endFlight('quit');active=false;warRoom.again(sortie);return}
       track('flight_restart',{mission_id:currentId,from_result:Number(finished)});
       launch(currentId);
     },
