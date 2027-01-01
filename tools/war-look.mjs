@@ -31,7 +31,7 @@ try{
       const at=await p.wait(`(()=>{const r=[...document.querySelectorAll(${JSON.stringify(arg)})].find(e=>e.offsetParent||e.getClientRects().length)?.getBoundingClientRect();return r&&r.width&&[r.x+r.width/2,r.y+r.height/2]})()`,7000);
       await p.tap(...at);
     }else if(kind==='wait')await sleep(1000*arg);
-    else if(kind==='until')await p.wait(arg,20000);
+    else if(kind==='until')await p.wait(arg,45000);
     else if(kind==='shot'){await p.shot(join(out,who+'-'+arg+'.jpg'));console.log('shot',arg,((Date.now()-t0)/1000).toFixed(1)+' s')}
     else if(kind==='key'){const [k,ms]=arg.split(',');await p.key(k,+ms||60)}
     else if(kind==='js')console.log(arg.slice(0,60),'=>',JSON.stringify(await p.eval(arg)));

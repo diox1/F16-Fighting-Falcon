@@ -1,5 +1,11 @@
 # Release notes
 
+## Unreleased · The winter campaign
+
+- CAMPAIGN on the menu: one winter on the coast of Veyra, told from a chart table. Pick the next flight, earn crowns, spend them in the hangar.
+- Four pilots who fly differently, one voice on the radio, saved after every flight.
+- New enemies drawn in code: gunboats, mine layers, torpedo planes, flak, a radar dish.
+
 ## 0.1.0 · Alpha
 
 - First Fjordlight build: own name, logo and a night-dark jet with thin warm lines. No insignia, codes or serial numbers.
