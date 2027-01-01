@@ -3,37 +3,10 @@
 // next phase, a number to jump, or 'win'.
 import {position,clamp} from './flight.js';
 import {along,direction,nearest,passFloor,length as riverLength} from './pass.js';
+import {V,guide,fjord,count} from './war-help.js';
+import {second} from './war-acts.js';
 
-const V=(x=0,y=0,z=0)=>position(x,y,z);
 const {max,min,hypot,atan2,PI}=Math;
-// A flown line through points, by distance. Bram's way up the fjord.
-export function course(points){
-  const p=points.map(a=>V(...a)),at=[0];
-  for(let i=1;i<p.length;i++)at.push(at[i-1]+p[i].distanceTo(p[i-1]));
-  const spline=(a,b,c,d,t)=>.5*(2*b+(c-a)*t+(2*a-5*b+4*c-d)*t*t+(3*b-a-3*c+d)*t*t*t);
-  return {length:at.at(-1),at(s,out=V()){
-    s=clamp(s,0,at.at(-1));let i=1;while(i<p.length-1&&at[i]<s)i++;
-    const a=p[i-1],b=p[i],z=p[max(0,i-2)],y=p[min(p.length-1,i+1)],t=(s-at[i-1])/(at[i]-at[i-1]);
-    return out.set(spline(z.x,a.x,b.x,y.x,t),spline(z.y,a.y,b.y,y.y,t),spline(z.z,a.z,b.z,y.z,t));
-  }};
-}
-// Somebody who flies the line just ahead of the pilot, never out of sight.
-function guide(w,line,gap=330,start=0){
-  let s=start;const ahead=V(),here=V();
-  return (u,dt)=>{
-    const r=here.subVectors(u.pos,w.f.pos).dot(w.f.forward);
-    const pace=clamp(w.f.speed+(gap-r)*.42,95,330);
-    s=min(line.length,s+pace*dt);u.along=s;
-    line.at(s,here);line.at(s+60,ahead);
-    u.vel.subVectors(here,u.pos).divideScalar(max(.001,dt)).clampLength(0,400);
-    u.pos.copy(here);u.dir.subVectors(ahead,here).normalize();
-    const h=atan2(u.dir.x,-u.dir.z),turn=Math.atan2(Math.sin(h-(u.was??h)),Math.cos(h-(u.was??h)))/max(.001,dt);u.was=h;
-    u.bank+=(clamp(turn*pace/9.81*1.1,-1.3,1.3)-u.bank)*(1-Math.exp(-3*dt));u.pace=pace;
-    w.pose(u,Math.asin(clamp(u.dir.y,-1,1)),h,u.bank);
-  };
-}
-const fjord=course([[-250,175,3900],[-260,165,2400],[-480,150,900],[-900,140,-1300],[-800,135,-3100],[40,130,-4700],[1000,130,-6200],[2250,140,-7900],[3120,150,-9500],[3250,160,-11000],[2700,190,-12400],[1100,230,-13500],[-700,260,-14300],[-2600,300,-15600],[-4200,340,-17600]]);
-const count=(w,f)=>w.foes(f).length;
 
 const mail={
   id:'mail',act:1,n:1,name:'Mail Run',weather:4,pay:250,pin:[0,-4000],
@@ -47,7 +20,7 @@ const mail={
   setup(w){
     w.lineUp=fjord;
     const u=w.add('jet',{side:'blue',name:w.story.pilot==='ferry'?'Tove':'Bram',who:w.story.pilot==='ferry'?'wick':'ferry',pos:[-250,175,3900],lamp:true,keep:true});
-    u.brain=guide(w,fjord,300);w.leader=u;w.close=0;
+    u.brain=guide(w,fjord,300);w.leader=w.guide=u;w.close=0;
   },
   phases:[
     {text:'Follow Bram up the fjord',teach:'steer',enter(w){w.say('mail.1')},
@@ -83,7 +56,7 @@ const mail={
         w.ratio=.4+.25*clamp(down/5);
         return down>=5;
       }},
-    {text:'A moment of quiet',enter(w){w.say('mail.4');for(const u of w.quarry)if(u.alive)w.kill(u,'scuttle')},step:w=>w.since>4.5},
+    {text:'A moment of quiet',enter(w){w.guide=null;w.say('mail.4');for(const u of w.quarry)if(u.alive)w.kill(u,'scuttle')},step:w=>w.since>4.5},
     {text:'Two strangers. Lock one and fire a missile',teach:'special',enter(w){
       // Whoever spent them on the mines still gets to learn this.
       const m=w.arms.find(a=>a.type==='missile');if(m)m.rounds=m.full;if(w.arms[w.arm]!==m)w.swap();
@@ -259,5 +232,5 @@ function bird(w,at,i){
   return u;
 }
 
-export const flights=[mail,door,boats];
+export const flights=[mail,door,boats,...second];
 export const flightById=id=>flights.find(f=>f.id===id);

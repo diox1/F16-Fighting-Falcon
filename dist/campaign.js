@@ -28,19 +28,20 @@ export const shop={
   repair:{kind:'repair',name:'Repair Lantern Field',cost:300,line:'Twenty points of runway, roof and courage.'}
 };
 export const fresh=(pilot='wick')=>({v:1,pilot,act:1,day:1,crowns:0,field:100,guns:0,done:{},waited:{},own:['swift','light'],parts:[],carry:['swift','light'],
-  lost:[],hurt:{},kills:0,tries:{},heard:[],ending:'',mark:null});
+  lost:[],missing:'',skipped:{},winters:0,endings:[],hurt:{},kills:0,tries:{},heard:[],ending:'',mark:null});
 const number=(x,low,high,other)=>Number.isFinite(x)?Math.min(high,Math.max(low,Math.round(x))):other;
 // Whatever is in the browser, what comes out can be played.
 export function mend(raw){
   if(!raw||typeof raw!=='object'||raw.v!==1)return null;
   const s={...fresh(),...raw};
   s.crowns=number(s.crowns,0,999999,0);s.field=number(s.field,1,100,100);s.day=number(s.day,1,99,1);s.guns=number(s.guns,0,4,0);s.act=number(s.act,1,3,1);
-  for(const key of ['done','waited','hurt','tries'])if(!s[key]||typeof s[key]!=='object'||Array.isArray(s[key]))s[key]={};
-  for(const key of ['own','parts','carry','lost','heard'])if(!Array.isArray(s[key]))s[key]=fresh()[key]??[];
+  for(const key of ['done','waited','hurt','tries','skipped'])if(!s[key]||typeof s[key]!=='object'||Array.isArray(s[key]))s[key]={};
+  for(const key of ['own','parts','carry','lost','heard','endings'])if(!Array.isArray(s[key]))s[key]=fresh()[key]??[];
   s.own=[...new Set(['swift','light',...s.own.filter(x=>shop[x]?.kind==='arm')])];
   s.parts=[...new Set(s.parts.filter(x=>shop[x]?.kind==='part'))];
   s.carry=carried(s);
-  if(!pilots[s.pilot]||s.lost.includes(s.pilot))s.pilot=crew(s)[0];
+  if(!pilots[s.missing])s.missing='';
+  if(!pilots[s.pilot]||!crew(s).includes(s.pilot))s.pilot=crew(s)[0];
   return s;
 }
 export function load(box=globalThis.localStorage){try{return mend(JSON.parse(box.getItem(storage)))}catch{return null}}
@@ -56,10 +57,16 @@ export function equip(s,id){
   const missile=arms[id].type==='missile';
   return {...s,carry:missile?[id,carried(s)[1]]:[carried(s)[0],id]};
 }
-export const crew=s=>Object.keys(pilots).filter(p=>!s.lost.includes(p)&&(p!=='moth'||s.done.moth?.home));
+export const crew=s=>Object.keys(pilots).filter(p=>!s.lost.includes(p)&&s.missing!==p&&(p!=='moth'||s.done.moth?.home));
 export const fitToFly=(s,p)=>crew(s).includes(p)&&!(s.hurt[p]>s.day);
 export const open=s=>flights.filter(f=>!s.done[f.id]&&!s.skipped?.[f.id]&&(f.needs??[]).every(n=>s.done[n]||s.skipped?.[n])&&(f.when?.(s)??true));
 export const finished=s=>!open(s).length;
+// The next winter starts on day one, with everything that was bought.
+export function thaw(s){
+  const n={...fresh(s.pilot),crowns:s.crowns,own:s.own,parts:s.parts,carry:s.carry,winters:(s.winters??0)+1,endings:[...new Set([...(s.endings??[]),s.ending].filter(Boolean))],kills:s.kills};
+  if(!crew(n).includes(n.pilot))n.pilot=crew(n)[0];
+  n.mark=structuredClone(n);return n;
+}
 export function price(s,id){
   const item=shop[id];if(!item)return null;
   if(item.kind==='arm'&&s.own.includes(id)||item.kind==='part'&&s.parts.includes(id))return null;
@@ -121,7 +128,7 @@ export function settle(s,id,result){
   if(!fitToFly(n,n.pilot))n.pilot=crew(n).find(p=>fitToFly(n,p))??crew(n)[0];
   if(crew(n).every(p=>!fitToFly(n,p)))n.hurt={};
   let fell=false;
-  if(n.field<=0){fell=true;const back=n.mark?structuredClone(n.mark):fresh(s.pilot);return {save:{...back,mark:n.mark,tries:n.tries},crowns,list,news,fell}}
+  if(n.field<=0){fell=true;const back=n.mark?structuredClone(n.mark):fresh(s.pilot);return {save:mend({...back,mark:n.mark,tries:n.tries}),crowns,list,news,fell}}
   const act=Math.max(...[...open(n).map(f=>f.act)].concat(n.act));
   if(act>n.act&&!open(n).some(f=>f.act<act)){n.act=act;n.field=Math.min(100,n.field+25);n.mark=null;n.mark=structuredClone(n);news.push('New act')}
   return {save:n,crowns:result.won?crowns:Math.round(crowns*.5/5)*5,list,news,fell};

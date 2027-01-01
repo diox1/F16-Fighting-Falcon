@@ -40,6 +40,9 @@ export const kinds={
   helicopter:{name:'Rescue',air:1,hp:80,box:[4,4,10],speed:46,turn:.3,side:'blue'},
   raft:{name:'Raft',sea:1,hp:60,box:[3,3,3],speed:0,side:'blue'},
   lighthouse:{name:'Light',ground:1,hp:260,box:[7,18,7],side:'blue'},
+  shelf:{name:'Snow shelf',ground:1,hp:60,box:[34,12,34],pay:40},
+  drift:{name:'Drift',ground:1,hp:1,box:[40,8,26]},
+  spot:{name:'Dark water',sea:1,hp:1,box:[60,4,60],model:''},
   fieldGun:{name:'Field gun',ground:1,hp:70,box:[5,3.5,5],side:'blue',guns:[{part:'gun',range:1900,rate:6,dmg:3,spread:.016}]}
 };
 // What hangs under the wings. Every one is carried again on the next flight.
@@ -51,7 +54,9 @@ export const arms={
   light:{name:'B-125',type:'bomb',rounds:6,dmg:120,blast:42,reach:130,model:'bombLite'},
   guided:{name:'T-47',type:'bomb',rounds:4,dmg:230,blast:50,reach:340,model:'bomb'},
   heavy:{name:'B-455',type:'bomb',rounds:4,dmg:420,blast:86,reach:110,model:'bombHeavy'},
-  giant:{name:'B-910',type:'bomb',rounds:2,dmg:900,blast:130,reach:130,model:'bombXL'}
+  giant:{name:'B-910',type:'bomb',rounds:2,dmg:900,blast:130,reach:130,model:'bombXL'},
+  // Never for sale: what the last flight hangs under the wing.
+  lantern:{name:'Lanterns',type:'bomb',rounds:12,dmg:0,blast:1,reach:190,model:'bombLite',lantern:1}
 };
 const noise=seed=>()=>{seed=seed+0x6d2b79f5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296};
 export const pose=(u,pitch=0,hdg=0,bank=0)=>u.rot.setFromEuler(e.set(pitch,-hdg,-bank,'YXZ'));
@@ -71,7 +76,7 @@ export function cushion(f,u,ground){
 export function createWar(flight,f,ground,play,fit={},story={},seed=7){
   const random=noise(seed),range=(lo,hi)=>lo+(hi-lo)*random();
   const w={id:WAR,war:true,flight,name:flight.name,text:'',ratio:0,weather:flight.weather??0,story,fit,
-    units:[],rounds:[],stores:[],puffs:[],smoke:[],impacts:[],flares:[],said:new Set(),queue:[],
+    units:[],rounds:[],stores:[],puffs:[],smoke:[],impacts:[],flares:[],lights:[],guide:null,said:new Set(),queue:[],
     time:0,phase:0,since:0,random,range,ground,play,f,
     hullMax:fit.hull??100,hull:fit.hull??100,hurtAt:-9,heat:0,hot:false,heard:true,firing:false,tokens:flight.tokens??2,
     arms:(fit.arms??['swift']).map(id=>({id,...arms[id],rounds:Math.round(arms[id].rounds*(arms[id].type==='bomb'?fit.bombs??1:1)),full:0})),arm:0,
@@ -81,7 +86,7 @@ export function createWar(flight,f,ground,play,fit={},story={},seed=7){
     // fields other parts of the game read on every mission
     shots:0,rockets:[],blast:null,blastAge:Infinity,exposure:0,path:[],index:0,lastAlert:-9};
   for(const s of w.arms)s.full=s.rounds;
-  let serial=0;
+  w.lantern=arms.lantern;let serial=0;
 
   w.add=(kind,o={})=>{
     const k=kinds[kind],u={id:kind+serial++,kind,name:k.name,model:k.model??kind,side:k.side??'red',
@@ -191,7 +196,18 @@ export function createWar(flight,f,ground,play,fit={},story={},seed=7){
         if(t!=null&&t-.02<when){when=t-.02;best={u,part:p,t}}
       }
       const t=through(u,shot.pos,rel,pad);
-      if(t!=null&&t<when){when=t;best={u,part:null,t}}
+      if(t!=null&&t<when){
+        when=t;best={u,part:null,t};
+        // The hull is hollow where something on it was aimed at.
+        if(u.parts){
+          const long=V().copy(rel).setLength(hypot(...u.box)*2);let close=Infinity;
+          for(const p of Object.values(u.parts)){
+            if(!p.alive||p.shut)continue;
+            const k=near(shot.pos,long,w.partAt(u,p,c),p.r+pad*.6);
+            if(k!=null&&k<close){close=k;best={u,part:p,t}}
+          }
+        }
+      }
     }
     return best;
   }
@@ -354,7 +370,8 @@ export function createWar(flight,f,ground,play,fit={},story={},seed=7){
         step.copy(s.pos);fall(s.pos,s.vel,dt);step.subVectors(s.pos,step);
         s.rot.setFromUnitVectors(north,a.copy(s.vel).normalize());
         const h=max(0,ground(s.pos.x,s.pos.z)),hit=struck({pos:a.copy(s.pos).sub(step).clone(),side:s.side},step,2);
-        if(hit||s.pos.y<=h){
+        if((hit||s.pos.y<=h)&&s.arm.lantern){end=true;s.pos.y=h;flight.landed?.(w,s.pos.clone())}
+        else if(hit||s.pos.y<=h){
           end=true;if(!hit)s.pos.y=h;
           w.boom(s.pos,hit?hit.u.sea?'ship':hit.u.air?'air':'ground':h>0?'ground':'water',.9+s.arm.blast/80);
           const before=w.kills;
@@ -415,7 +432,7 @@ export function createWar(flight,f,ground,play,fit={},story={},seed=7){
     const s=w.incoming,hard=abs(f.g)>4.2;
     if(s&&closest<1700&&hard&&w.flaresLeft>0&&w.time-(w.flareAt??-9)>1.6){
       w.flareAt=w.time;w.flaresLeft--;
-      w.flares=[...w.flares.slice(-3),{time:f.time,pos:f.pos.clone(),vel:own.clone(),rot:f.rot.clone()}];
+      w.flares=[...w.flares.slice(-3),{time:f.time,pos:f.pos.clone(),vel:own.clone(),forward:f.forward.clone(),right:f.right.clone(),up:f.up.clone(),serial:w.dodged??0}];
       s.fooled=true;w.dodged=(w.dodged??0)+1;w.flareNote=w.time;
     }
     if(s&&closest<900&&abs(f.g)>6)s.arm={...s.arm,turn:.3};
@@ -487,7 +504,7 @@ export function createWar(flight,f,ground,play,fit={},story={},seed=7){
     if(u.launch&&u.side==='red'&&!w.won&&!f.crashed){
       const r=w.dist(u);
       u.reload=(u.reload??range(2,6))-dt*(w.seen===false?.2:1);
-      if(r<u.launch.range&&r>700&&f.agl>70&&u.reload<0&&!w.incoming){u.reload=u.launch.every;w.launchAt(u,a.copy(u.pos).setY(u.pos.y+5))}
+      if(r<u.launch.range&&r>700&&f.agl>90&&u.reload<0&&!w.incoming){u.reload=u.launch.every;w.launchAt(u,a.copy(u.pos).setY(u.pos.y+5))}
     }
   }
 
@@ -638,6 +655,8 @@ export function createWar(flight,f,ground,play,fit={},story={},seed=7){
     }
     choose(dt);guns(dt,input);store(dt);flyStores(dt);hunted(dt);flyRounds(dt);
     w.units=w.units.filter(u=>!u.gone||u.keep);
+    for(const l of w.lights){if(l.fall)l.pos.y+=l.fall*dt;if(l.u&&(l.u.gone||!l.u.alive)||l.until<w.time)l.end=true}
+    if(w.lights.some(l=>l.end))w.lights=w.lights.filter(l=>!l.end);
     let track=0;for(const u of w.units)if(u.alive)track=max(track,u.track??0);
     w.threat=w.incoming?1:track>.15?.2+.7*track:0;
     w.impacts=w.impacts.filter(i=>f.time-i.time<6.2);

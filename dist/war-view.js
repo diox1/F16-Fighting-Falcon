@@ -73,10 +73,54 @@ export function createWarView(scene){
     const g=new T.Group(),a=new T.Mesh(rod,shared),b=new T.Mesh(tip,shared),bomb=arm.type==='bomb',k=bomb?.62:.24,l=bomb?2.9:3.1;
     a.scale.set(k,k,l);b.scale.set(k,k,l*.28);b.position.z=-l*.63;g.add(a,b);return g;
   }
+  // Snow on a slope and what is left of it on the road.
+  const snow=new T.MeshStandardMaterial({color:0xe9f0f6,roughness:.95}),lump=(()=>{
+    const g=new T.IcosahedronGeometry(1,3),a=g.attributes.position;
+    for(let i=0;i<a.count;i++){const x=a.getX(i),y=a.getY(i),z=a.getZ(i),k=1+.16*Math.sin(x*4.1+z*2.3)+.1*Math.sin(z*7.7-x*3);a.setXYZ(i,x*k,y*(y<0?.4:1)*k,z*k)}
+    g.computeVertexNormals();return g;
+  })();
+  function heap(unit){
+    const g=new T.Group(),n=unit.kind==='shelf'?4:6;
+    for(let i=0;i<n;i++){const a=new T.Mesh(lump,snow),s=unit.kind==='shelf'?1:.8;a.scale.set((15+i*3%8)*s,(unit.kind==='shelf'?11:6)*(1-i*.07),(13+i*5%9)*s);a.position.set(Math.cos(i*2.4)*i*6,0,Math.sin(i*2.4)*i*5);a.rotation.y=i*1.3;g.add(a)}
+    return g;
+  }
+  // A frozen bay: floes with dark cracks, and holes of open water in it.
+  let ice=null;
+  function freeze(m){
+    if(ice){root.remove(ice);ice.geometry.dispose();ice.material.dispose();ice=null}
+    if(!m?.ice)return;
+    const holes=Array.from({length:12},(_,i)=>{const h=m.ice.holes[i];return new T.Vector3(...(h??[0,0,-1]))}),lane=m.ice.lane??[0,0,0,0,-1];
+    ice=new T.Mesh(new T.PlaneGeometry(m.ice.size*2,m.ice.size*2).rotateX(-Math.PI/2),new T.ShaderMaterial({transparent:true,uniforms:{...uniforms,holes:{value:holes},a:{value:new T.Vector2(lane[0],lane[1])},b:{value:new T.Vector2(lane[2],lane[3])},wide:{value:lane[4]},middle:{value:new T.Vector2(...m.ice.at)},size:{value:m.ice.size}},
+      vertexShader:`varying vec3 w;varying float d;void main(){vec4 p=modelMatrix*vec4(position,1.);w=p.xyz;p=viewMatrix*p;d=length(p.xyz);gl_Position=projectionMatrix*p;gl_Position.z-=.00002*gl_Position.w;}`,
+      fragmentShader:`
+uniform vec3 haze,ambient,light,holes[12];uniform float fog,wide,size;uniform vec2 a,b,middle;varying vec3 w;varying float d;
+vec2 h2(vec2 p){p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return fract(sin(p)*43758.5453);}
+float n1(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i).x,h2(i+vec2(1,0)).x,f.x),mix(h2(i+vec2(0,1)).x,h2(i+vec2(1,1)).x,f.x),f.y);}
+vec2 cell(vec2 p){vec2 i=floor(p),f=fract(p);float one=9.,two=9.;for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 g=vec2(x,y),o=h2(i+g);float r=length(g+o-f);if(r<one){two=one;one=r;}else two=min(two,r);}return vec2(two-one,one);}
+void main(){
+  float ragged=(n1(w.xz*.011)-.5)*120.+(n1(w.xz*.05)-.5)*34.,open=1e5;
+  for(int i=0;i<12;i++)if(holes[i].z>0.)open=min(open,length(w.xz-holes[i].xy)-holes[i].z);
+  if(wide>0.){vec2 q=b-a;float t=clamp(dot(w.xz-a,q)/dot(q,q),0.,1.);open=min(open,length(w.xz-a-q*t)-wide);}
+  float edge=min(open+ragged,size*.96-length(w.xz-middle)+ragged*4.);
+  if(edge<0.)discard;
+  vec2 big=cell(w.xz/150.+n1(w.xz*.012)*.5),small=cell(w.xz/34.);
+  float px=max(1.,d*.0012);
+  float crack=smoothstep(.02,.05+px*.01,big.x),fine=mix(1.,smoothstep(.0,.07,small.x),clamp(1.-d/2600.)*.5);
+  float snow=.78+.2*n1(w.xz*.02)+.1*n1(w.xz*.13);
+  vec3 c=mix(vec3(.10,.17,.22),vec3(.84,.91,.97)*snow,crack*(.72+.28*fine));
+  c=mix(vec3(.55,.72,.8),c,smoothstep(0.,26.,edge));
+  c*=ambient*1.1+light*.5;
+  float v=1.-exp(-d*fog*d*fog);
+  gl_FragColor=vec4(mix(c,haze,v),smoothstep(0.,5.,edge));
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`}));
+    ice.position.set(m.ice.at[0],.7,m.ice.at[1]);ice.renderOrder=1;root.add(ice);
+  }
   function body(unit){
     let g=shapes.get(unit);
     if(!g){
-      g=unit.kind==='fish'?torpedo():model(unit.model);
+      g=unit.kind==='fish'?torpedo():unit.kind==='shelf'||unit.kind==='drift'?heap(unit):unit.model?model(unit.model):new T.Group();
       shapes.set(unit,g);root.add(g);
       g.userData.spins=(g.userData.spin??[]).map(s=>({...s,node:g.getObjectByName(s.name)})).filter(s=>s.node);
       g.userData.named=Object.fromEntries(Object.keys(g.userData.parts??{}).map(n=>[n,g.getObjectByName(n)]));
@@ -91,7 +135,9 @@ export function createWarView(scene){
     else if(p.kind==='flak'){
       emit(p.pos,{size:12,grow:70,life:.12,color:[2.6,1.6,.8],alpha:1,add:1});
       for(let i=0;i<5;i++)spray(p.pos,{wide:9,size:6,grow:4.6,life:3.4+random()*1.6,color:[.1,.1,.115],alpha:.74,drag:1,vel:{x:(random()-.5)*9,y:(random()-.5)*9,z:(random()-.5)*9}});
-    }else if(p.kind==='spray')for(let i=0;i<4*s;i++)spray(p.pos,{wide:2*s,size:2.4*s,grow:5*s,life:1.1,color:[.86,.92,.98],alpha:.62,vel:{x:(random()-.5)*6,y:13*s*random()+4,z:(random()-.5)*6},rise:-13,drag:.5});
+    }else if(p.kind==='slide')for(let i=0;i<5;i++)spray(p.pos,{wide:60*s,high:10,size:16*s,grow:13,life:4.5+random()*2,color:[.93,.96,1],alpha:.72,drag:.7,rise:1.2,vel:p.vel});
+    else if(p.kind==='fog')emit(p.pos,{size:130*s,grow:5,life:6.8,color:[.9,.93,.97],alpha:.34,fadeIn:2});
+    else if(p.kind==='spray')for(let i=0;i<4*s;i++)spray(p.pos,{wide:2*s,size:2.4*s,grow:5*s,life:1.1,color:[.86,.92,.98],alpha:.62,vel:{x:(random()-.5)*6,y:13*s*random()+4,z:(random()-.5)*6},rise:-13,drag:.5});
     else if(p.kind==='dirt')for(let i=0;i<4*s;i++)spray(p.pos,{wide:2*s,size:2*s,grow:5*s,life:1.4,color:[.4,.38,.36],alpha:.6,vel:{x:(random()-.5)*7,y:10*s*random()+3,z:(random()-.5)*7},rise:-7,drag:.7});
   }
   let owner=null;
@@ -102,7 +148,7 @@ export function createWarView(scene){
   return (f,m,dt,camera,sky)=>{
     const on=!!m?.war&&!!m.units;
     root.visible=on;
-    if(owner!==m){owner=m;clear()}
+    if(owner!==m){owner=m;clear();freeze(on?m:null)}
     if(!on)return;
     uniforms.haze.value.copy(sky.haze);uniforms.fog.value=sky.fog*1.05;
     uniforms.light.value.copy(sky.sunlight);uniforms.ambient.value.copy(sky.ambient);
@@ -188,6 +234,15 @@ export function createWarView(scene){
       P[i]=o.x;P[i+1]=o.y;P[i+2]=o.z;P[i+3]=2*(o.size+o.grow*o.age);
       C[i]=o.color[0];C[i+1]=o.color[1];C[i+2]=o.color[2];C[i+3]=o.alpha*min(1,o.age/o.fadeIn+.2)*(1-t)*(o.add?1:1-t*.35);
       S[i]=o.turn+o.age*.12;S[i+1]=o.seed;S[i+2]=o.add;
+    }
+    // Lamps in the dark: never smaller than a dot on the glass.
+    for(const l of m.lights??[]){
+      if(k>=most)break;
+      if(l.u)v.set(...l.at).applyQuaternion(l.u.rot).add(l.u.pos);else v.copy(l.pos);
+      const i=k++*4,d=v.distanceTo(camera.position),beat=l.blink?.55+.45*Math.sin(m.time*l.blink):1;
+      P[i]=v.x;P[i+1]=v.y;P[i+2]=v.z;P[i+3]=2*max(l.size,d*(l.least??.0026));
+      C[i]=l.color[0];C[i+1]=l.color[1];C[i+2]=l.color[2];C[i+3]=beat*clamp((l.until??1e9)-m.time);
+      S[i]=0;S[i+1]=.5;S[i+2]=1;
     }
     puffs.instanceCount=k;cloud.visible=k>0;
     for(const a of Object.values(attr)){a.clearUpdateRanges();a.addUpdateRange(0,k*4);a.needsUpdate=true}
