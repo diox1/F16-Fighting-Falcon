@@ -26,7 +26,7 @@ html[data-theme] #menu .homeActions #fly:hover{background:linear-gradient(100deg
 #shade .ourPause .primary{min-height:64px;background:#ffae5e;color:#101a2c;font-size:23px;font-weight:700}
 .ourPause .games{background:none;color:#cdd7ea}
 @media (max-height:430px){.pauseMode #panel{width:min(680px,calc(100vw - 28px));padding:10px 14px}.ourPause{gap:6px}.ourPause .pair{grid-template-columns:repeat(3,1fr);gap:6px}.ourPause .action{min-height:44px;font-size:15px;padding:0 12px}#shade .ourPause .primary{min-height:52px}}
-.lantern{display:grid;gap:4px;justify-items:start;padding:14px 16px;border-radius:12px;background:#ffae5e1c}
+.lantern:not(svg){display:grid;gap:4px;justify-items:start;padding:14px 16px;border-radius:12px;background:#ffae5e1c}
 .lantern b{font:700 30px/1 Barlow,sans-serif;color:#ffbd78}
 .lantern span{font:500 14px/1.35 Barlow,sans-serif}
 .lantern + .action{margin-top:10px}
